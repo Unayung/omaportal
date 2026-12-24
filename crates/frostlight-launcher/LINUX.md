@@ -80,13 +80,26 @@ Neither backend reopens the app on a `CHOOSE` request.
 
 ## Files and audio
 
-File copies and the GTK drag shelf use `text/uri-list`. Sandboxed receivers
-that require the FileTransfer portal may be unable to read those paths.
-Staged batches live in `$XDG_RUNTIME_DIR/frostlight-transfers`. Publication
-failure discards the staged files. The next incoming file transfer reclaims
-owned batches at least an hour old. Without another transfer, files may remain
-until runtime-directory cleanup. The shared staging budget is 256 MiB with
-a minimum charge of 4 KiB per file. Save files promptly if they need to last.
+Files can be dragged out of a mirrored app, including ones that the app only
+writes when they are dropped, like attachments. Once the pointer is clearly
+outside the window, the drag goes on as one of this desktop with the file's
+name next to the pointer. The name is pale until the files have arrived. Drop
+them on another app, or anywhere else. They are saved to the Downloads folder
+either way, never replacing what is there, and a notification opens them or
+their folder. Bring them back to the window to change your mind.
+
+Some apps, such as Chromium 159, only take files that have arrived when they
+are dropped. Folders and more than 64 MB at once don't work yet. Under X11
+and with a Mac that runs an older Frostlight, files are saved without being
+dropped on anything.
+
+File copies and drags use `text/uri-list`. Sandboxed receivers that require
+the FileTransfer portal may be unable to read those paths. Copied files are
+staged in `$XDG_RUNTIME_DIR/frostlight-transfers`. Publication failure
+discards the staged files. The next incoming copy of files reclaims owned
+batches at least an hour old. Without another one, files may remain until
+runtime-directory cleanup. The shared staging budget is 256 MiB with a minimum
+charge of 4 KiB per file. Paste copied files promptly if they need to last.
 
 `Audio::metrics()` reports cumulative missing and trimmed stereo frames for
 one playback stream. Divide by 48 for milliseconds. Missing frames exclude

@@ -1,6 +1,7 @@
 use super::{
     awake::Awake,
     codec::{Frame, Gpu},
+    drag::Drags,
     geometry::Geometry,
     keys::{Keyboard, Rect},
     overlay::{self, Banner, Bar, Card, Commands, DraftStyle},
@@ -82,6 +83,8 @@ impl Sdl {
                 SDL_SetHint(SDL_HINT_APP_ID, c"frostlight-benchmark".as_ptr());
             }
             SDL_SetHint(SDL_HINT_MOUSE_DPI_SCALE_CURSORS, c"1".as_ptr());
+            // The click that focuses a window counts, like in other apps here.
+            SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, c"1".as_ptr());
             // This computer locks as usual. awake.rs has the exception.
             SDL_SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER, c"1".as_ptr());
             // We draw what an input method composes, but not its candidates.
@@ -258,11 +261,13 @@ pub struct Display {
     // Looked up on first use. None if the compositor has no virtual keyboard.
     pub(super) desktop: std::cell::RefCell<Option<Option<Desktop>>>,
     pub(super) awake: std::cell::RefCell<Option<Awake>>,
+    pub(super) drags: std::cell::RefCell<Option<Drags>>,
 }
 impl Drop for Display {
     fn drop(&mut self) {
         self.desktop.take();
         self.awake.take();
+        self.drags.take();
         unsafe {
             SDL_SetCursor(SDL_GetDefaultCursor());
             if !self.cursor.is_null() {
@@ -323,6 +328,7 @@ impl Display {
                 geometry,
                 desktop: Default::default(),
                 awake: Default::default(),
+                drags: Default::default(),
             };
             ensure!(!d.renderer.is_null(), error());
             d.gpu = Gpu::new(d.renderer);

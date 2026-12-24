@@ -24,6 +24,7 @@ pub const ABLE: [u8; 4] = *b"cap2";
 /// The Mac's clipboard changed and its content isn't coming. One byte why.
 pub const KEPT: [u8; 4] = *b"kpt2";
 pub const KEPT_TOO_LARGE: u8 = 1;
+pub const KEPT_FOLDER: u8 = 2;
 /// Something on the Mac pastes the clipboard Linux offered.
 pub const WANTED: [u8; 4] = *b"ask2";
 /// Where the Mac types next: x, y, width and height as big-endian u16 in the
@@ -44,6 +45,10 @@ pub const MENU_LEADS: u8 = 2;
 pub const MENU_MARKED: u8 = 4;
 /// A web address that the mirrored app opened.
 pub const LINK: [u8; 4] = *b"lnk2";
+/// A drag in the mirrored app holds files: how many in one byte, then the name
+/// of the first. Or, after Command::DragOut, a zero and one byte why they
+/// aren't coming, as in KEPT.
+pub const FILES: [u8; 4] = *b"fil2";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Header {

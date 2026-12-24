@@ -1,0 +1,44 @@
+#!/usr/bin/env python3
+"""Tell that files from a Mac were saved. A click opens the file, or the
+folder, even after the window they were dragged from is closed."""
+import html
+from pathlib import Path
+import subprocess
+import sys
+
+
+def ask(*command):
+    try:
+        done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True)
+        return done.stdout.decode().strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
+def main(files):
+    first, others = files[0], len(files) - 1
+    title = f"{first.name} and {others} more" if others else first.name
+    # This part may use markup.
+    text = "Saved to " + html.escape(first.parent.name, quote=False)
+    actions = [] if others else ["--action=default=Open"]
+    # Not every desktop has a file manager.
+    if ask("xdg-mime", "query", "default", "inode/directory"):
+        actions.append(f"--action={'default' if others else 'folder'}=Show in folder")
+    # Waits, then prints the action that was chosen. Older versions have none.
+    choice = ask("notify-send", "--app-name=Frostlight", "--icon=folder-download", *actions,
+                 "--", title, text)
+    if choice is None:
+        return subprocess.call(["notify-send", "--", title, text])
+    if choice == "default" and not others:
+        return subprocess.call(["xdg-open", first])
+    # Some file managers can point at the files. Any can open the folder.
+    manager = "org.freedesktop.FileManager1"
+    if choice and ask("gdbus", "call", "--session", "--dest", manager,
+                      "--object-path", "/org/freedesktop/FileManager1",
+                      "--method", manager + ".ShowItems",
+                      str([file.as_uri() for file in files]), "") is None:
+        return subprocess.call(["xdg-open", first.parent])
+
+
+if __name__ == "__main__" and sys.argv[1:]:
+    sys.exit(main([Path(name) for name in sys.argv[1:]]))

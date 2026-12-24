@@ -49,8 +49,8 @@ The app palette needs working Vulkan drivers. The SDL window picker can run
 without Vulkan. Both ship together. For software rendering, install Mesa's
 DRI drivers with their dependencies (`libgl1-mesa-dri` on Debian and Ubuntu,
 `mesa-dri-drivers` on Fedora). Hyprland, systemd, D-Bus and a tray are
-optional. For clipboard support install wl-clipboard and coreutils. For the
-file drag shelf add PyGObject and GTK 3. For notifications add notify-send.
+optional. For clipboard support install wl-clipboard and coreutils. For
+notifications add notify-send.
 
 ### Check native dependencies
 

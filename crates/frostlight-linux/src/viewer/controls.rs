@@ -21,6 +21,8 @@ use std::{
 
 // Pointer travel that turns a Super+click into the desktop's window drag.
 const WINDOW_DRAG: f32 = 6.;
+// How far a drag may leave the window and still belong to the Mac app.
+const OVERSHOOT: f64 = 16.;
 // The menu bar's share of a Mac screen, in pointer units. A little generous.
 const MENU_BAR: i32 = 65_535 / 25;
 const UNLOCK_POINTER_RETRY: Duration = Duration::from_secs(1);
@@ -215,6 +217,9 @@ pub struct Controls {
     local_buttons: u32,
     drops: Vec<std::path::PathBuf>,
     dragging: bool,
+    // What the Mac app drags, and whether that has left the window.
+    files: Option<String>,
+    outside: bool,
     wheel: WheelMotion,
     shortcut: Option<SDL_Keycode>,
     held_modifiers: SDL_Keymod,
@@ -311,6 +316,8 @@ impl Controls {
             local_buttons: 0,
             drops: vec![],
             dragging: false,
+            files: None,
+            outside: false,
             wheel: WheelMotion::default(),
             shortcut: None,
             held_modifiers: SDL_KMOD_NONE,
@@ -524,10 +531,35 @@ impl Controls {
         }
         self.keyboard.hover = None;
     }
-    fn maybe_drag_out(&mut self, tx: &Sender) -> Result<()> {
-        if self.dragging && tx.transfers() {
-            self.send(tx, Command::DragOut)?;
-            self.dragging = false;
+    /// The Mac app began to drag files.
+    pub fn drag_files(&mut self, d: &Display, tx: &Sender, label: String) -> Result<()> {
+        if self.dragging {
+            self.files = Some(label);
+            // A quick hand is out of the window before the Mac notices.
+            if self.outside {
+                self.maybe_drag_out(d, tx)?;
+            }
+        }
+        Ok(())
+    }
+    fn maybe_drag_out(&mut self, d: &Display, tx: &Sender) -> Result<()> {
+        // Older Macs find out by themselves, and send nothing if it is text.
+        let told = tx.tells_drags();
+        if !self.dragging || !self.allowed || !tx.transfers() || told && self.files.is_none() {
+            return Ok(());
+        }
+        self.dragging = false;
+        let delivery = tx.drag_out()?;
+        let label = self.files.take();
+        if label.is_some() {
+            // The drag goes on here. On the Mac, the files might fall into a
+            // folder at the edge of the window.
+            for down in [true, false] {
+                tx.send(Command::Key(53, down, false, 0))?;
+            }
+        }
+        if !label.is_some_and(|label| d.drag_out(&label, &delivery)) {
+            delivery.over(true);
         }
         Ok(())
     }
@@ -698,8 +730,10 @@ impl Controls {
             return Ok(());
         }
         let drag = m.state.0 != 0;
-        if drag && (m.x < 0. || m.y < 0. || m.x >= size.0 as f32 || m.y >= size.1 as f32) {
-            self.maybe_drag_out(tx)?;
+        let off = |at: f64, size: i32| at < -OVERSHOOT || at >= f64::from(size) + OVERSHOOT;
+        self.outside = off(x, size.0) || off(y, size.1);
+        if drag && self.outside {
+            self.maybe_drag_out(d, tx)?;
         }
         self.bar.hover = (!drag).then(|| self.bar.hit(size, x, y)).flatten();
         let over_banner = if let Some(banner) = &mut self.banner {
@@ -814,7 +848,7 @@ impl Controls {
             && (1..=3).contains(&b.button)
         {
             if b.button == 1 {
-                self.dragging = b.down;
+                (self.dragging, self.outside, self.files) = (b.down, false, None);
                 if let Some(t) = &mut self.typing {
                     t.clicked(b.x, b.y);
                     d.compose(&t.draft, t.place(d));
@@ -893,7 +927,8 @@ impl Controls {
             }
             SDL_EVENT_WINDOW_MOUSE_LEAVE => {
                 self.wheel = WheelMotion::default();
-                self.maybe_drag_out(tx)?;
+                self.outside = true;
+                self.maybe_drag_out(d, tx)?;
                 self.local_cursor = true;
                 self.clear_hover();
                 self.keyboard.pressed = None;
@@ -1487,6 +1522,102 @@ mod tests {
         Ok(())
     }
 
+    fn files_are_dragged_out(d: &Display) -> Result<()> {
+        let (socket, peer) = UnixStream::pair()?;
+        peer.set_read_timeout(Some(std::time::Duration::from_secs(3)))?;
+        let tx = Sender::start(&socket, true, None)?;
+        tx.presented(1);
+        let mut lines = BufReader::new(&peer)
+            .lines()
+            .map(|line| line.expect("writer stopped"))
+            .filter(|line| !line.starts_with("PING "));
+        let mut expect = |commands: &str| -> Result<()> {
+            tx.send(Command::Mute(false))?;
+            let mut said: Vec<_> = lines
+                .by_ref()
+                .take_while(|line| line != "I 1 U 0")
+                .collect();
+            // Only what is still in the queue is merged.
+            said.dedup();
+            assert_eq!(said.join("\n"), commands);
+            Ok(())
+        };
+        expect("I 0 C")?;
+        let mut c = Controls::new(true, &Options::default(), false);
+        let button = |c: &mut Controls, down| {
+            let button = SDL_MouseButtonEvent {
+                r#type: if down {
+                    SDL_EVENT_MOUSE_BUTTON_DOWN
+                } else {
+                    SDL_EVENT_MOUSE_BUTTON_UP
+                },
+                button: 1,
+                down,
+                clicks: 1,
+                x: 20.,
+                y: 20.,
+                ..Default::default()
+            };
+            c.handle(d, &tx, SDL_Event { button }).map(drop)
+        };
+        let leave = |c: &mut Controls, held: bool| {
+            for x in [-20., -90.] {
+                let motion = SDL_MouseMotionEvent {
+                    r#type: SDL_EVENT_MOUSE_MOTION,
+                    state: SDL_MouseButtonFlags(held.into()),
+                    x,
+                    y: 20.,
+                    ..Default::default()
+                };
+                c.on_motion(d, &tx, motion)?;
+            }
+            Ok::<_, anyhow::Error>(())
+        };
+        let (mx, my) = d.pointer(20., 20., false).unwrap();
+        let press = |down| format!("I 1 M {mx} {my} 0 0\nI 1 B 0 {down} 1 0");
+        // With a button held, the Mac's pointer stays at the edge.
+        let edge = format!("I 1 M 0 {my} 0 0");
+        let ended = "I 1 D\nI 1 K 53 1 0 0\nI 1 K 53 0 0 0";
+        // An older Mac has to be asked every time, and goes on with its drag.
+        for (able, files, said) in [
+            ("", false, format!("I 1 D\n{edge}")),
+            ("drags", false, edge.clone()),
+            ("drags", true, format!("{ended}\n{edge}")),
+        ] {
+            tx.able(&crate::protocol::Abilities::parse(&format!("9.0.0 {able}")));
+            button(&mut c, true)?;
+            expect(&press(1))?;
+            if files {
+                c.drag_files(d, &tx, "a.pdf".into())?;
+                expect("")?;
+            }
+            let motion = SDL_MouseMotionEvent {
+                r#type: SDL_EVENT_MOUSE_MOTION,
+                state: SDL_MouseButtonFlags(1),
+                x: -9.,
+                y: 20.,
+                ..Default::default()
+            };
+            // Something at the edge is easy to miss by a little.
+            c.on_motion(d, &tx, motion)?;
+            expect(&edge)?;
+            leave(&mut c, true)?;
+            expect(&said)?;
+            button(&mut c, false)?;
+            expect(&press(0))?;
+            leave(&mut c, false)?;
+            // Too late, or about a drag that has ended.
+            c.drag_files(d, &tx, "a.pdf".into())?;
+            expect("")?;
+        }
+        // The Mac may notice after the pointer has left.
+        button(&mut c, true)?;
+        leave(&mut c, true)?;
+        expect(&format!("{}\n{edge}", press(1)))?;
+        c.drag_files(d, &tx, "a.pdf".into())?;
+        expect(ended)
+    }
+
     #[test]
     fn offscreen_session() -> Result<()> {
         // Never open a visible window or connect to a real user session in tests.
@@ -1575,6 +1706,7 @@ mod tests {
         typing_becomes_keys_or_text(&d, &tx, &mut expect)?;
         menus_are_searched_here(&mut d, &tx, &mut expect)?;
         links_open_here(&mut d, &tx, &mut expect)?;
+        files_are_dragged_out(&d)?;
         // Exercise the whole SDL-to-wire path with compositor-only Ctrl.
         // Transfers are disabled here so V is a key, never a clipboard read.
         assert!(!tx.transfers());

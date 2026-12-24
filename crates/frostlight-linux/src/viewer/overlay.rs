@@ -934,6 +934,47 @@ fn icon(c: &Context, bar: Bar, action: Action) -> Result<()> {
     Ok(())
 }
 
+/// What hangs on the pointer while files are dragged out of the window. Pale
+/// until they are here.
+pub fn dragged(label: &str, ready: bool) -> Result<ImageSurface> {
+    // Beside the pointer, not under it.
+    const LEFT: f64 = 16.;
+    const TOP: f64 = 12.;
+    const SIZE: f64 = 13.;
+    let font = |c: &Context| {
+        c.select_font_face(&family(label), FontSlant::Normal, FontWeight::Normal);
+        c.set_font_size(SIZE);
+    };
+    let (_, c) = canvas(1, 1)?;
+    font(&c);
+    let label = wrap(&c, label, 260., 1)?.pop().unwrap_or_default();
+    let width = c.text_extents(&label)?.x_advance().ceil();
+    let (w, h) = (width + 44., 30.);
+    let (surface, c) = canvas((LEFT + w + 8.) as i32, (TOP + h + 10.) as i32)?;
+    panel(&c, Rect(LEFT, TOP, w, h), 8.)?;
+    let middle = TOP + h / 2.;
+    let bright = if ready { 1. } else { 0.45 };
+    // A sheet of paper with a folded corner.
+    c.set_source_rgba(0.58, 0.79, 0.99, bright);
+    c.set_line_width(1.4);
+    c.new_path();
+    c.move_to(LEFT + 17., middle - 6.5);
+    c.line_to(LEFT + 12., middle - 6.5);
+    c.line_to(LEFT + 12., middle + 6.5);
+    c.line_to(LEFT + 22., middle + 6.5);
+    c.line_to(LEFT + 22., middle - 1.5);
+    c.line_to(LEFT + 17., middle - 6.5);
+    c.line_to(LEFT + 17., middle - 1.5);
+    c.line_to(LEFT + 22., middle - 1.5);
+    c.stroke()?;
+    c.set_source_rgba(0.95, 0.97, 1., bright);
+    font(&c);
+    let font = c.font_extents()?;
+    c.move_to(LEFT + 32., middle + (font.ascent() - font.descent()) / 2.);
+    c.show_text(&label)?;
+    Ok(surface)
+}
+
 #[test]
 fn toolbar_rows() {
     let size = Size(1200, 800);

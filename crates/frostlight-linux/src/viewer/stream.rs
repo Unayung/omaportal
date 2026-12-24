@@ -201,6 +201,8 @@ pub struct Update {
     pub awake: Option<bool>,
     pub menu: Vec<menu::Part>,
     pub links: Vec<String>,
+    /// What the Mac app began to drag.
+    pub files: Option<String>,
     pub host: Option<Abilities>,
     pub error: Option<anyhow::Error>,
 }
@@ -275,6 +277,7 @@ impl Stream {
             && pending.awake.is_none()
             && pending.menu.is_empty()
             && pending.links.is_empty()
+            && pending.files.is_none()
             && pending.host.is_none()
             && pending.children.is_empty();
         set(&mut pending);
@@ -403,6 +406,17 @@ impl Stream {
                 KEPT if tx.transfers() => {
                     tx.kept(read_inline(r, h, 1)? == [KEPT_TOO_LARGE]);
                 }
+                FILES if tx.transfers() => match read_inline(r, h, 256)?[..] {
+                    [0, why] => tx.no_files(why),
+                    [count, ref name @ ..] if count > 0 => {
+                        let label = match std::str::from_utf8(name)? {
+                            name if count == 1 && !name.is_empty() => name.to_owned(),
+                            _ => format!("{count} file{}", if count == 1 { "" } else { "s" }),
+                        };
+                        self.publish(|p| p.files = Some(label));
+                    }
+                    _ => bail!("Invalid files"),
+                },
                 WANTED if tx.transfers() => {
                     read_inline(r, h, 1)?;
                     tx.give()?;

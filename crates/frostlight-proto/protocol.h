@@ -31,7 +31,11 @@ enum {
     RECORD_CARET = FROST_TAG('c', 'a', 'r', '2'),
     RECORD_AWAKE = FROST_TAG('a', 'w', 'k', '2'),
     RECORD_MENU = FROST_TAG('m', 'n', 'u', '2'),
+    RECORD_FILES = FROST_TAG('f', 'i', 'l', '2'),
 };
+
+// Why Linux doesn't get something.
+enum { KEPT_HERE = 0, KEPT_TOO_LARGE = 1, KEPT_FOLDER = 2 };
 
 // What a menu record starts with, and the state of a row in it.
 enum { MENU_BEGIN = 1, MENU_END = 2 };

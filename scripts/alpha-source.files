@@ -43,6 +43,8 @@ crates/frostlight-linux/src/viewer/clipboard.rs
 crates/frostlight-linux/src/viewer/codec.rs
 crates/frostlight-linux/src/viewer/controls.rs
 crates/frostlight-linux/src/viewer/display.rs
+crates/frostlight-linux/src/viewer/downloads.rs
+crates/frostlight-linux/src/viewer/drag.rs
 crates/frostlight-linux/src/viewer/fonts.rs
 crates/frostlight-linux/src/viewer/geometry.rs
 crates/frostlight-linux/src/viewer/keys.rs
@@ -127,9 +129,9 @@ docs/transport.md
 docs/tray.md
 docs/typing.md
 install-linux
-linux/frostlight-drop
 linux/frostlight-manager.service
 linux/frostlight-password
+linux/frostlight-saved
 linux/frostlight-setup
 linux/frostlight-tray
 linux/frostlight.desktop
@@ -159,6 +161,7 @@ tests/menu.m
 tests/place.m
 tests/rate.c
 tests/run-mac
+tests/saved
 tests/setup
 tests/setup.m
 tests/test_alpha_source.py

@@ -1,9 +1,11 @@
 use super::{
     clipboard,
+    downloads::{self, Delivery},
     selection::{Newest, Selection},
 };
 use crate::protocol::{
-    Abilities, COMMAND, CONCEALED, Command, IMAGE, MAX_TRANSFER, TEXT, Typed, wire::CHUNK,
+    Abilities, COMMAND, CONCEALED, Command, IMAGE, MAX_TRANSFER, TEXT, Typed,
+    wire::{CHUNK, KEPT_FOLDER, KEPT_TOO_LARGE},
 };
 use anyhow::{Result, ensure};
 use std::{
@@ -49,7 +51,8 @@ fn urgent(cmd: Command) -> bool {
 }
 
 enum Publish {
-    Data(Vec<u8>, bool),
+    Copy(Vec<u8>),
+    Files(Vec<u8>, Arc<Delivery>),
     Notice(&'static str),
 }
 #[derive(Default)]
@@ -74,6 +77,7 @@ struct State {
     takes_text: AtomicBool,
     has_menus: AtomicBool,
     has_links: AtomicBool,
+    tells_drags: AtomicBool,
 }
 pub struct Sender {
     state: Arc<State>,
@@ -86,6 +90,8 @@ struct Transfers {
     // The latest change on Linux that the Mac knows about.
     offered: AtomicU64,
     copying: Mutex<Option<Instant>>,
+    // The drag whose files are on their way.
+    delivery: Mutex<Option<Arc<Delivery>>>,
 }
 impl Transfers {
     fn start(
@@ -151,10 +157,17 @@ impl Transfers {
                     break;
                 }
                 match item {
-                    Publish::Data(bytes, drag) => {
-                        if let Err(e) = clipboard::publish(bytes, drag, target.as_deref()) {
+                    Publish::Copy(bytes) => {
+                        if let Err(e) = clipboard::publish(bytes, target.as_deref()) {
                             clipboard::notify(&e.to_string());
                         }
+                    }
+                    Publish::Files(bytes, delivery) => {
+                        let saved = downloads::save(&bytes);
+                        if let Err(e) = &saved {
+                            clipboard::notify(&e.to_string());
+                        }
+                        delivery.arrived(saved.unwrap_or_default());
                     }
                     Publish::Notice(text) => clipboard::notify(text),
                 }
@@ -166,6 +179,7 @@ impl Transfers {
             selection,
             offered: AtomicU64::new(0),
             copying: Mutex::default(),
+            delivery: Mutex::default(),
         }
     }
     // A paste right after a copy must not send what Linux had before it.
@@ -251,14 +265,56 @@ impl Sender {
         let Some(t) = &self.transfers else {
             return Ok(());
         };
-        if !drag && let Some(selection) = &t.selection {
-            selection.kept();
+        let item = if drag {
+            let delivery = self.delivery().unwrap_or_else(|| {
+                let delivery = Arc::<Delivery>::default();
+                delivery.over(true);
+                delivery
+            });
+            Publish::Files(data, delivery)
+        } else {
+            if let Some(selection) = &t.selection {
+                selection.kept();
+            }
+            Publish::Copy(data)
+        };
+        t.publish.try_send(item).map_err(|_| stalled())
+    }
+    fn delivery(&self) -> Option<Arc<Delivery>> {
+        self.transfers.as_ref()?.delivery.lock().unwrap().take()
+    }
+    /// The Mac says when a drag has files.
+    pub fn tells_drags(&self) -> bool {
+        self.state.tells_drags.load(Ordering::Relaxed)
+    }
+    /// Asks for the files of the drag that left the window.
+    pub fn drag_out(&self) -> Result<Arc<Delivery>> {
+        let delivery = Arc::<Delivery>::default();
+        if let Some(t) = &self.transfers {
+            let before = t.delivery.lock().unwrap().replace(delivery.clone());
+            if let Some(before) = before {
+                before.arrived(vec![]);
+            }
         }
-        t.publish
-            .try_send(Publish::Data(data, drag))
-            .map_err(|_| stalled())
+        self.send(Command::DragOut)?;
+        Ok(delivery)
+    }
+    pub fn no_files(&self, why: u8) {
+        // Nobody waits if an older viewer's habit made the Mac answer.
+        let Some(delivery) = self.delivery() else {
+            return;
+        };
+        delivery.arrived(vec![]);
+        self.notice(match why {
+            KEPT_TOO_LARGE => "Files over 64 MB can't be dragged to this computer yet",
+            KEPT_FOLDER => "Folders can't be dragged to this computer yet. Compress it first.",
+            _ => "The Mac app didn't hand over the files",
+        });
     }
     pub fn failed(&self) {
+        if let Some(delivery) = self.delivery() {
+            delivery.arrived(vec![]);
+        }
         self.notice("Mac could not accept the transfer");
     }
     fn notice(&self, text: &'static str) {
@@ -272,6 +328,7 @@ impl Sender {
         able(&self.state.takes_text, Abilities::TEXT);
         able(&self.state.has_menus, Abilities::MENU);
         able(&self.state.has_links, Abilities::LINKS);
+        able(&self.state.tells_drags, Abilities::DRAGS);
     }
     /// Tells a Mac that can do it to send links here, once.
     pub fn ask_for_links(&self) -> Result<()> {

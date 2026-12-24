@@ -43,7 +43,11 @@ void closeWindow(void);
 // Clipboard sharing starts with watchClipboard. Call beginCopy before every
 // press and click, so a change that follows counts as the viewer's copy.
 void watchClipboard(void);
-void beginCopy(bool drag);
+void beginCopy(void);
+// Call followDrag before the left button goes down or up. If files are dragged
+// in between, a RECORD_FILES says so. exportDrag sends them from a thread of
+// its own, or a RECORD_FILES if that is impossible.
+void followDrag(bool down);
 void exportDrag(void);
 bool importClipboard(const uint8_t *data, size_t length);
 // Promise the Linux clipboard to Mac apps. When one asks, the AppKit thread

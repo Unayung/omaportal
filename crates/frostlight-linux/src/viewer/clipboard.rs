@@ -157,8 +157,32 @@ fn prune(root: &Path, now: std::time::SystemTime) -> Result<u64> {
     Ok(used)
 }
 
-fn extract(mut data: &[u8], runtime: &Path) -> Result<Staged> {
+/// The names and contents of the files in a packet.
+pub fn unpack(mut data: &[u8]) -> Result<Vec<(&str, &[u8])>> {
+    let mut files = vec![];
+    while !data.is_empty() {
+        ensure!(files.len() < 64 && data.len() >= 6, "Invalid file header");
+        let n = u16::from_be_bytes(data[0..2].try_into()?) as usize;
+        let len = u32::from_be_bytes(data[2..6].try_into()?) as usize;
+        data = &data[6..];
+        ensure!(
+            (1..=255).contains(&n) && n + len <= data.len(),
+            "Invalid file size"
+        );
+        let name = std::str::from_utf8(&data[..n])?;
+        ensure!(
+            !name.contains(['/', '\\', '\0']) && !matches!(name, "." | ".."),
+            "Invalid filename"
+        );
+        files.push((name, &data[n..n + len]));
+        data = &data[n + len..];
+    }
+    ensure!(!files.is_empty(), "Empty file list");
+    Ok(files)
+}
+fn extract(data: &[u8], runtime: &Path) -> Result<Staged> {
     use std::os::unix::fs::DirBuilderExt;
+    let unpacked = unpack(data)?;
     ensure!(runtime.is_absolute(), "Invalid runtime directory");
     let root = runtime.join("frostlight-transfers");
     fs::DirBuilder::new()
@@ -179,38 +203,21 @@ fn extract(mut data: &[u8], runtime: &Path) -> Result<Staged> {
     fs::create_dir(&files)?;
     fs::File::create_new(dir.path().join(".frostlight-v1"))?;
     let mut uris = String::new();
-    let mut count = 0;
-    while !data.is_empty() {
-        count += 1;
-        ensure!(count <= 64 && data.len() >= 6, "Invalid file header");
-        let n = u16::from_be_bytes(data[0..2].try_into()?) as usize;
-        let len = u32::from_be_bytes(data[2..6].try_into()?) as usize;
-        data = &data[6..];
-        ensure!(
-            (1..=255).contains(&n) && n + len <= data.len(),
-            "Invalid file size"
-        );
-        let name = std::str::from_utf8(&data[..n])?;
-        ensure!(
-            !name.contains(['/', '\\', '\0']) && !matches!(name, "." | ".."),
-            "Invalid filename"
-        );
-        used = used.saturating_add((len as u64).max(4096));
+    for (name, bytes) in unpacked {
+        used = used.saturating_add((bytes.len() as u64).max(4096));
         ensure!(
             used <= SPOOL_LIMIT,
             "Temporary file transfer storage full. Try again later."
         );
         let path = files.join(name);
-        fs::File::create_new(&path)?.write_all(&data[n..n + len])?;
+        fs::File::create_new(&path)?.write_all(bytes)?;
         uris.push_str(
             Url::from_file_path(path)
                 .map_err(|_| anyhow::anyhow!("Invalid file path"))?
                 .as_str(),
         );
         uris.push_str("\r\n");
-        data = &data[n + len..];
     }
-    ensure!(count > 0, "Empty file list");
     Ok(Staged {
         dir,
         uris: uris.into_bytes(),
@@ -229,16 +236,16 @@ pub fn copy(mime: &str, data: &[u8]) -> Result<()> {
     ensure!(status.success(), "Wayland refused clipboard data");
     Ok(())
 }
-pub fn publish(packet: Vec<u8>, drag: bool, selection: Option<&Selection>) -> Result<()> {
+pub fn publish(packet: Vec<u8>, selection: Option<&Selection>) -> Result<()> {
     let (&kind, data) = packet.split_first().context("Missing clipboard type")?;
     let mut staged = None;
     let uris;
     let (formats, data): (&[&str], _) = match kind {
-        b'T' if !drag => {
+        b'T' => {
             std::str::from_utf8(data)?;
             (&TEXT, data)
         }
-        b'I' if !drag && data.starts_with(b"\x89PNG\r\n\x1a\n") => (&["image/png"], data),
+        b'I' if data.starts_with(b"\x89PNG\r\n\x1a\n") => (&["image/png"], data),
         b'F' => {
             let root =
                 PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").context("No runtime directory")?);
@@ -255,14 +262,6 @@ pub fn publish(packet: Vec<u8>, drag: bool, selection: Option<&Selection>) -> Re
     }
     if let Some(dir) = staged {
         let _ = dir.keep();
-    }
-    if drag {
-        let tray = std::env::current_exe()?.with_file_name("frostlight-drop");
-        let mut child = Command::new(tray).stdin(Stdio::piped()).spawn()?;
-        child.stdin.take().unwrap().write_all(data)?;
-        std::thread::spawn(move || {
-            let _ = child.wait();
-        });
     }
     Ok(())
 }
@@ -362,13 +361,13 @@ fn clipboard_formats() -> Result<()> {
         b"I\x89PNG\r\n\x1a\n".to_vec(),
         files(&[path])?,
     ] {
-        publish(packet.clone(), false, None)?;
+        publish(packet.clone(), None)?;
         assert_eq!(local()?, packet);
     }
     fs::remove_file("wl-paste")?;
     fs::remove_file("wl-copy")?;
     assert!(local().is_err());
-    assert!(publish(b"Ttest".to_vec(), false, None).is_err());
+    assert!(publish(b"Ttest".to_vec(), None).is_err());
     notify("Synthetic failure");
     Ok(())
 }

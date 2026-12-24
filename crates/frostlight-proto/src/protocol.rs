@@ -58,7 +58,10 @@ pub fn web_link(link: &str) -> bool {
 }
 
 /// What a host can do beyond FROST2 itself. Older hosts don't say.
-pub const ABILITIES: &str = concat!(env!("CARGO_PKG_VERSION"), " offer text hevc menu links");
+pub const ABILITIES: &str = concat!(
+    env!("CARGO_PKG_VERSION"),
+    " offer text hevc menu links drags"
+);
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Abilities {
@@ -76,6 +79,8 @@ impl Abilities {
     pub const MENU: &str = "menu";
     /// Command::Link.
     pub const LINKS: &str = "links";
+    /// Says when files are dragged, and why Command::DragOut brings none.
+    pub const DRAGS: &str = "drags";
 
     pub fn parse(text: &str) -> Self {
         let mut words = text.split_ascii_whitespace().map(str::to_owned);

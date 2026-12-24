@@ -108,8 +108,9 @@ browser](docs/install.md#links-in-your-linux-browser-optional).
 Audio can include other windows of the same app, or the whole system in
 desktop mode. Use `--mute` to start silently. **Settings → Clipboard and files**
 controls transfers. Use `--no-clipboard` for a single session. File drops
-paste into the active Mac target. Save received files before temporary
-storage is reclaimed. See [Linux controls and file handling](crates/frostlight-launcher/LINUX.md).
+paste into the active Mac target. Files dragged out of a Mac app, such as an
+email's attachments, go wherever you drop them and stay in your Downloads
+folder. Copied files are temporary until you paste them. See [Linux controls and file handling](crates/frostlight-launcher/LINUX.md).
 
 Mirrors stream over SSH-bootstrapped QUIC by default (falling back to SSH if
 UDP is blocked, or force SSH with `FROSTLIGHT_TRANSPORT=ssh`) and reconnect

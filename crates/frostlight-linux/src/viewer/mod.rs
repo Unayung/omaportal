@@ -6,6 +6,8 @@ mod clipboard;
 mod codec;
 mod controls;
 mod display;
+mod downloads;
+mod drag;
 mod fonts;
 mod geometry;
 mod keys;
@@ -640,9 +642,12 @@ fn render(
     let mut resize = (follows || d.geometry.is_some())
         .then(|| Resize::new(d.size, o.target.window().is_some(), connected));
     let mut spawned: Vec<process::Child> = Vec::new();
+    if c.allowed && tx.transfers() {
+        d.allow_drags();
+    }
     loop {
         spawned.retain_mut(|child| child.try_wait().ok().flatten().is_none());
-        let timeout = if last.elapsed().as_millis() < 150 {
+        let timeout = if last.elapsed().as_millis() < 150 || d.follow_drags() {
             8
         } else {
             100
@@ -714,6 +719,9 @@ fn render(
         }
         if let Some(caret) = update.caret {
             change.repaint |= c.set_caret(d, caret);
+        }
+        if let Some(files) = update.files {
+            c.drag_files(d, tx, files)?;
         }
         for link in update.links {
             change.repaint |= c.open_link(tx, &link)?;

@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# The notification about saved files, against programs that only take notes.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+saved=$PWD/linux/frostlight-saved
+root=$(mktemp -d)
+trap 'rm -rf "$root"' EXIT
+export HOME="$root" LOG="$root/log" PATH="$root/bin:/usr/bin:/bin"
+unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR
+mkdir "$root/bin"
+cd "$root/bin"
+cat > notify-send <<'END'
+#!/usr/bin/env bash
+{ printf 'notify'; printf ' [%s]' "$@"; echo; } >> "$LOG"
+[[ -z ${OLD:-} || $1 == -- ]] || exit 1
+printf %s "${CLICK:-}"
+END
+cat > xdg-open <<'END'
+#!/usr/bin/env bash
+echo "open $1" >> "$LOG"
+END
+cat > gdbus <<'END'
+#!/usr/bin/env bash
+echo "show ${*: -2:1}" >> "$LOG"
+[[ -n ${SHOWS:-} ]]
+END
+cat > xdg-mime <<'END'
+#!/usr/bin/env bash
+echo "${FILES-files.desktop}"
+END
+chmod +x ./*
+check() { # what is said and done, one line each
+    diff -u <(printf '%s\n' "$@") "$LOG" || { echo "Failed at line ${BASH_LINENO[0]}" >&2; exit 1; }
+    rm "$LOG"
+}
+app='[--app-name=Frostlight] [--icon=folder-download]'
+folder='[--action=folder=Show in folder]'
+dir="$root/My <&> Files"
+to='Saved to My &lt;&amp;&gt; Files'
+
+"$saved"
+test ! -e "$LOG"
+"$saved" "$dir/a <b>.pdf"
+check "notify $app [--action=default=Open] $folder [--] [a <b>.pdf] [$to]"
+CLICK=default "$saved" "$dir/-a.pdf"
+check "notify $app [--action=default=Open] $folder [--] [-a.pdf] [$to]" "open $dir/-a.pdf"
+CLICK=folder SHOWS=1 "$saved" "$dir/it's 界.pdf"
+check "notify $app [--action=default=Open] $folder [--] [it's 界.pdf] [$to]" \
+    "show ['file://$root/My%20%3C%26%3E%20Files/it%27s%20%E7%95%8C.pdf']"
+CLICK=default "$saved" "$dir/a" "$dir/b" "$dir/c"
+uri="file://$root/My%20%3C%26%3E%20Files"
+check "notify $app [--action=default=Show in folder] [--] [a and 2 more] [$to]" \
+    "show ['$uri/a', '$uri/b', '$uri/c']" "open $dir"
+FILES='' "$saved" "$dir/a"
+check "notify $app [--action=default=Open] [--] [a] [$to]"
+OLD=1 "$saved" "$dir/a"
+check "notify $app [--action=default=Open] $folder [--] [a] [$to]" "notify [--] [a] [$to]"
+echo "Saved files are announced"

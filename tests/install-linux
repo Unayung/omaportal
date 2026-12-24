@@ -54,14 +54,26 @@ test ! -e "$package/Cargo.toml"
 cmp LICENSE "$package/LICENSE"
 cmp THIRD_PARTY_NOTICES.md "$package/THIRD_PARTY_NOTICES.md"
 cmp docs/decoder.md "$package/docs/decoder.md"
-cp "$package/linux/frostlight-drop" "$root/backup"
-echo broken >> "$package/linux/frostlight-drop"
+cp "$package/linux/frostlight-saved" "$root/backup"
+echo broken >> "$package/linux/frostlight-saved"
 if "$installer"; then exit 1; fi
 cmp "$lib/.install.json" "$root/before"
-cp "$root/backup" "$package/linux/frostlight-drop"
+cp "$root/backup" "$package/linux/frostlight-saved"
 
-# Upgrade from the core package.
+# Upgrade from the core package. An earlier version had one more program.
+echo old > "$lib/frostlight-drop"
+python3 - "$lib" <<'PYTEST'
+import hashlib, json, sys
+from pathlib import Path
+lib = Path(sys.argv[1])
+receipt = lib / ".install.json"
+data = json.loads(receipt.read_text())
+data[str(lib.resolve() / "frostlight-drop")] = "sha256:" + hashlib.sha256(b"old\n").hexdigest()
+receipt.write_text(json.dumps(data))
+PYTEST
 "$installer"
+test ! -e "$lib/frostlight-drop"
+test -x "$lib/frostlight-saved"
 test -x "$lib/doctor"
 cmp "$root/source.tar.gz" "$lib/source.tar.gz"
 grep -Fx '' "$lib/checkout"

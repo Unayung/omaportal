@@ -10,7 +10,7 @@ Frostlight streams a macOS desktop or individual macOS windows to Linux (Wayland
 - `crates/frostlight-linux` — Linux viewer (SDL + FFmpeg VA-API/software decode + Cairo overlays), CLI entrypoint (`frostlight`), and persistent SSH connection manager (`frostlight-manager`).
 - `crates/frostlight-launcher` — GPUI application/window launcher (`frostlight-launcher`).
 - `crates/frostlight-unlock` — Clean-room MPL-2.0 remote Mac unlock (`frostlight-unlock`: RFB/SRP-6a + encrypted Screen Sharing control channel + dynamic HiDPI virtual display).
-- `linux/` — Installed helper scripts and desktop/systemd files (`frostlight-password`, `frostlight-tray`, `frostlight-drop`, `frostlight-manager.service`, `frostlight.desktop`).
+- `linux/` — Installed helper scripts and desktop/systemd files (`frostlight-password`, `frostlight-tray`, `frostlight-saved`, `frostlight-manager.service`, `frostlight.desktop`).
 
 ## Build, test, and deploy
 

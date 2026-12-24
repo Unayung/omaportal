@@ -45,7 +45,8 @@ unsafe extern "C" {
         allowed: bool,
     );
     fn watchClipboard();
-    fn beginCopy(drag: bool);
+    fn beginCopy();
+    fn followDrag(down: bool);
     fn exportDrag();
     fn importClipboard(data: *const u8, len: usize) -> bool;
     fn offerClipboard(kinds: u32);
@@ -351,7 +352,10 @@ extern "C" fn frostlightRead(screen: u32, allowed: bool) {
                 },
                 // Menus and buttons copy when the mouse is released.
                 Command::Key(_, true, ..) | Command::Button(..) if clipboard && allowed => {
-                    unsafe { beginCopy(matches!(cmd, Command::Button(0, true, ..))) };
+                    unsafe { beginCopy() };
+                    if let Command::Button(0, down, ..) = cmd {
+                        unsafe { followDrag(down) };
+                    }
                     input.apply(cmd, emit);
                 }
                 Command::Text(text) if allowed => unsafe {
@@ -382,7 +386,7 @@ extern "C" fn frostlightRead(screen: u32, allowed: bool) {
                         focusWindow();
                     }
                     if row > 0 && clipboard {
-                        beginCopy(false);
+                        beginCopy();
                     }
                     useMenu(row as u32);
                 },

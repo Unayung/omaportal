@@ -20,7 +20,9 @@ VIEWER, LAUNCHER, UNLOCK = "frostlight", "frostlight-launcher", "frostlight-unlo
 ARCH = os.uname().machine
 # The Mac's half is built from the very same source, so it comes along.
 SOURCE = "source.tar.gz"
-SCRIPTS = ("frostlight-tray", "frostlight-drop", "frostlight-password", "frostlight-setup")
+SCRIPTS = ("frostlight-tray", "frostlight-saved", "frostlight-password", "frostlight-setup")
+# Earlier versions had these.
+RETIRED = ("frostlight-drop",)
 EXECUTABLES = (VIEWER, LAUNCHER, UNLOCK, "install-linux", *("linux/" + name for name in SCRIPTS),
                "packaging/doctor")
 PAYLOAD = (*EXECUTABLES, "linux/frostlight.desktop", "linux/frostlight-manager.service",
@@ -49,7 +51,8 @@ class Layout:
         self.cli = self.bin_dir / "frostlight"
         self.shortcut = self.bin_dir / "frostlight-launcher"
         self.managed = {self.cli, self.shortcut, self.menu, self.palette, self.unit}
-        self.managed.update(self.lib / name for name in (*COMMANDS, SOURCE, CHECKOUT))
+        self.retired = {self.lib / name for name in RETIRED}
+        self.managed.update(self.lib / name for name in (*COMMANDS, SOURCE, CHECKOUT, *RETIRED))
 
     def _xdg(self, name, fallback):
         path = Path(os.getenv(name, ""))
@@ -176,7 +179,7 @@ def install_files(layout, owned, viewer, launcher, unlock, source=None):
         layout.lib / LAUNCHER: launcher,
         layout.lib / UNLOCK: unlock,
         layout.lib / "doctor": Path("packaging/doctor"),
-        layout.lib / "frostlight-drop": Path("linux/frostlight-drop"),
+        layout.lib / "frostlight-saved": Path("linux/frostlight-saved"),
         layout.lib / "frostlight-password": Path("linux/frostlight-password"),
         layout.lib / "frostlight-setup": Path("linux/frostlight-setup"),
         layout.lib / "frostlight-tray": tray,
@@ -212,6 +215,9 @@ def install_files(layout, owned, viewer, launcher, unlock, source=None):
     if not owned and layout.lib.exists() and not layout.cli.exists() and any(layout.lib.iterdir()):
         sys.exit(f"Refusing to replace {layout.lib}")
     commit(layout, files, links)
+    for path in layout.retired:
+        if key(path) in owned and fingerprint(path) == owned[key(path)]:
+            path.unlink()
     reload_systemd(layout)
 
 

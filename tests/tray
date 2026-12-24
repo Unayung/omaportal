@@ -8,7 +8,7 @@ export HOME="$root" XDG_RUNTIME_DIR="$root" XDG_CONFIG_HOME="$root/config" XDG_D
 unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET HYPRLAND_INSTANCE_SIGNATURE FROSTLIGHT_DEV_DIR DBUS_SESSION_BUS_ADDRESS
 cp install-linux "$root/"
 mkdir "$root/linux" "$root/packaging"
-cp linux/frostlight.desktop linux/frostlight-tray linux/frostlight-drop linux/frostlight-password linux/frostlight-setup linux/frostlight-manager.service "$root/linux/"
+cp linux/frostlight.desktop linux/frostlight-tray linux/frostlight-saved linux/frostlight-password linux/frostlight-setup linux/frostlight-manager.service "$root/linux/"
 cp packaging/doctor "$root/packaging/"
 cd "$root"
 cat > frostlight <<'EOF'
@@ -46,8 +46,6 @@ grep -qx 'test error' err
 grep -qx original frostlight.log
 : > events
 timeout 3 python3 -S "$tray"
-printf 'file:///test\n' | timeout 3 python3 -S "$HOME/.local/lib/frostlight/frostlight-drop"
-printf 'file:///test\n' | GDK_BACKEND=wayland timeout 3 "$HOME/.local/lib/frostlight/frostlight-drop"
 timeout 3 "$tray"
 export PATH="$HOME:$PATH" INVOCATION_ID=test
 dbus-run-session -- python3 - "$tray" <<'PY'
