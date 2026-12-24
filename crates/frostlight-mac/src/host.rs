@@ -6,7 +6,7 @@ use incoming::{Action, Incoming};
 use links::Links;
 use output::{OUTPUT, Output};
 
-use crate::protocol::{Command, Size, line};
+use crate::protocol::{Command, Phase, Size, line};
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     env,
@@ -253,6 +253,8 @@ struct Input {
     window: bool,
     held: std::collections::BTreeSet<i32>,
     buttons: [bool; 3],
+    // Fingers are on a touchpad.
+    scrolling: bool,
 }
 impl Input {
     fn apply(&mut self, cmd: Command, mut emit: impl FnMut(u8, i32, i32, i32, i32) -> bool) {
@@ -266,6 +268,9 @@ impl Input {
                     if std::mem::take(down) {
                         emit(b'B', i as i32, 0, 1, 0);
                     }
+                }
+                if std::mem::take(&mut self.scrolling) {
+                    emit(b'W', 0, 0, Phase::Ended as i32, 0);
                 }
             }
             Key(key, down, repeat, mods) => {
@@ -289,8 +294,13 @@ impl Input {
                     *pressed = down;
                 }
             }
-            Wheel(x, y, m) => {
-                emit(b'W', x, y, 0, m);
+            Wheel(up, left, phase, mods) => {
+                let posted = emit(b'W', up, left, phase as i32, mods);
+                match phase {
+                    Phase::Began | Phase::Moved => self.scrolling |= posted,
+                    Phase::Ended => self.scrolling = false,
+                    Phase::Wheel | Phase::Rests => {}
+                }
             }
             Move(x, y, m) => {
                 emit(b'M', x, y, 0, m);
@@ -400,6 +410,8 @@ extern "C" fn frostlightRead(screen: u32, allowed: bool) {
     }
     drop(links);
     input.apply(Command::Reset, emit);
+    // What still coasts would only stop without a word.
+    input.apply(Command::Wheel(0, 0, Phase::Rests, 0), emit);
     unsafe { frostlightExit(0) }
 }
 
@@ -679,5 +691,30 @@ mod tests {
             events,
             [(b'K', 55, 1), (b'B', 0, 1), (b'K', 55, 0), (b'B', 0, 0)]
         );
+    }
+
+    #[test]
+    fn gestures_end_with_their_viewer() {
+        let scroll = |phase| Command::Wheel(3, 0, phase, 0);
+        for (accepted, phases, ends) in [
+            (true, &[Phase::Began, Phase::Moved][..], true),
+            (true, &[Phase::Began, Phase::Ended][..], false),
+            (true, &[Phase::Wheel][..], false),
+            (false, &[Phase::Began, Phase::Moved][..], false),
+        ] {
+            let mut input = Input::default();
+            for phase in phases {
+                input.apply(scroll(*phase), |_, _, _, _, _| accepted);
+            }
+            let mut events = vec![];
+            for _ in 0..2 {
+                input.apply(Command::Reset, |kind, up, left, phase, _| {
+                    events.push((kind, up, left, phase));
+                    true
+                });
+            }
+            let end = (b'W', 0, 0, Phase::Ended as i32);
+            assert_eq!(events, vec![end; ends.into()], "{phases:?}");
+        }
     }
 }

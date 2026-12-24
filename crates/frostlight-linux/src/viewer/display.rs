@@ -7,6 +7,7 @@ use super::{
     overlay::{self, Banner, Bar, Card, Commands, DraftStyle},
     shortcuts::Desktop,
     stream::Shape,
+    touchpad::Touchpad,
 };
 use crate::protocol::Size;
 
@@ -283,6 +284,7 @@ pub struct Display {
     pub(super) desktop: std::cell::RefCell<Option<Option<Desktop>>>,
     pub(super) awake: std::cell::RefCell<Option<Awake>>,
     pub(super) drags: std::cell::RefCell<Option<Drags>>,
+    pub(super) touchpad: std::cell::RefCell<Option<Touchpad>>,
 }
 impl Drop for Display {
     fn drop(&mut self) {
@@ -350,6 +352,7 @@ impl Display {
                 desktop: Default::default(),
                 awake: Default::default(),
                 drags: Default::default(),
+                touchpad: Default::default(),
             };
             ensure!(!d.renderer.is_null(), error());
             d.gpu = Gpu::new(d.renderer);

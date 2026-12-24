@@ -1,4 +1,5 @@
 #import "../crates/frostlight-mac/mac/Input.m"
+#import "../crates/frostlight-mac/mac/Scroll.m"
 #include <assert.h>
 
 // A text field takes what an input method on Linux composed, all of it and as

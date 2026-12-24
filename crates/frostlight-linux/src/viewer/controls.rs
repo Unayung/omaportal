@@ -7,9 +7,10 @@ use super::{
     overlay::{Action, Action::*, Banner, BannerAction, BannerKind, Bar},
     shortcuts::{Shortcuts, Trigger, Verdict, modifier},
     stream::Sender,
+    touchpad::Scroll,
     typing::{Caret, Draft, Stroke, Typing, string, stroke},
 };
-use crate::protocol::{COMMAND, CONTROL, Command, SHIFT};
+use crate::protocol::{COMMAND, CONTROL, Command, Phase, SHIFT};
 use anyhow::Result;
 use sdl3_sys::everything::*;
 use std::{
@@ -177,8 +178,13 @@ impl Drop for UnlockPointer {
     }
 }
 
-// The Mac accepts whole pixels, but a high-resolution wheel or touchpad can
-// send a long sequence of events smaller than one pixel each.
+/// Points on the Mac for a step of the wheel.
+const STEP: f64 = 36.;
+/// The longest that an app coasts after a flick.
+const COASTS: Duration = Duration::from_secs(2);
+
+// The Mac accepts whole points, but a high-resolution wheel or touchpad can
+// send a long sequence of events smaller than one point each.
 #[derive(Default)]
 struct WheelMotion {
     vertical: f64,
@@ -187,11 +193,11 @@ struct WheelMotion {
 }
 
 impl WheelMotion {
-    fn pixels(&mut self, y: f32, x: f32, modifiers: i32) -> (i32, i32) {
-        fn axis(remainder: &mut f64, delta: f32) -> i32 {
-            let pixels = f64::from(delta) * 36.0 + *remainder;
-            let whole = pixels.round_ties_even();
-            *remainder = pixels - whole;
+    fn points(&mut self, y: f64, x: f64, modifiers: i32) -> (i32, i32) {
+        fn axis(remainder: &mut f64, delta: f64) -> i32 {
+            let points = delta * STEP + *remainder;
+            let whole = points.round_ties_even();
+            *remainder = points - whole;
             whole as i32
         }
         if modifiers != self.modifiers {
@@ -221,6 +227,10 @@ pub struct Controls {
     files: Option<String>,
     outside: bool,
     wheel: WheelMotion,
+    // Fingers are scrolling something on the Mac.
+    rolling: bool,
+    // It goes on without them since then.
+    coasting: Option<Instant>,
     shortcut: Option<SDL_Keycode>,
     held_modifiers: SDL_Keymod,
     omarchy: bool,
@@ -319,6 +329,8 @@ impl Controls {
             files: None,
             outside: false,
             wheel: WheelMotion::default(),
+            rolling: false,
+            coasting: None,
             shortcut: None,
             held_modifiers: SDL_KMOD_NONE,
             omarchy: settings.omarchy_shortcuts,
@@ -477,6 +489,16 @@ impl Controls {
             if listen && !self.menu.is_open() {
                 self.send(tx, Command::Caret)?;
             }
+        }
+        let scrolls = d.scrolls();
+        // SDL says the same about these, only less.
+        let event = event.filter(|e| {
+            scrolls.is_none() || SDL_EventType(unsafe { e.r#type }) != SDL_EVENT_MOUSE_WHEEL
+        });
+        for scroll in scrolls.unwrap_or_default() {
+            let (mut x, mut y) = (0., 0.);
+            unsafe { SDL_GetMouseState(&mut x, &mut y) };
+            self.on_scroll(d, tx, scroll, (x, y))?;
         }
         let mut change = if let Some(event) = event {
             self.handle(d, tx, event)?
@@ -677,6 +699,7 @@ impl Controls {
         // Whatever is held down now is let go of here.
         self.send(tx, Command::Reset)?;
         self.dragging = false;
+        self.rolling = false;
         self.send(tx, Command::Menu(0))?;
         self.menu.open();
         Ok(())
@@ -872,30 +895,76 @@ impl Controls {
         }
         Ok(())
     }
-    fn on_wheel(&mut self, d: &Display, tx: &Sender, w: SDL_MouseWheelEvent) -> Result<()> {
-        let size = d.window_size();
-        let (x, y) = (w.mouse_x as f64, w.mouse_y as f64);
-        let over_ui = self.bar.hit(size, x, y).is_some()
-            || self.banner.is_some_and(|banner| banner.contains(size, x, y))
-            || self.keyboard.hit(size, x, y).is_some();
+    /// Whether to look often for what the fingers do next.
+    pub fn scrolling(&self) -> bool {
+        self.rolling || self.coasting.is_some_and(|since| since.elapsed() < COASTS)
+    }
+    fn on_scroll(
+        &mut self,
+        d: &Display,
+        tx: &Sender,
+        scroll: Scroll,
+        (x, y): (f32, f32),
+    ) -> Result<()> {
+        let (fingers, up, right) = match scroll {
+            Scroll::Wheel { y, x } => (false, y, x),
+            Scroll::Fingers { y, x } => (true, y, x),
+            Scroll::Lifted { y, x } => return self.lift(tx, y, x),
+            Scroll::Rest => {
+                if self.coasting.take().is_some() {
+                    self.send(tx, Command::Wheel(0, 0, Phase::Rests, 0))?;
+                }
+                return Ok(());
+            }
+        };
+        let phase = match (fingers && tx.takes_phases(), self.rolling) {
+            (false, _) => Phase::Wheel,
+            (true, false) => Phase::Began,
+            // It stays where it began.
+            (true, true) => return self.roll(tx, up, right, Phase::Moved),
+        };
         if self.returned() {
             return Ok(());
         }
+        let size = d.window_size();
+        let (px, py) = (x.into(), y.into());
+        let over_ui = self.bar.hit(size, px, py).is_some()
+            || self
+                .banner
+                .is_some_and(|banner| banner.contains(size, px, py))
+            || self.keyboard.hit(size, px, py).is_some();
         if self.menu.is_open() {
-            self.menu.scroll(-w.y);
+            self.menu.scroll(-up as f32);
         } else if self.holds_super()
             && let Some(s) = &self.shortcuts
             && s.uses(Trigger::Wheel, COMMAND)
         {
-            if w.y != 0. {
-                self.desktop_scroll = Some((Instant::now(), w.y.signum() as i32));
+            if up != 0. {
+                self.desktop_scroll = Some((Instant::now(), up.signum() as i32));
             }
-        } else if !over_ui && self.pointer(d, tx, w.mouse_x, w.mouse_y, false)? {
-            let modifiers = self.modifiers();
-            let (dy, dx) = self.wheel.pixels(w.y, w.x, modifiers);
-            if (dy, dx) != (0, 0) {
-                self.send(tx, Command::Wheel(dy, dx, modifiers))?;
-            }
+        } else if !over_ui && self.pointer(d, tx, x, y, false)? {
+            self.roll(tx, up, right, phase)?;
+        }
+        Ok(())
+    }
+    fn roll(&mut self, tx: &Sender, up: f64, right: f64, phase: Phase) -> Result<()> {
+        let modifiers = self.modifiers();
+        let (up, left) = self.wheel.points(up, -right, modifiers);
+        if (up, left) != (0, 0) {
+            self.rolling |= phase == Phase::Began;
+            self.coasting = None;
+            self.send(tx, Command::Wheel(up, left, phase, modifiers))?;
+        }
+        Ok(())
+    }
+    /// The Mac goes on from here, or stops if the fingers rested.
+    fn lift(&mut self, tx: &Sender, up: f64, right: f64) -> Result<()> {
+        self.wheel = WheelMotion::default();
+        if std::mem::take(&mut self.rolling) {
+            let speed = |steps: f64| (steps * STEP).round() as i32;
+            let (up, left) = (speed(up), speed(-right));
+            self.coasting = ((up, left) != (0, 0)).then(Instant::now);
+            self.send(tx, Command::Wheel(up, left, Phase::Ended, self.modifiers()))?;
         }
         Ok(())
     }
@@ -935,6 +1004,7 @@ impl Controls {
             }
             SDL_EVENT_WINDOW_FOCUS_LOST => {
                 self.wheel = WheelMotion::default();
+                self.rolling = false;
                 self.drops.clear();
                 self.shortcut = None;
                 self.held_modifiers = SDL_KMOD_NONE;
@@ -1013,7 +1083,9 @@ impl Controls {
                 self.on_button(d, tx, unsafe { e.button }, &mut change)?;
             }
             SDL_EVENT_MOUSE_WHEEL if !self.bench => {
-                self.on_wheel(d, tx, unsafe { e.wheel })?;
+                let w = unsafe { e.wheel };
+                let (y, x) = (w.y.into(), w.x.into());
+                self.on_scroll(d, tx, Scroll::Wheel { y, x }, (w.mouse_x, w.mouse_y))?;
             }
             _ => {}
         }
@@ -1086,12 +1158,12 @@ mod tests {
         let mut wheel = WheelMotion::default();
         let mut total = (0, 0);
         for _ in 0..64 {
-            let (dy, dx) = wheel.pixels(1.0 / 64.0, -1.0 / 128.0, 0);
+            let (dy, dx) = wheel.points(1.0 / 64.0, -1.0 / 128.0, 0);
             total.0 += dy;
             total.1 += dx;
         }
         assert_eq!(total, (36, -18));
-        assert_eq!(wheel.pixels(-1.0, 1.0, 0), (-36, 36));
+        assert_eq!(wheel.points(-1.0, 1.0, 0), (-36, 36));
     }
 
     #[test]
@@ -1099,23 +1171,23 @@ mod tests {
         let mut wheel = WheelMotion::default();
         let mut total = 0;
         for _ in 0..120 {
-            let (dy, dx) = wheel.pixels(1.0 / 120.0, 0.0, 0);
+            let (dy, dx) = wheel.points(1.0 / 120.0, 0.0, 0);
             assert_eq!(dx, 0);
             total += dy;
         }
         assert_eq!(total, 36);
-        assert_eq!(wheel.pixels(0.0, 1.0 / 8.0, 0), (0, 4));
-        assert_eq!(wheel.pixels(-1.0, 0.0, 0), (-36, 0));
-        assert_eq!(wheel.pixels(0.0, -1.0 / 8.0, 0), (0, -4));
+        assert_eq!(wheel.points(0.0, 1.0 / 8.0, 0), (0, 4));
+        assert_eq!(wheel.points(-1.0, 0.0, 0), (-36, 0));
+        assert_eq!(wheel.points(0.0, -1.0 / 8.0, 0), (0, -4));
     }
 
     #[test]
     fn wheel_remainders_do_not_cross_modifiers() {
         let mut wheel = WheelMotion::default();
         let fine = 1.0 / 128.0;
-        assert_eq!(wheel.pixels(fine, 0.0, 0), (0, 0));
-        assert_eq!(wheel.pixels(fine, 0.0, 1), (0, 0));
-        assert_eq!(wheel.pixels(fine, 0.0, 1), (1, 0));
+        assert_eq!(wheel.points(fine, 0.0, 0), (0, 0));
+        assert_eq!(wheel.points(fine, 0.0, 1), (0, 0));
+        assert_eq!(wheel.points(fine, 0.0, 1), (1, 0));
     }
 
     #[test]
@@ -1405,6 +1477,72 @@ mod tests {
         expect("I 1 K 0 1 0 0\nI 1 K 56 1 0 0")?;
         tx.able(&crate::protocol::Abilities::default());
         Ok(())
+    }
+
+    fn fingers_scroll_the_mac(
+        d: &Display,
+        tx: &Sender,
+        expect: &mut impl FnMut(&str) -> Result<()>,
+    ) -> Result<()> {
+        let mut c = Controls::new(true, &Options::default(), false);
+        let at = (300., 200.);
+        let (x, y) = d.pointer(at.0, at.1, false).unwrap();
+        let there = format!("I 1 M {x} {y} 0 0");
+        let fingers = |y, x| Scroll::Fingers { y, x };
+        let lifted = |y, x| Scroll::Lifted { y, x };
+        // An older Mac sees a wheel.
+        for scroll in [fingers(1., 0.5), lifted(100., 0.), Scroll::Rest] {
+            c.on_scroll(d, tx, scroll, at)?;
+        }
+        expect(&format!("{there}\nI 1 W 36 -18 0 0"))?;
+        assert!(!c.scrolling());
+        tx.able(&crate::protocol::Abilities::parse("9.0.0 phases"));
+        // Nothing moved by a whole point yet.
+        c.on_scroll(d, tx, fingers(0.01, 0.), at)?;
+        expect(&there)?;
+        assert!(!c.scrolling());
+        c.on_scroll(d, tx, fingers(1., 0.5), at)?;
+        expect(&format!("{there}\nI 1 W 36 -18 1 0"))?;
+        // It goes on wherever the pointer is.
+        c.on_scroll(d, tx, fingers(-2., 0.), (-9., -9.))?;
+        assert!(c.scrolling());
+        c.on_scroll(d, tx, lifted(-100., 50.), at)?;
+        expect("I 1 W -72 0 2 0\nI 1 W -3600 -1800 4 0")?;
+        assert!(c.scrolling());
+        // Fingers that come back stop it, once.
+        for scroll in [Scroll::Rest, Scroll::Rest, lifted(9., 9.)] {
+            c.on_scroll(d, tx, scroll, at)?;
+        }
+        expect("I 1 W 0 0 128 0")?;
+        assert!(!c.scrolling());
+        // Nothing coasts after fingers that rested, or once it goes on.
+        for speed in [0., 1.] {
+            c.on_scroll(d, tx, fingers(1., 0.), at)?;
+            c.on_scroll(d, tx, lifted(speed, 0.), at)?;
+            c.on_scroll(d, tx, Scroll::Wheel { y: 1., x: 0. }, at)?;
+            c.on_scroll(d, tx, Scroll::Rest, at)?;
+            expect(&format!(
+                "{there}\nI 1 W 36 0 1 0\nI 1 W {} 0 4 0\n{there}\nI 1 W 36 0 0 0",
+                speed * 36.
+            ))?;
+        }
+        // The bar has nothing to scroll.
+        let Size(w, h) = d.window_size();
+        c.bar.app = true;
+        c.on_scroll(d, tx, fingers(1., 0.), (w as f32 - 36., h as f32 / 2.))?;
+        expect("")?;
+        // What the Mac let go of begins again.
+        c.on_scroll(d, tx, fingers(1., 0.), at)?;
+        expect(&format!("{there}\nI 1 W 36 0 1 0"))?;
+        let window = SDL_WindowEvent {
+            r#type: SDL_EVENT_WINDOW_FOCUS_LOST,
+            ..Default::default()
+        };
+        c.handle(d, tx, SDL_Event { window })?;
+        assert!(!c.scrolling());
+        c.on_scroll(d, tx, lifted(9., 0.), at)?;
+        tx.able(&crate::protocol::Abilities::default());
+        expect("I 1 R 0 0 0 0")
     }
 
     fn menus_are_searched_here(
@@ -1707,6 +1845,7 @@ mod tests {
         menus_are_searched_here(&mut d, &tx, &mut expect)?;
         links_open_here(&mut d, &tx, &mut expect)?;
         files_are_dragged_out(&d)?;
+        fingers_scroll_the_mac(&d, &tx, &mut expect)?;
         // Exercise the whole SDL-to-wire path with compositor-only Ctrl.
         // Transfers are disabled here so V is a key, never a clipboard read.
         assert!(!tx.transfers());

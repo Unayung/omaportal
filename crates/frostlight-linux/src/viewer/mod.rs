@@ -23,6 +23,7 @@ mod picker;
 mod selection;
 mod shortcuts;
 mod stream;
+mod touchpad;
 mod typing;
 
 use crate::helper::{Said, reap_within};
@@ -650,9 +651,12 @@ fn render(
     if c.allowed && tx.transfers() {
         d.allow_drags();
     }
+    if c.allowed && !o.bench {
+        d.listen_for_scrolls();
+    }
     loop {
         spawned.retain_mut(|child| child.try_wait().ok().flatten().is_none());
-        let timeout = if last.elapsed().as_millis() < 150 || d.follow_drags() {
+        let timeout = if last.elapsed().as_millis() < 150 || d.follow_drags() || c.scrolling() {
             8
         } else {
             100

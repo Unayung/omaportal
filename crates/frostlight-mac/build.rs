@@ -30,6 +30,7 @@ fn main() {
         "Catalog",
         "Clipboard",
         "Notifications",
+        "Scroll",
         "Unlock",
     ] {
         cc.file(format!("mac/{name}.m"));

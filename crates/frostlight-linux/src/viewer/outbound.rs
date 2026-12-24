@@ -78,6 +78,7 @@ struct State {
     has_menus: AtomicBool,
     has_links: AtomicBool,
     tells_drags: AtomicBool,
+    takes_phases: AtomicBool,
 }
 pub struct Sender {
     state: Arc<State>,
@@ -329,6 +330,7 @@ impl Sender {
         able(&self.state.has_menus, Abilities::MENU);
         able(&self.state.has_links, Abilities::LINKS);
         able(&self.state.tells_drags, Abilities::DRAGS);
+        able(&self.state.takes_phases, Abilities::PHASES);
     }
     /// Tells a Mac that can do it to send links here, once.
     pub fn ask_for_links(&self) -> Result<()> {
@@ -339,6 +341,10 @@ impl Sender {
     }
     pub fn has_menus(&self) -> bool {
         self.state.has_menus.load(Ordering::Relaxed)
+    }
+    /// The Mac wants to know about fingers on a touchpad.
+    pub fn takes_phases(&self) -> bool {
+        self.state.takes_phases.load(Ordering::Relaxed)
     }
     pub fn takes_text(&self) -> bool {
         self.state.takes_text.load(Ordering::Relaxed)

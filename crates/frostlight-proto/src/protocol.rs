@@ -60,7 +60,7 @@ pub fn web_link(link: &str) -> bool {
 /// What a host can do beyond FROST2 itself. Older hosts don't say.
 pub const ABILITIES: &str = concat!(
     env!("CARGO_PKG_VERSION"),
-    " offer text hevc menu links drags notifications"
+    " offer text hevc menu links drags notifications phases"
 );
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -81,6 +81,8 @@ impl Abilities {
     pub const LINKS: &str = "links";
     /// Says when files are dragged, and why Command::DragOut brings none.
     pub const DRAGS: &str = "drags";
+    /// A Phase in Command::Wheel. Older hosts take every number for points.
+    pub const PHASES: &str = "phases";
 
     pub fn parse(text: &str) -> Self {
         let mut words = text.split_ascii_whitespace().map(str::to_owned);
@@ -105,6 +107,35 @@ impl Abilities {
                 (true, _) => Ordering::Less,
                 (false, more) => more.cmp(&false),
             })
+    }
+}
+
+/// What a scroll is part of, in macOS's numbers. A wheel only has steps. Fingers
+/// on a touchpad begin, move and leave, and macOS's apps bounce and coast by that.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i32)]
+pub enum Phase {
+    Wheel = 0,
+    Began = 1,
+    Moved = 2,
+    /// The fingers left at this speed, in points per second instead of points.
+    Ended = 4,
+    /// They rest on the touchpad, which stops what still coasts.
+    Rests = 128,
+}
+impl TryFrom<i32> for Phase {
+    type Error = anyhow::Error;
+    fn try_from(number: i32) -> Result<Self> {
+        [
+            Self::Wheel,
+            Self::Began,
+            Self::Moved,
+            Self::Ended,
+            Self::Rests,
+        ]
+        .into_iter()
+        .find(|phase| *phase as i32 == number)
+        .ok_or_else(|| anyhow::anyhow!("invalid phase"))
     }
 }
 
@@ -176,7 +207,8 @@ pub enum Command {
     Link(i32),
     Move(i32, i32, i32),
     Button(i32, bool, i32, i32),
-    Wheel(i32, i32, i32),
+    /// Points up and to the left.
+    Wheel(i32, i32, Phase, i32),
 }
 use Command::*;
 impl fmt::Display for Command {
@@ -202,7 +234,7 @@ impl fmt::Display for Command {
             Link(what) => write!(f, "H {what}"),
             Move(x, y, m) => write!(f, "M {x} {y} 0 {m}"),
             Button(b, d, n, m) => write!(f, "B {b} {} {n} {m}", d as u8),
-            Wheel(x, y, m) => write!(f, "W {x} {y} 0 {m}"),
+            Wheel(y, x, phase, m) => write!(f, "W {y} {x} {} {m}", phase as i32),
         }
     }
 }
@@ -281,7 +313,7 @@ impl std::str::FromStr for Command {
                     {
                         Button(a, b == 1, c, m)
                     }
-                    Some("W") => Wheel(a, b, m),
+                    Some("W") => Wheel(a, b, c.try_into()?, m),
                     _ => bail!("invalid command"),
                 }
             }
@@ -401,7 +433,8 @@ mod tests {
             Link(2),
             Move(0, 65535, SHIFT),
             Button(2, false, 1, CONTROL),
-            Wheel(-2, 5, OPTION),
+            Wheel(-2, 5, Phase::Wheel, OPTION),
+            Wheel(-2400, 0, Phase::Ended, 0),
         ] {
             assert_eq!(cmd.to_string().parse::<Command>().unwrap(), cmd);
         }
@@ -409,6 +442,7 @@ mod tests {
             "K 128 1 0 0",
             "B -1 0 0 0",
             "M 65536 0 0 0",
+            "W 1 1 3 0",
             "O 0",
             "O 4",
             "O 9",

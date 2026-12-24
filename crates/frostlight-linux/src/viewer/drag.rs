@@ -229,9 +229,14 @@ impl Drags {
         if self.state.left {
             (self.state.inside, self.state.left) = (false, false);
         }
-        // Asking a seat without a pointer for one is an error.
-        if self.pointer.is_none() && self.state.has_pointer {
-            self.pointer = Some(self.seat.get_pointer(&self.queue.handle(), ()));
+        // It comes and goes with the devices. Asking a seat without one is an
+        // error.
+        if self.pointer.is_some() != self.state.has_pointer {
+            if let Some(gone) = self.pointer.take() {
+                gone.release();
+            } else {
+                self.pointer = Some(self.seat.get_pointer(&self.queue.handle(), ()));
+            }
             let _ = self.connection.flush();
         }
     }

@@ -607,7 +607,7 @@ void reportCaret(CGDirectDisplayID screen, int waitMs) {
 // Keys go directly to the verified process. Pointer clicks need macOS hit
 // testing, so verify the actual topmost AX window before posting a press.
 bool deliverInput(CGEventRef event, uint8_t kind, bool down) {
-    if (!mirror.selected) {
+    if (!mirror.selected || (kind == 'w' && !owner.terminated)) {
         CGEventPost(kCGHIDEventTap, event);
         return true;
     }

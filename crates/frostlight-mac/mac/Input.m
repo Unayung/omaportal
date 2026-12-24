@@ -15,6 +15,9 @@ bool postInput(CGDirectDisplayID screen, uint8_t kind, int a, int b, int c, int 
         // Allow releases through, including the reader's disconnect reset.
         static int drag = -1;
         static CGPoint point;
+        // What began has to end, whatever the display does.
+        if (kind == 'W' && (c == kCGScrollPhaseEnded || c == kCGScrollPhaseMayBegin))
+            return scroll(point, a, b, c, modifiers(m));
         InputAction action = mainInputAction(kind, b);
         if (action == IgnoreInput)
             return false;
@@ -27,6 +30,8 @@ bool postInput(CGDirectDisplayID screen, uint8_t kind, int a, int b, int c, int 
             point = CGEventGetLocation(current);
             CFRelease(current);
         }
+        if ((kind == 'K' || kind == 'B') && b)
+            stopCoasting();
         const CGEventType press[] = {kCGEventLeftMouseDown, kCGEventRightMouseDown,
                                      kCGEventOtherMouseDown};
         const CGEventType release[] = {kCGEventLeftMouseUp, kCGEventRightMouseUp, kCGEventOtherMouseUp};
@@ -48,12 +53,10 @@ bool postInput(CGDirectDisplayID screen, uint8_t kind, int a, int b, int c, int 
             if (e)
                 CGEventSetIntegerValueField(e, kCGMouseEventClickState, c);
         } else if (kind == 'W') {
-            e = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 2, a, b);
+            return scroll(point, a, b, c, modifiers(m));
         }
         if (!e)
             return false;
-        if (kind == 'W' && !screen)
-            CGEventSetLocation(e, point);
         CGEventSetFlags(e, modifiers(m));
         bool posted = deliverInput(e, kind, b != 0);
         CFRelease(e);
@@ -76,6 +79,7 @@ bool postText(CGDirectDisplayID screen __unused, const uint8_t *text, size_t len
         if (!string.length || string.length > sizeof units / sizeof *units)
             return false;
         [string getCharacters:units range:NSMakeRange(0, string.length)];
+        stopCoasting();
         bool posted = false;
         for (int down = 1; down >= 0; down--) {
             CGEventRef e = CGEventCreateKeyboardEvent(NULL, 0, down);

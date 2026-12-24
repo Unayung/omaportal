@@ -67,6 +67,12 @@ your desktop decides whether a window may take the focus. Hyprland needs
 - **Smooth scrolling** accumulates fractional wheel motion on each axis so
   slow touchpad gestures can scroll or zoom in the mirrored app. Scrolling
   with different modifiers or leaving the window clears pending fractions.
+- **Touchpads** scroll like on a Mac. Pages bounce at their end, and coast
+  after a flick until your fingers are back on the touchpad or you press
+  something. This takes Wayland and a Mac with the same Frostlight. Where the
+  desktop has no `zwp_pointer_gestures_v1` version 3, resting fingers don't
+  stop a page, but scrolling does. Swiping sideways scrolls, but doesn't go
+  back to the last page.
 - **App shortcuts** starts on **Standard**, forwarding SDL modifiers. When
   adding a new Mac on Hyprland with `/usr/share/omarchy/version` present, the
   launcher selects **Omarchy** to restore Command for compositor-remapped

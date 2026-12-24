@@ -34,7 +34,12 @@ void trackWindow(void);
 void restoreWindow(void);
 bool resizeWindow(int w, int h);
 CGRect inputBounds(CGDirectDisplayID display);
+// The kind w stands for more of a scroll that was delivered as W before.
 bool deliverInput(CGEventRef event, uint8_t kind, bool down);
+// The phase is one of CGScrollPhase, or 0 for a wheel. At the end of a gesture,
+// up and left are its speed in points per second.
+bool scroll(CGPoint point, int up, int left, int phase, CGEventFlags flags);
+void stopCoasting(void);
 bool sessionLocked(void);
 // The app of the mirrored window, or the one in front on a desktop.
 pid_t mirroredApp(void);

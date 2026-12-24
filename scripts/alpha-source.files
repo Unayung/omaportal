@@ -63,6 +63,7 @@ crates/frostlight-linux/src/viewer/picker.rs
 crates/frostlight-linux/src/viewer/selection.rs
 crates/frostlight-linux/src/viewer/shortcuts.rs
 crates/frostlight-linux/src/viewer/stream.rs
+crates/frostlight-linux/src/viewer/touchpad.rs
 crates/frostlight-linux/src/viewer/typing.rs
 crates/frostlight-mac/Cargo.toml
 crates/frostlight-mac/build.rs
@@ -84,6 +85,7 @@ crates/frostlight-mac/mac/Links.plist
 crates/frostlight-mac/mac/Menu.m
 crates/frostlight-mac/mac/Notifications.m
 crates/frostlight-mac/mac/Rate.h
+crates/frostlight-mac/mac/Scroll.m
 crates/frostlight-mac/mac/Setup.m
 crates/frostlight-mac/mac/Unlock.m
 crates/frostlight-mac/mac/UnlockSession.h
@@ -169,6 +171,7 @@ tests/place.m
 tests/rate.c
 tests/run-mac
 tests/saved
+tests/scroll.m
 tests/setup
 tests/setup.m
 tests/test_alpha_source.py
