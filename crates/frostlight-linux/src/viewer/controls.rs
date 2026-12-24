@@ -8,7 +8,7 @@ use super::{
     shortcuts::{Shortcuts, Trigger, Verdict, modifier},
     stream::Sender,
     touchpad::Scroll,
-    typing::{Caret, Draft, Stroke, Typing, string, stroke},
+    typing::{Caret, Draft, Stroke, Typing, string, stroke, types},
 };
 use crate::protocol::{COMMAND, CONTROL, Command, Phase, SHIFT};
 use anyhow::Result;
@@ -239,7 +239,9 @@ pub struct Controls {
     shortcuts: Option<Shortcuts>,
     // The desktop has Super until it is released.
     yielded: bool,
-    lent_at: Option<Instant>,
+    // When the desktop got a button or a turn of the wheel.
+    lent_button: Option<Instant>,
+    lent_wheel: Option<Instant>,
     // A turn of the wheel the desktop will want once it listens again.
     desktop_scroll: Option<(Instant, i32)>,
     // A Super+click for the Mac, or the start of the desktop's window drag.
@@ -254,6 +256,10 @@ pub struct Change {
     pub action: Option<Action>,
     pub repaint: bool,
     pub resized: bool,
+}
+// Whatever the desktop makes of a button or scroll that it got comes back at once.
+fn returned(lent: Option<Instant>) -> bool {
+    lent.is_some_and(|at| at.elapsed() < Duration::from_millis(100))
 }
 fn shortcut(k: SDL_Keycode, held: i32) -> Option<Action> {
     if held & CONTROL == 0 || held & SHIFT == 0 {
@@ -319,7 +325,7 @@ impl Controls {
             },
             banner: None,
             acted: None,
-            menu: Default::default(),
+            menu: menu::Menu::new(options.used.clone()),
             local_cursor: false,
             allowed,
             bench: options.bench,
@@ -337,7 +343,8 @@ impl Controls {
             capture: app && settings.capture_shortcuts,
             shortcuts: (share && !settings.capture_shortcuts).then(|| Shortcuts::new(settings)),
             yielded: false,
-            lent_at: None,
+            lent_button: None,
+            lent_wheel: None,
             desktop_scroll: None,
             super_press: None,
             grab: None,
@@ -463,10 +470,9 @@ impl Controls {
     fn holds_super(&self) -> bool {
         !self.yielded && self.shared_modifiers() == COMMAND
     }
-    // Whatever the desktop makes of a lent button or scroll comes back at once.
-    fn returned(&self) -> bool {
-        self.lent_at
-            .is_some_and(|at| at.elapsed() < Duration::from_millis(100))
+    // Whether the desktop has the shortcuts back, except for some of the Mac's.
+    fn holds_shortcut(&self, s: &Shortcuts) -> bool {
+        self.holds_super() || !self.yielded && s.claims(self.shared_modifiers())
     }
     pub fn dispatch(
         &mut self,
@@ -512,13 +518,13 @@ impl Controls {
                 .take_if(|(at, _)| at.elapsed() > s.scroll_delay())
         {
             d.lend_wheel(steps);
-            self.lent_at = Some(Instant::now());
+            self.lent_wheel = Some(Instant::now());
         }
         // Wayland confirms fullscreen asynchronously. Compositor shortcuts
         // can also change it independently of our fullscreen button.
         let full = d.full();
-        let wanted = match self.shortcuts {
-            Some(_) => self.holds_super(),
+        let wanted = match &self.shortcuts {
+            Some(s) => self.holds_shortcut(s),
             None => self.capture || full,
         };
         let grab = self.allowed && !self.bench && wanted;
@@ -590,14 +596,20 @@ impl Controls {
     ) -> Result<()> {
         let flags = self.key_modifiers(&k);
         let listening = k.down && d.listening();
-        let typed = listening.then(|| d.typed()).flatten();
+        let typed = (listening && types(k.key)).then(|| d.typed()).flatten();
         let composing = d.sees_used_keys() && self.composing();
         let stroke = if listening {
             stroke(k.key, flags, typed.clone(), composing)
         } else {
             Stroke::Key
         };
-        if self.bar.app && k.down && k.key == SDLK_Q && flags & COMMAND != 0 {
+        // With one more key, it may be the desktop's.
+        let longer = flags != COMMAND
+            && self
+                .shortcuts
+                .as_ref()
+                .is_some_and(|s| s.uses(Trigger::Key(k.key.0), flags));
+        if self.bar.app && k.down && k.key == SDLK_Q && flags & COMMAND != 0 && !longer {
             change.action = Some(Disconnect);
         } else if self.shortcut == Some(k.key) {
             if !k.down {
@@ -734,7 +746,7 @@ impl Controls {
         {
             self.super_press = None;
             self.yielded = d.lend_button(b.button);
-            self.lent_at = Some(Instant::now());
+            self.lent_button = Some(Instant::now());
         }
         if self.local_buttons != 0 {
             return Ok(());
@@ -787,7 +799,7 @@ impl Controls {
         let action = self.bar.hit(size, x, y);
         let over_banner = self.banner.is_some_and(|banner| banner.contains(size, x, y));
         let mask = 1u32.checked_shl(b.button as u32).unwrap_or(0);
-        if self.returned() {
+        if returned(self.lent_button) {
             self.local_buttons &= !mask;
             return Ok(());
         }
@@ -919,7 +931,7 @@ impl Controls {
             // It stays where it began.
             (true, true) => return self.roll(tx, up, right, Phase::Moved),
         };
-        if self.returned() {
+        if returned(self.lent_wheel) {
             return Ok(());
         }
         let size = d.window_size();
@@ -1054,7 +1066,7 @@ impl Controls {
                 };
                 if counts {
                     self.on_key(d, tx, k, &mut change)?;
-                } else if k.down {
+                } else if k.down && types(k.key) {
                     d.typed();
                 }
             }
@@ -1108,6 +1120,10 @@ impl Controls {
         }
         self.bar.keyboard = self.keyboard.open;
         let list = self.menu.view();
+        if list.is_some() != before.3.is_some() {
+            // What was begun in one place must not go on in the other.
+            d.listen_anew();
+        }
         if list != before.3 {
             self.show_draft(d);
             self.local_cursor |= list.is_some();
@@ -1257,6 +1273,7 @@ mod tests {
             {"modmask": 64, "key": "T"},
             {"modmask": 64, "key": "mouse:272", "mouse": true},
             {"modmask": 64, "key": "mouse_up"},
+            {"modmask": 65, "key": "Q"},
         ])));
         let key = |c: &mut Controls, key, down, held| {
             let event = SDL_KeyboardEvent {
@@ -1321,7 +1338,7 @@ mod tests {
         // Super+drag is the desktop's from start to finish.
         button(&mut c, true)?;
         motion(&mut c, 620.)?;
-        assert!(c.super_press.is_none() && c.returned());
+        assert!(c.super_press.is_none() && returned(c.lent_button));
         button(&mut c, false)?;
         assert_eq!(c.local_buttons, 0);
         let wheel = SDL_MouseWheelEvent {
@@ -1331,14 +1348,31 @@ mod tests {
             mouse_y: 400.,
             ..Default::default()
         };
-        c.lent_at = None;
         c.handle(d, tx, SDL_Event { wheel })?;
-        assert_eq!(c.desktop_scroll.map(|(_, steps)| steps), Some(1));
+        assert_eq!(c.desktop_scroll.take().map(|(_, steps)| steps), Some(1));
         expect("")?;
-        // A longer shortcut is the desktop's to refuse.
-        key(&mut c, SDLK_LSHIFT, true, SDL_KMOD_LGUI | SDL_KMOD_LSHIFT)?;
-        assert!(!c.holds_super());
+        // Only the same comes back from the desktop. A click means the app.
+        c.lent_button = None;
+        c.lent_wheel = Some(Instant::now());
+        c.handle(d, tx, SDL_Event { wheel })?;
+        assert!(c.desktop_scroll.is_none());
+        button(&mut c, true)?;
+        button(&mut c, false)?;
+        expect(&format!("I 1 M {x} {y} 0 8\nI 1 B 0 1 1 8\nI 1 B 0 0 1 8"))?;
+        // A longer shortcut is the desktop's to refuse, unless it was given to
+        // the Mac.
+        let both = SDL_KMOD_LGUI | SDL_KMOD_LSHIFT;
+        let holds = |c: &Controls| c.holds_shortcut(c.shortcuts.as_ref().unwrap());
+        assert!(holds(&c));
+        key(&mut c, SDLK_LSHIFT, true, both)?;
+        assert!(!c.holds_super() && !holds(&c));
+        c.shortcuts.as_mut().unwrap().give("super+shift+y");
+        assert!(!c.holds_super() && holds(&c));
+        // The desktop's own one with Q doesn't close the mirror.
+        assert!(key(&mut c, SDLK_Q, true, both)?.action.is_none());
+        key(&mut c, SDLK_Q, false, both)?;
         key(&mut c, SDLK_LSHIFT, false, SDL_KMOD_LGUI)?;
+        assert!(key(&mut c, SDLK_Q, true, SDL_KMOD_LGUI)?.action.is_some());
         key(&mut c, SDLK_LGUI, false, SDL_KMOD_RGUI)?;
         expect("I 1 K 56 1 0 9\nI 1 K 56 0 0 8\nI 1 K 55 0 0 0")?;
         // Tools paste into any window with Shift+Insert or a bare Ctrl+V.
@@ -1396,6 +1430,14 @@ mod tests {
             c.dispatch(d, tx, Some(key(pressed, true)))?;
         }
         expect("I 1 K 0 1 0 0\nI 1 T c3bc\nI 1 T c3a9")?;
+        // Shift ends a composition, so the text behind it isn't a key's.
+        queue(text(c"對"));
+        c.dispatch(d, tx, Some(key(SDLK_LSHIFT, true)))?;
+        while let Some(event) = wait_event(0) {
+            c.dispatch(d, tx, Some(event))?;
+        }
+        c.dispatch(d, tx, Some(key(SDLK_LSHIFT, false)))?;
+        expect("I 1 K 56 1 0 0\nI 1 T e5b08d\nI 1 K 56 0 0 0")?;
         // The first half of a compose sequence, then something composed.
         c.dispatch(d, tx, Some(key(SDLK_APOSTROPHE, true)))?;
         assert!(c.dispatch(d, tx, Some(editing(c"ab", 2)))?.repaint);

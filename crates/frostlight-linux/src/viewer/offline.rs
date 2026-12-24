@@ -66,6 +66,8 @@ impl Offline {
         self.choices = buttons.iter().map(|(choice, _)| *choice).collect();
         self.patient = false;
         self.from = Instant::now();
+        // It may say the same as the last one, before the picture was back.
+        self.drawn = None;
     }
 
     /// Something is on its way.
@@ -270,13 +272,15 @@ pub(super) mod tests {
         assert_eq!(offline.note(wait), "Trying again…");
 
         // A short interruption stays quiet.
-        offline.explain(&Trouble::new(Kind::Dropped, "m5", ""), &o);
-        offline.drawn = None;
-        assert_eq!(offline.wait(d, wait)?, Retry);
-        assert!(offline.drawn.is_none());
-        offline.from -= QUIET;
-        assert_eq!(offline.wait(d, wait)?, Retry);
-        assert!(offline.drawn.is_some());
+        // So does the next one, and then it says the same again.
+        for _ in 0..2 {
+            offline.explain(&Trouble::new(Kind::Dropped, "m5", ""), &o);
+            assert_eq!(offline.wait(d, wait)?, Retry);
+            assert!(offline.drawn.is_none());
+            offline.from -= QUIET;
+            assert_eq!(offline.wait(d, wait)?, Retry);
+            assert!(offline.drawn.is_some());
+        }
         Ok(())
     }
 }

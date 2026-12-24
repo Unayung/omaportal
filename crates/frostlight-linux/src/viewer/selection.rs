@@ -14,6 +14,7 @@ use std::{
     ffi::OsString,
     fs::File,
     io::{self, Read, Write},
+    os::fd::{AsRawFd, OwnedFd},
     process::{self, Command, Stdio},
     sync::{Arc, Mutex, MutexGuard, mpsc},
     thread,
@@ -290,6 +291,16 @@ impl Dispatch<Offer, Mutex<Vec<String>>> for State {
         }
     }
 }
+/// Gives all of it to an app that pastes or gets a drop, however slowly it reads.
+pub fn hand(fd: OwnedFd, data: &[u8]) -> io::Result<()> {
+    // Some apps don't want to wait for their own end, and set that for both.
+    unsafe {
+        let flags = libc::fcntl(fd.as_raw_fd(), libc::F_GETFL);
+        libc::fcntl(fd.as_raw_fd(), libc::F_SETFL, flags & !libc::O_NONBLOCK);
+    }
+    File::from(fd).write_all(data)
+}
+
 impl Dispatch<Source, Arc<Copied>> for State {
     fn event(
         state: &mut Self,
@@ -303,9 +314,7 @@ impl Dispatch<Source, Arc<Copied>> for State {
             source::Event::Send { mime_type, fd } if copied.formats.contains(&mime_type) => {
                 // A slow reader must not hold up the next change.
                 let copied = copied.clone();
-                thread::spawn(move || {
-                    let _ = File::from(fd).write_all(&copied.data);
-                });
+                thread::spawn(move || hand(fd, &copied.data));
             }
             source::Event::Cancelled => {
                 source.destroy();
@@ -333,6 +342,33 @@ impl Selection {
         shared.changes += 1;
         shared.newest = newest;
     }
+}
+
+#[test]
+fn an_app_can_take_its_time_with_a_paste() -> Result<()> {
+    use std::os::fd::FromRawFd;
+    let mut ends = [0; 2];
+    assert_eq!(
+        unsafe { libc::pipe2(ends.as_mut_ptr(), libc::O_NONBLOCK) },
+        0
+    );
+    let [reader, writer] = ends.map(|fd| unsafe { OwnedFd::from_raw_fd(fd) });
+    let data = vec![7; 1 << 20];
+    let copy = data.clone();
+    let hand = thread::spawn(move || hand(writer, &copy));
+    thread::sleep(Duration::from_millis(50));
+    let (mut reader, mut got) = (File::from(reader), Vec::<u8>::new());
+    while !hand.is_finished() || got.len() < data.len() {
+        let mut part = [0; 5000];
+        match reader.read(&mut part) {
+            Ok(0) => break,
+            Ok(n) => got.extend(&part[..n]),
+            Err(_) => thread::sleep(Duration::from_millis(1)),
+        }
+    }
+    hand.join().unwrap()?;
+    assert!(got == data, "{} of {} bytes arrived", got.len(), data.len());
+    Ok(())
 }
 
 #[test]

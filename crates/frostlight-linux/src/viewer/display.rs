@@ -267,6 +267,8 @@ pub struct Display {
     announced: Size,
     /// The texture holds a picture of the Mac.
     pub live: bool,
+    /// How many there were.
+    pub pictures: u64,
     floating: bool,
     color: SDL_Colorspace,
     bar: Layer<Bar>,
@@ -338,6 +340,7 @@ impl Display {
                 size,
                 announced: size,
                 live: false,
+                pictures: 0,
                 floating,
                 color: SDL_COLORSPACE_YUV_DEFAULT,
                 bar: Layer::new(),
@@ -474,6 +477,7 @@ impl Display {
             ensure!(unsafe { f.upload(self.texture) }, error());
         }
         self.live = true;
+        self.pictures += 1;
         Ok(())
     }
     pub fn full(&self) -> bool {

@@ -149,6 +149,19 @@ pub unsafe fn string(text: *const c_char) -> String {
         .into_owned()
 }
 
+/// Whether a key can type anything. Text that comes behind another one is from
+/// the input method, such as when Shift ends a composition.
+pub fn types(key: SDL_Keycode) -> bool {
+    match key {
+        SDLK_RETURN | SDLK_TAB | SDLK_BACKSPACE | SDLK_ESCAPE | SDLK_DELETE => false,
+        SDLK_KP_EQUALS | SDLK_KP_COMMA => true,
+        _ => {
+            key.0 & (SDLK_SCANCODE_MASK.0 | SDLK_EXTENDED_MASK.0) == 0
+                || (SDLK_KP_DIVIDE.0..=SDLK_KP_PERIOD.0).contains(&key.0) && key != SDLK_KP_ENTER
+        }
+    }
+}
+
 // Another thread's wakeup can land between two events that belong together.
 fn queued(action: SDL_EventAction, first: u32) -> Option<SDL_Event> {
     let last = if first == SDL_EVENT_FIRST.0 {
@@ -177,6 +190,16 @@ impl Display {
         };
         if !changed {
             eprintln!("Input method unavailable: {}", error());
+        }
+        if !on {
+            *self.draft.borrow_mut() = None;
+        }
+    }
+    /// Makes the input method forget what it is composing.
+    pub fn listen_anew(&self) {
+        if self.listening() {
+            self.listen(false);
+            self.listen(true);
         }
     }
     pub fn listening(&self) -> bool {
@@ -236,6 +259,33 @@ mod tests {
     use super::*;
     use crate::protocol::{COMMAND, CONTROL, OPTION};
     use Stroke::*;
+
+    #[test]
+    fn only_some_keys_have_a_text() {
+        let e_acute = SDL_Keycode(0xe9);
+        for key in [
+            SDLK_A,
+            SDLK_SPACE,
+            SDLK_GRAVE,
+            e_acute,
+            SDLK_KP_0,
+            SDLK_KP_PLUS,
+        ] {
+            assert!(types(key), "{:#x}", key.0);
+        }
+        for key in [
+            SDLK_LSHIFT,
+            SDLK_CAPSLOCK,
+            SDLK_LEFT,
+            SDLK_F5,
+            SDLK_RETURN,
+            SDLK_KP_ENTER,
+            SDLK_DELETE,
+            SDLK_MULTI_KEY_COMPOSE,
+        ] {
+            assert!(!types(key), "{:#x}", key.0);
+        }
+    }
 
     #[test]
     fn keys_stay_keys_where_a_us_mac_types_the_same() {

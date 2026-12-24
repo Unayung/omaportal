@@ -131,20 +131,28 @@ pub struct Menu {
     found: Vec<usize>,
     chosen: usize,
     top: usize,
-    recent: Vec<(String, String)>,
+    // What was scrolled of the next row.
+    part: f32,
+    pub used: Used,
 }
+/// Titles and what is above them, the last one first.
+pub type Used = Vec<(String, String)>;
 impl Menu {
+    pub fn new(used: Used) -> Self {
+        Self {
+            used,
+            ..Self::default()
+        }
+    }
     pub fn is_open(&self) -> bool {
         self.open
     }
     /// The Mac has to be asked for its menus every time. They change.
     pub fn open(&mut self) {
-        let recent = std::mem::take(&mut self.recent);
         *self = Self {
             open: true,
             awaited: self.awaited + 1,
-            recent,
-            ..Self::default()
+            ..Self::new(std::mem::take(&mut self.used))
         };
     }
     pub fn close(&mut self) {
@@ -234,7 +242,7 @@ impl Menu {
         }
         let used = |(title, path): &(String, String)| *title == item.title && *path == item.path;
         let recent = self
-            .recent
+            .used
             .iter()
             .position(used)
             .map_or(0, |at| REMEMBERED - at);
@@ -269,9 +277,9 @@ impl Menu {
         }
         let used = (item.title.clone(), item.path.clone());
         let number = item.number;
-        self.recent.retain(|other| *other != used);
-        self.recent.insert(0, used);
-        self.recent.truncate(REMEMBERED);
+        self.used.retain(|other| *other != used);
+        self.used.insert(0, used);
+        self.used.truncate(REMEMBERED);
         self.close();
         Outcome::Chosen(number)
     }
@@ -303,12 +311,13 @@ impl Menu {
             _ => Outcome::Ignored,
         }
     }
+    /// Fingers on a touchpad move it by parts of a row.
     pub fn scroll(&mut self, rows: f32) -> Outcome {
+        self.part += rows;
+        let whole = self.part.trunc();
+        self.part -= whole;
         let most = self.found.len().saturating_sub(VISIBLE);
-        let top = self
-            .top
-            .saturating_add_signed(rows.signum() as isize)
-            .min(most);
+        let top = self.top.saturating_add_signed(whole as isize).min(most);
         if top == self.top {
             return Outcome::Ignored;
         }
@@ -554,6 +563,19 @@ mod tests {
             (true, true)
         );
         assert_eq!(menu.items[15].path, "Many");
+        // Slow fingers and those that move sideways.
+        for (rows, moved) in [
+            (0.5, false),
+            (0.4, false),
+            (0., false),
+            (0.2, true),
+            (0.8, false),
+        ] {
+            assert_eq!(menu.scroll(rows) == Outcome::Changed, moved, "{rows}");
+        }
+        assert_eq!((menu.top, menu.chosen), (2, 9));
+        menu.scroll(4.5);
+        assert_eq!(menu.top, 7);
         for _ in 0..30 {
             menu.scroll(1.);
         }

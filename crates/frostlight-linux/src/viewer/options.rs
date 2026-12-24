@@ -1,6 +1,6 @@
 use super::{
     apps::{self, Window},
-    picker,
+    menu, picker,
     stream::ChildWindow,
 };
 use crate::connection::{LaunchIntent, LaunchTarget};
@@ -79,6 +79,8 @@ pub(super) struct Options {
     size: Option<Size>,
     /// The Mac can't be unlocked from here.
     pub(super) sharing_off: bool,
+    /// Menu commands that were used, also before the connection broke.
+    pub(super) used: menu::Used,
 }
 impl Options {
     /// What opens, before the Mac has said anything about it.

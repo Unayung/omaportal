@@ -60,6 +60,17 @@ fn urgent(cmd: Command) -> bool {
     )
 }
 
+// What is done with the app itself. Nothing else can be left out, such as the
+// size of the window or a question that gets an answer.
+fn for_the_app(cmd: Command) -> bool {
+    use Command::*;
+    match cmd {
+        Key(..) | Text(_) | Move(..) | Button(..) | Wheel(..) | Offer(..) | Reset => true,
+        Menu(row) => row > 0,
+        _ => false,
+    }
+}
+
 enum Publish {
     Copy(Vec<u8>),
     Files(Vec<u8>, Arc<Delivery>),
@@ -523,13 +534,12 @@ impl Sender {
             let mut before_drop =
                 keep_drop && q.normal.iter().any(|j| matches!(j, Job::Barrier(..)));
             q.normal.retain(|job| match job {
-                Job::Input(Command::Mute(_) | Command::Picture(_), _) => true,
                 Job::Input(Command::Focus, _) => before_drop,
+                Job::Input(cmd, _) => !for_the_app(*cmd),
                 Job::Barrier(..) => {
                     before_drop = false;
                     keep_drop
                 }
-                _ => false,
             });
         }
         if matches!(cmd, Command::Move(..))
@@ -1167,6 +1177,30 @@ mod tests {
         mac.tx.paste(None)?;
         release.send(())?;
         mac.expect(&["X Thi", "COMMIT 1 7", "I 7 K 2 1 0 0", "I 7 R 0 0 0 0"])
+    }
+
+    #[test]
+    fn losing_the_focus_only_ends_what_was_for_the_app() -> Result<()> {
+        let (release, gate) = sync_channel(1);
+        let mut mac = Mac::new(move |_| {
+            gate.recv_timeout(Duration::from_secs(4))?;
+            Ok(b"Thi".to_vec())
+        })?;
+        mac.linux.changed(LINUX_TEXT);
+        mac.tx.paste(None)?;
+        for cmd in [
+            Command::Key(2, true, false, 0),
+            Command::Resize(crate::protocol::Size(640, 480)),
+            Command::Menu(0),
+            Command::Menu(3),
+            Command::Link(1),
+        ] {
+            mac.tx.send(cmd)?;
+        }
+        mac.tx.drag_out()?;
+        mac.tx.focus_lost(false)?;
+        release.send(())?;
+        mac.expect(&["I 7 S 640 480", "I 7 N 0", "I 7 H 1", "I 7 D", "I 7 R 0 0 0 0"])
     }
 
     #[test]

@@ -7,12 +7,11 @@
 use super::{
     display::{Display, on_wayland, wayland},
     downloads::Delivery,
-    overlay,
+    overlay, selection,
 };
 use anyhow::{Context, Result};
 use sdl3_sys::everything::*;
 use std::{
-    fs::File,
     io::Write,
     os::fd::AsFd,
     sync::Arc,
@@ -55,8 +54,16 @@ struct State {
     released: bool,
     back: bool,
     done: bool,
+    // What our second device was told about. To give one back while the drag is
+    // over our window would end it for some compositors.
+    offer: Option<WlDataOffer>,
 }
 impl State {
+    fn keep(&mut self, offer: Option<WlDataOffer>) {
+        if let Some(last) = std::mem::replace(&mut self.offer, offer) {
+            last.destroy();
+        }
+    }
     fn release(&mut self) {
         if !self.released {
             (self.released, self.back) = (true, self.inside);
@@ -116,7 +123,7 @@ impl Dispatch<WlDataSource, Arc<Delivery>> for State {
             // Some ask as soon as the pointer is over them.
             wl_data_source::Event::Send { fd, .. } => {
                 let delivery = delivery.clone();
-                thread::spawn(move || File::from(fd).write_all(delivery.uris().as_bytes()));
+                thread::spawn(move || selection::hand(fd, delivery.uris().as_bytes()));
             }
             wl_data_source::Event::DndDropPerformed => state.release(),
             wl_data_source::Event::Cancelled | wl_data_source::Event::DndFinished => {
@@ -138,10 +145,14 @@ impl Dispatch<WlDataDevice, ()> for State {
     ) {
         match event {
             // SDL has a device of its own for what comes to this window.
-            wl_data_device::Event::DataOffer { id } => id.destroy(),
+            wl_data_device::Event::DataOffer { id } => state.keep(Some(id)),
+            wl_data_device::Event::Selection { .. } => state.keep(None),
             wl_data_device::Event::Enter { .. } => (state.inside, state.left) = (true, false),
             // Also comes right before the end of a drag that ends here.
-            wl_data_device::Event::Leave => state.left = true,
+            wl_data_device::Event::Leave => {
+                state.left = true;
+                state.keep(None);
+            }
             _ => {}
         }
     }
@@ -286,6 +297,7 @@ impl Drags {
         let device = self.manager.get_data_device(&self.seat, &handle, ());
         let icon = self.compositor.create_surface(&handle, ());
         device.start_drag(Some(&source), &self.surface, Some(&icon), serial);
+        self.state.keep(None);
         self.state = State {
             has_pointer: true,
             ..Default::default()
@@ -324,6 +336,7 @@ impl Drags {
             }
         }
         if self.state.done && drag.told {
+            self.state.keep(None);
             self.drag = None;
             let _ = self.connection.flush();
         } else if !drag.ready && drag.delivery.settled() {
@@ -336,10 +349,12 @@ impl Drags {
 }
 impl Drop for Drags {
     fn drop(&mut self) {
+        self.state.keep(None);
         if let Some(drag) = self.drag.take()
             && !drag.told
         {
             drag.delivery.over(true);
+            accept_drops(true);
         }
         if let Some(pointer) = &self.pointer {
             pointer.release();

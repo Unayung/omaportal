@@ -93,16 +93,21 @@ fn folder() -> Result<PathBuf> {
 }
 fn save_in(files: &[u8], folder: &Path) -> Result<Vec<PathBuf>> {
     fs::create_dir_all(folder)?;
-    clipboard::unpack(files)?
-        .into_iter()
-        .map(|(name, data)| {
-            let (path, mut file) = create(folder, name)?;
-            file.write_all(data).inspect_err(|_| {
-                let _ = fs::remove_file(&path);
-            })?;
-            Ok(path)
-        })
-        .collect()
+    let mut saved = vec![];
+    for (name, data) in clipboard::unpack(files)? {
+        let written = create(folder, name).and_then(|(path, mut file)| {
+            saved.push(path);
+            file.write_all(data)
+        });
+        if let Err(e) = written {
+            // Nobody would look for just a part of them.
+            for path in saved {
+                let _ = fs::remove_file(path);
+            }
+            return Err(e.into());
+        }
+    }
+    Ok(saved)
 }
 // Never replaces what is there. Browsers count the same way.
 fn create(folder: &Path, name: &str) -> io::Result<(PathBuf, fs::File)> {
@@ -152,6 +157,14 @@ fn downloads_replace_nothing() -> Result<()> {
     }
     assert!(save_in(b"\x00\x04\x00\x00\x00\x00../x", &folder).is_err());
     assert!(save(b"Ttext").is_err());
+    // If one can't be saved, there are none.
+    let long = "x".repeat(255);
+    fs::write(folder.join(&long), "")?;
+    let before = fs::read_dir(&folder)?.count();
+    let mut files = b"\x00\x05\x00\x00\x00\x02b.pdf12\x00\xff\x00\x00\x00\x00".to_vec();
+    files.extend(long.as_bytes());
+    assert!(save_in(&files, &folder).is_err());
+    assert_eq!(fs::read_dir(&folder)?.count(), before);
     Ok(())
 }
 #[test]

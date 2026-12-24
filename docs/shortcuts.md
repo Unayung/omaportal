@@ -37,17 +37,19 @@ version, Ctrl+Shift+P goes to the Mac.
 
 Add `shortcut_owners` to a Mac's `settings` in
 `~/.config/frostlight/machines.json`. This keeps Super+J and Super+K on Linux
-and sends Super+Return to the Mac:
+and sends Super+Return and Ctrl+Alt+T to the Mac:
 
 ```json
 "shortcut_owners": {
   "super+j": "linux",
   "super+k": "linux",
-  "super+return": "mac"
+  "super+return": "mac",
+  "ctrl+alt+t": "mac"
 }
 ```
 
-Close the launcher first and open the mirror again afterwards.
+Close the launcher first and open the mirror again afterwards. A shortcut for
+the Mac needs Super, Ctrl or Alt.
 
 ## What your desktop has to support
 
@@ -57,9 +59,10 @@ lists its shortcuts, so Frostlight knows which ones are free. Other desktops
 are asked by pressing the key for them and seeing whether it comes back.
 
 GNOME and Plasma don't let an app hand a shortcut back. There, Linux keeps
-every shortcut it uses. **Settings → Capture app shortcuts** sends all of them
-to the Mac instead, and turns sharing off on any desktop.
+every shortcut it uses while the mirror is a window, and the Mac gets all of
+them while it is fullscreen. **Settings → Capture app shortcuts** always sends
+them to the Mac, and turns sharing off on any desktop.
 
 Frostlight holds back your desktop's shortcuts only while Super alone is down,
-and needs a moment to do so. A letter typed within a few milliseconds of Super
-can still reach Linux.
+or the other keys of a shortcut that you gave to the Mac. It needs a moment to
+do so. A letter typed within a few milliseconds of Super can still reach Linux.

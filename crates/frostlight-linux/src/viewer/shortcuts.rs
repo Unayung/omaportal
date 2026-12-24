@@ -137,6 +137,9 @@ impl Shortcuts {
         let mut owners = BTreeMap::new();
         for (text, owner) in &settings.shortcut_owners {
             match chord(text) {
+                Some((_, held)) if *owner == ShortcutOwner::Mac && held & !SHIFT == 0 => {
+                    eprintln!("{text:?} can't be given to the Mac without Super, Ctrl or Alt");
+                }
                 Some(chord) => {
                     owners.insert(chord, *owner);
                 }
@@ -161,6 +164,10 @@ impl Shortcuts {
             lent: vec![],
         }
     }
+    #[cfg(test)]
+    pub fn give(&mut self, text: &str) {
+        self.owners.insert(chord(text).unwrap(), ShortcutOwner::Mac);
+    }
     /// Pick up shortcuts changed while another window had focus.
     pub fn refresh(&mut self) {
         self.binds = hyprland("j/binds").map(|list| parse_binds(&list));
@@ -175,6 +182,12 @@ impl Shortcuts {
     }
     pub fn reset(&mut self) {
         self.lent.clear();
+    }
+    /// Whether one with these modifiers was given to the Mac. Super alone needs
+    /// no such wish.
+    pub fn claims(&self, held: i32) -> bool {
+        let mut owners = self.owners.iter();
+        owners.any(|((_, with), owner)| *with == held && *owner == ShortcutOwner::Mac)
     }
     pub fn uses(&self, trigger: Trigger, held: i32) -> bool {
         self.bind(&[trigger], held).is_some()
@@ -195,10 +208,12 @@ impl Shortcuts {
         }
         let bind = self.bind(&triggers, held);
         if held != COMMAND {
-            // The compositor had first pick, unless this key followed Super so
-            // closely that the shortcuts were still inhibited.
+            // The compositor had first pick, unless another key is the Mac's, or
+            // this one followed Super so closely that the shortcuts were still
+            // inhibited.
             return match bind {
                 Some(bind) if !bind.passes => Owner::Linux,
+                None if self.binds.is_none() && self.claims(held) => Owner::Ask,
                 _ => Owner::Mac,
             };
         }
@@ -249,7 +264,8 @@ impl Shortcuts {
         } else if k.down && k.repeat {
             return Verdict::Forward;
         }
-        if !k.down || held & COMMAND == 0 || modifier(k.key).is_some() {
+        let ours = held & COMMAND != 0 || self.claims(held);
+        if !k.down || !ours || modifier(k.key).is_some() {
             return Verdict::Forward;
         }
         let owner = self.owner(k, held);
@@ -490,6 +506,8 @@ impl Desktop {
                 |mask, (m, bit)| if held & m != 0 { mask | bit } else { mask },
             );
         let time = unsafe { SDL_GetTicks() } as u32;
+        // A longer shortcut can get here without it.
+        let grab = unsafe { SDL_GetWindowKeyboardGrab(window) };
         if !unsafe { SDL_SetWindowKeyboardGrab(window, false) } {
             return false;
         }
@@ -501,7 +519,7 @@ impl Desktop {
         if self.own_modifiers {
             keyboard.modifiers(0, 0, 0, 0);
         }
-        unsafe { SDL_SetWindowKeyboardGrab(window, true) };
+        unsafe { SDL_SetWindowKeyboardGrab(window, grab) };
         self.connection.flush().is_ok()
     }
     // The desktop keeps the physical button's release for itself. Give SDL one
@@ -766,6 +784,37 @@ mod tests {
         }
         assert_eq!(press(&mut s, SDLK_J, COMMAND, false).1, 1);
         assert_eq!(press(&mut s, SDLK_RIGHT, COMMAND, false).1, 0);
+        // The desktop doesn't see any of those with the same modifiers, so it
+        // gets back what it uses.
+        let long = COMMAND | SHIFT;
+        s.owners
+            .insert(chord("super+shift+j").unwrap(), ShortcutOwner::Linux);
+        assert!(!s.claims(long) && !s.claims(CONTROL | OPTION));
+        s.give("super+shift+t");
+        s.give("ctrl+alt+delete");
+        assert!(s.claims(long) && s.claims(CONTROL | OPTION) && !s.claims(CONTROL));
+        s.binds
+            .as_mut()
+            .unwrap()
+            .extend(parse_binds(&serde_json::json!([
+                {"modmask": 65, "key": "2"}, {"modmask": 12, "key": "2"},
+            ])));
+        for listed in [true, false] {
+            if !listed {
+                s.binds = None;
+            }
+            for held in [long, CONTROL | OPTION] {
+                assert_eq!(
+                    press(&mut s, SDLK_2, held, false),
+                    (vec![Consumed; 3], 2 - u32::from(listed))
+                );
+                let unused = press(&mut s, SDLK_Y, held, true);
+                let asked = (vec![Consumed, Forward, Forward], 1);
+                assert_eq!(unused, if listed { (vec![Forward; 3], 0) } else { asked });
+            }
+            assert_eq!(press(&mut s, SDLK_T, long, false).1, 0);
+            assert_eq!(press(&mut s, SDLK_DELETE, CONTROL | OPTION, false).1, 0);
+        }
         assert_eq!(
             chord("super+shift+page_up"),
             Some((Trigger::Key(SDLK_PAGEUP.0), COMMAND | SHIFT))
@@ -773,5 +822,12 @@ mod tests {
         for bad in ["", "super", "super+nope", "a+b"] {
             assert_eq!(chord(bad), None, "{bad}");
         }
+        // Without modifiers, it would be all the time.
+        let owners = [("f5", ShortcutOwner::Mac), ("shift+f6", ShortcutOwner::Mac)];
+        let s = Shortcuts::new(&Settings {
+            shortcut_owners: owners.map(|(text, owner)| (text.into(), owner)).into(),
+            ..Default::default()
+        });
+        assert!(!s.claims(0) && !s.claims(SHIFT));
     }
 }

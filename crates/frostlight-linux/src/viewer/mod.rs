@@ -142,8 +142,9 @@ pub fn run() -> Result<()> {
     let mut seen = false;
     let mut tries = 0;
     let mut noted = None;
+    let pictures = |display: &Option<Display>| display.as_ref().map_or(0, |d| d.pictures);
     loop {
-        let started = Instant::now();
+        let (started, before) = (Instant::now(), pictures(&display));
         let result = match choice {
             Choice::Close => return Ok(()),
             Choice::Another => {
@@ -171,7 +172,8 @@ pub fn run() -> Result<()> {
                 session(&request, &mut o, &sdl, &mut display, &mut clipboard, &mut offline)
             }
         };
-        if display.as_ref().is_some_and(|d: &Display| d.live) {
+        // The last picture of an earlier attempt may still be there.
+        if pictures(&display) > before {
             seen = true;
             noted = None;
         }
@@ -562,6 +564,7 @@ fn view(
         if !o.bench && audio_available {
             o.machine.settings.muted = controls.bar.muted;
         }
+        o.used = std::mem::take(&mut controls.menu.used);
         if o.bench {
             eprintln!("Cursor updates: {}", display.changes);
         }
@@ -669,7 +672,9 @@ fn render(
     }
     loop {
         spawned.retain_mut(|child| child.try_wait().ok().flatten().is_none());
-        let timeout = if last.elapsed().as_millis() < 150 || d.follow_drags() || c.scrolling() {
+        // It ends here, also while the picture moves.
+        let dragging = d.follow_drags();
+        let timeout = if last.elapsed().as_millis() < 150 || dragging || c.scrolling() {
             8
         } else {
             100
