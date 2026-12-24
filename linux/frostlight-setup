@@ -420,6 +420,9 @@ def setup(args, source):
     others = [] if alone else [other for other in reachable(source) if other.host != host]
     install(mac, others)
     allow(mac)
+    if mac.known.get("firewall"):
+        say("\nThe Mac's firewall is on. When it asks whether frostlight may accept incoming connections, allow it. "
+            "Without that, mirrors use SSH alone, which is less smooth.")
     offer_unlock(mac)
     offer_links(mac)
     if not any(machine["host"] == host for machine in machines()):

@@ -14,6 +14,28 @@ FROST2 width height inputAllowed pointsWide pointsHigh reserved
 
 `inputAllowed` is 0 or 1 and `reserved` is 0. Pre-greeting errors use `FAIL2 code detail`. The host translates existing native error text at the boundary into `locked`, `asleep`, or `failed`. The viewer treats `locked` and `asleep` as transient for an established stream. A reconnect authenticates a new worker, reconfirms its greeting and starts with fresh frame, geometry, transfer and input state.
 
+## QUIC
+
+A request that begins with `quic` can stream over QUIC, with SSH open beside it. The host listens on a UDP port of the address that SSH came to, and answers with one line.
+
+```text
+QUIC2 address port fingerprint secret
+```
+
+The viewer connects with TLS 1.3 and accepts only the certificate with that SHA-256 fingerprint. It opens a bidirectional stream with `Q` and the 32 bytes of the secret, both of which the line has in hexadecimal digits. Before that the host sends nothing and takes in no more than a kilobyte. After that it answers to nobody else. Certificate and secret are new for each session. A viewer that isn't connected within 800 ms writes `FALLBACK` to SSH, and both go on there. After two such attempts in a row it asks for SSH right away, for an hour. `QUIC_UNAVAILABLE` means that the host can't listen. Hosts before 0.3.0 answer with `QUIC1` and have no secret, so viewers fall back, and older viewers ask for SSH themselves.
+
+| Stream | From the Mac | From the viewer |
+|---|---|---|
+| Control, first | The greeting and every record that has no other place | Commands |
+| Transfers, last | CLP2 and DRG2 | X |
+| Video | VID2 | |
+| Pulse | | A and PING |
+| Datagrams | AUD2. Lost ones stay lost, and the others get new IDs. | |
+
+Streams can overtake each other, but both ends of a session expect what SSH gives them. So the viewer's side passes on nothing after the greeting until cap2 has come, and cursors use the control stream. Commands and chunks of a transfer begin with a number of eight bytes: how many frames of the other stream the host has to pass on before this one. It is zero for most commands, which don't wait for a large paste. COMMIT, CANCEL and GIVE wait for the chunks before them. Whatever comes after them waits, too.
+
+The host closes the session when SSH ends. If SSH ends on the viewer's side first, that side sends an empty stream and closes the connection if the host doesn't confirm it within 800 ms. Otherwise only SSH lost its network, and the session goes on.
+
 ## Forward records
 
 All integers are unsigned big endian. A 44-byte header precedes each payload.

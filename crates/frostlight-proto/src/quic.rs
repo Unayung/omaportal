@@ -1,17 +1,24 @@
 // Optional SSH-bootstrapped QUIC transport for FROST2 sessions.
 //
 // SSH authenticates the peer, launches the Mac worker and exchanges an
-// ephemeral UDP port plus the SHA-256 fingerprint of an in-memory TLS 1.3
-// certificate. Audio (and small cursors) use unreliable QUIC datagrams;
-// video, control/input/ACKs and bulk clipboard transfers use separate
-// prioritized QUIC streams. If UDP cannot connect, the session falls back
-// transparently to the already-open SSH pipe.
-use crate::protocol::wire::{AUDIO, CHUNK, CURSOR, HEADER, Header};
+// ephemeral UDP port, the SHA-256 fingerprint of an in-memory TLS 1.3
+// certificate and a secret. With the fingerprint the viewer knows the Mac, and
+// with the secret the Mac knows the viewer. Anybody on the network can reach
+// that port, so without it nobody gets any further.
+//
+// Audio uses unreliable QUIC datagrams; video, control/input, ACKs and bulk
+// clipboard transfers use separate prioritized QUIC streams. Streams can
+// overtake each other, which nobody has to expect who reads the other end, so
+// whatever depends on an order says so. If UDP cannot connect, the session
+// falls back transparently to the already-open SSH pipe.
+#[cfg(any(target_os = "linux", test))]
+use crate::protocol::wire::ABLE;
+use crate::protocol::wire::{AUDIO, CHUNK, HEADER, Header};
 #[cfg(any(target_os = "macos", test))]
 use crate::protocol::wire::{CLIP, DRAG, VIDEO};
 #[cfg(any(target_os = "linux", test))]
-use anyhow::{Context, anyhow, bail};
-use anyhow::{Result, ensure};
+use anyhow::Context;
+use anyhow::{Result, anyhow, ensure};
 #[cfg(any(target_os = "linux", test))]
 use quinn::{ClientConfig, crypto::rustls::QuicClientConfig};
 use quinn::{Endpoint, TransportConfig, congestion::CubicConfig};
@@ -31,11 +38,13 @@ use sha2::{Digest, Sha256};
 use std::io::{BufRead, BufReader};
 use std::{
     io::{self, Read, Write},
-    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
+    net::{IpAddr, SocketAddr},
     os::unix::net::UnixStream as StdUnixStream,
     sync::Arc,
     time::Duration,
 };
+#[cfg(any(target_os = "macos", test))]
+use tokio::sync::watch;
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader as AsyncBufReader},
     net::{UnixStream as TokioUnixStream, unix::OwnedWriteHalf},
@@ -43,36 +52,50 @@ use tokio::{
 };
 
 const MAX_CONTROL_FRAME: usize = 64 * 1024;
+/// A viewer that gives up says so. Until then it may still be on its way.
 #[cfg(target_os = "macos")]
-const HANDSHAKE_TIMEOUT: Duration = Duration::from_millis(1500);
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 #[cfg(any(target_os = "linux", test))]
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(800);
+/// How many may try to get in at the same time.
+#[cfg(any(target_os = "macos", test))]
+const GUESTS: usize = 8;
+/// What the viewer says first, before its secret.
+const HELLO: u8 = b'Q';
+type Secret = [u8; 32];
 
 // Stream kinds sent as a 1-byte header on host -> viewer uni-streams.
 const UNI_VIDEO: u8 = b'V';
 const UNI_BULK: u8 = b'B';
 
-// Frame tags on the high-priority control bi-stream.
+// Frame tags of the host, on the high-priority control bi-stream.
 const TAG_LINE: u8 = b'H';
 const TAG_CHUNK: u8 = b'C';
-const TAG_CMD: u8 = b'A';
 
-// Frame tags on the low-priority viewer -> host transfer uni-stream.
+// Frame tags of the viewer. Commands use the control bi-stream, and the chunks
+// of a transfer a low-priority uni-stream. Both begin with a number: how many
+// frames of the other stream come before this one.
+const TAG_CMD: u8 = b'A';
 const TAG_XFER_CHUNK: u8 = b'X';
-const TAG_XFER_LINE: u8 = b'L';
+/// ACKs and pings, on another uni-stream, so that nothing holds them up.
+const TAG_PULSE: u8 = b'P';
 
 #[allow(deprecated)]
 fn crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
-    let mut s = String::with_capacity(64);
-    for b in Sha256::digest(bytes) {
+fn hex(bytes: &[u8]) -> String {
+    let mut s = String::with_capacity(2 * bytes.len());
+    for b in bytes {
         use std::fmt::Write;
         let _ = write!(&mut s, "{b:02x}");
     }
     s
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    hex(&Sha256::digest(bytes))
 }
 
 fn build_runtime() -> Result<tokio::runtime::Runtime> {
@@ -80,13 +103,6 @@ fn build_runtime() -> Result<tokio::runtime::Runtime> {
         .worker_threads(2)
         .enable_all()
         .build()?)
-}
-
-fn unspecified_addr(ip: IpAddr) -> SocketAddr {
-    match ip {
-        IpAddr::V4(_) => SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0),
-        IpAddr::V6(_) => SocketAddr::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), 0),
-    }
 }
 
 fn handshake_outcome(line: &[u8]) -> Option<bool> {
@@ -103,29 +119,68 @@ async fn write_unix(w: &AsyncMutex<OwnedWriteHalf>, data: &[u8]) -> bool {
     w.lock().await.write_all(data).await.is_ok()
 }
 
-async fn forward_frames(
+/// How many frames of the viewer the worker has got.
+#[cfg(any(target_os = "macos", test))]
+#[derive(Default)]
+struct Passed {
+    commands: watch::Sender<u64>,
+    chunks: watch::Sender<u64>,
+}
+
+/// Hands on what comes on one of the viewer's streams. A large paste doesn't
+/// delay a click, but it is complete when the command comes that uses it, and
+/// whatever was typed after that command stays behind it.
+#[cfg(any(target_os = "macos", test))]
+async fn forward_viewer(
     mut recv: quinn::RecvStream,
     unix_write: Arc<AsyncMutex<OwnedWriteHalf>>,
-    allowed: &'static [u8],
+    passed: Arc<Passed>,
 ) {
     while let Ok(Some((tag, payload))) = read_frame(&mut recv).await {
-        if !allowed.contains(&tag) || !write_unix(&unix_write, &payload).await {
+        let (these, others) = match tag {
+            TAG_CMD => (&passed.commands, &passed.chunks),
+            TAG_XFER_CHUNK => (&passed.chunks, &passed.commands),
+            TAG_PULSE if write_unix(&unix_write, &payload).await => continue,
+            _ => break,
+        };
+        let Some((before, payload)) = payload.split_first_chunk() else {
+            break;
+        };
+        let before = u64::from_be_bytes(*before);
+        let turn = others.subscribe().wait_for(|n| *n >= before).await.is_ok();
+        if !turn || !write_unix(&unix_write, payload).await {
             break;
         }
+        these.send_modify(|n| *n += 1);
     }
 }
 
-fn make_transport() -> Result<Arc<TransportConfig>> {
+/// How much may be on its way at once.
+const RECEIVE_WINDOW: u32 = 16 * 1024 * 1024;
+
+fn make_transport() -> Result<TransportConfig> {
     let mut transport = TransportConfig::default();
     transport.datagram_receive_buffer_size(Some(512 * 1024));
     transport.datagram_send_buffer_size(512 * 1024);
     transport.max_idle_timeout(Some(Duration::from_secs(15).try_into()?));
     transport.keep_alive_interval(Some(Duration::from_secs(2)));
-    transport.receive_window((16 * 1024 * 1024u32).into());
+    transport.receive_window(RECEIVE_WINDOW.into());
     transport.stream_receive_window((4 * 1024 * 1024u32).into());
     transport.send_window(16 * 1024 * 1024);
     transport.congestion_controller_factory(Arc::new(CubicConfig::default()));
-    Ok(Arc::new(transport))
+    Ok(transport)
+}
+
+/// Until somebody has shown the secret, a hello is all they can send.
+#[cfg(any(target_os = "macos", test))]
+fn make_reserved_transport() -> Result<TransportConfig> {
+    let mut transport = make_transport()?;
+    transport.max_concurrent_bidi_streams(1u32.into());
+    transport.max_concurrent_uni_streams(0u32.into());
+    transport.receive_window(1024u32.into());
+    // Viewers never send any. Without a buffer, the Mac couldn't either.
+    transport.datagram_receive_buffer_size(Some(0));
+    Ok(transport)
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -246,27 +301,81 @@ fn ssh_server_ip() -> Option<IpAddr> {
 }
 
 #[cfg(any(target_os = "linux", test))]
-fn parse_bootstrap(line: &str) -> Option<(SocketAddr, String)> {
-    let rest = line.strip_prefix("QUIC1 ")?.trim_end_matches(['\r', '\n']);
+fn unhex(text: &str) -> Option<Secret> {
+    let digits = |b: &u8| matches!(b, b'0'..=b'9' | b'a'..=b'f');
+    if text.len() != 64 || !text.as_bytes().iter().all(digits) {
+        return None;
+    }
+    let mut bytes = Secret::default();
+    for (byte, pair) in bytes.iter_mut().zip(text.as_bytes().chunks(2)) {
+        *byte = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
+    }
+    Some(bytes)
+}
+
+/// Where the Mac listens, its certificate's fingerprint and what lets us in.
+#[cfg(any(target_os = "linux", test))]
+fn parse_bootstrap(line: &str) -> Option<(SocketAddr, String, Secret)> {
+    let rest = line.strip_prefix("QUIC2 ")?.trim_end_matches(['\r', '\n']);
     let mut parts = rest.split(' ');
     let ip: IpAddr = parts.next()?.parse().ok()?;
     let port: u16 = parts.next()?.parse().ok()?;
-    let fp = parts.next()?;
-    if parts.next().is_some()
-        || port == 0
-        || ip.is_unspecified()
-        || fp.len() != 64
-        || !fp.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-    {
+    let fingerprint = parts.next()?;
+    unhex(fingerprint)?;
+    let secret = unhex(parts.next()?)?;
+    if parts.next().is_some() || port == 0 || ip.is_unspecified() {
         return None;
     }
-    Some((SocketAddr::new(ip, port), fp.to_owned()))
+    Some((SocketAddr::new(ip, port), fingerprint.to_owned(), secret))
 }
 
 #[cfg(any(target_os = "macos", test))]
 pub enum ServeOutcome {
     Done,
     Fallback(StdUnixStream),
+}
+
+/// Only the viewer that came over SSH knows the secret. Others can be faster,
+/// but they neither get anything nor keep that viewer out.
+#[cfg(any(target_os = "macos", test))]
+async fn admit(endpoint: &Endpoint, secret: Secret) -> Option<Viewer> {
+    let mut guests = tokio::task::JoinSet::new();
+    loop {
+        tokio::select! {
+            incoming = endpoint.accept(), if guests.len() < GUESTS => {
+                guests.spawn(identify(incoming?, secret));
+            }
+            Some(guest) = guests.join_next() => {
+                if let Ok(Ok(viewer)) = guest {
+                    // All others go when their tasks do. Nobody else can come.
+                    endpoint.set_server_config(None);
+                    return Some(viewer);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+type Viewer = (quinn::Connection, quinn::SendStream, quinn::RecvStream);
+
+#[cfg(any(target_os = "macos", test))]
+async fn identify(incoming: quinn::Incoming, secret: Secret) -> Result<Viewer> {
+    let conn = incoming.await?;
+    let (send, mut recv) = conn.accept_bi().await?;
+    let mut hello = [0; 1 + size_of::<Secret>()];
+    recv.read_exact(&mut hello).await?;
+    let differs = hello[1..]
+        .iter()
+        .zip(&secret)
+        .fold(hello[0] ^ HELLO, |all, (a, b)| all | (a ^ b));
+    if differs != 0 {
+        conn.close(1u32.into(), b"unknown viewer");
+        return Err(anyhow!("Unknown viewer"));
+    }
+    conn.set_max_concurrent_uni_streams(16u32.into());
+    conn.set_receive_window(RECEIVE_WINDOW.into());
+    Ok((conn, send, recv))
 }
 
 /// Mac host side: bootstrap an ephemeral QUIC server over SSH stdout, then
@@ -313,13 +422,31 @@ where
         .with_single_cert(vec![cert_der], key_der)?;
     let mut server_config =
         ServerConfig::with_crypto(Arc::new(QuicServerConfig::try_from(tls_server)?));
-    server_config.transport_config(make_transport()?);
+    server_config.transport_config(Arc::new(make_reserved_transport()?));
+    server_config.max_incoming(2 * GUESTS);
+    // While they wait, too.
+    server_config.incoming_buffer_size(16 * 1024);
+    let mut secret = Secret::default();
+    crypto_provider()
+        .secure_random
+        .fill(&mut secret)
+        .map_err(|_| anyhow!("Could not get random numbers"))?;
 
     let rt = build_runtime()?;
-    let endpoint = rt.block_on(async { Endpoint::server(server_config, unspecified_addr(advertised_ip)) })?;
+    // Only on the network that SSH came from.
+    let address = SocketAddr::new(advertised_ip, 0);
+    let Ok(endpoint) = rt.block_on(async { Endpoint::server(server_config, address) }) else {
+        writeln!(ctrl_out, "QUIC_UNAVAILABLE")?;
+        ctrl_out.flush()?;
+        return Ok(ServeOutcome::Fallback(socket));
+    };
     let port = endpoint.local_addr()?.port();
 
-    writeln!(ctrl_out, "QUIC1 {advertised_ip} {port} {fingerprint}")?;
+    writeln!(
+        ctrl_out,
+        "QUIC2 {advertised_ip} {port} {fingerprint} {}",
+        hex(&secret)
+    )?;
     ctrl_out.flush()?;
 
     // Watch SSH stdin for FALLBACK or early disconnect.
@@ -344,19 +471,14 @@ where
         }
     });
 
-    let conn = rt.block_on(async {
+    let viewer = rt.block_on(async {
         tokio::select! {
-            incoming = tokio::time::timeout(timeout, endpoint.accept()) => {
-                match incoming {
-                    Ok(Some(inc)) => inc.await.ok(),
-                    _ => None,
-                }
-            }
+            viewer = tokio::time::timeout(timeout, admit(&endpoint, secret)) => viewer.ok().flatten(),
             _ = ssh_rx.recv() => None,
         }
     });
 
-    let Some(conn) = conn else {
+    let Some((conn, mut ctrl_send, ctrl_recv)) = viewer else {
         drop(endpoint);
         return Ok(ServeOutcome::Fallback(socket));
     };
@@ -367,10 +489,6 @@ where
         let (unix_read, unix_write) = unix.into_split();
         let unix_write = Arc::new(AsyncMutex::new(unix_write));
 
-        let (mut ctrl_send, mut ctrl_recv) = conn.accept_bi().await?;
-        let mut hello = [0u8; 1];
-        ctrl_recv.read_exact(&mut hello).await?;
-        ensure!(hello == *b"Q", "Unexpected QUIC control handshake");
         let _ = ctrl_send.set_priority(10);
 
         let mut video_send = conn.open_uni().await?;
@@ -381,23 +499,20 @@ where
         let _ = bulk_send.set_priority(-10);
         bulk_send.write_all(&[UNI_BULK]).await?;
 
-        // Reverse high-priority control commands (I, A, PING).
-        let ctrl_rx_task = tokio::spawn(forward_frames(
+        // Reverse high-priority control commands.
+        let passed = Arc::new(Passed::default());
+        let ctrl_rx_task = tokio::spawn(forward_viewer(
             ctrl_recv,
             unix_write.clone(),
-            &[TAG_CMD],
+            passed.clone(),
         ));
 
-        // Reverse low-priority transfer uni-stream (X + raw bytes, COMMIT, CANCEL).
-        let conn_xfer = conn.clone();
-        let uw_xfer = unix_write.clone();
-        let xfer_rx_task = tokio::spawn(async move {
-            while let Ok(stream) = conn_xfer.accept_uni().await {
-                tokio::spawn(forward_frames(
-                    stream,
-                    uw_xfer.clone(),
-                    &[TAG_XFER_LINE, TAG_XFER_CHUNK],
-                ));
+        // Reverse uni-streams: transfers (X + raw bytes), and A and PING.
+        let conn_uni = conn.clone();
+        let uw_uni = unix_write.clone();
+        let uni_rx_task = tokio::spawn(async move {
+            while let Ok(stream) = conn_uni.accept_uni().await {
+                tokio::spawn(forward_viewer(stream, uw_uni.clone(), passed.clone()));
             }
         });
 
@@ -447,14 +562,14 @@ where
                 let Some((h, chunk)) = chunk_opt else {
                     break;
                 };
-                let use_datagram = h.kind == AUDIO
-                    || (h.kind == CURSOR && h.offset == 0 && h.total == chunk.len() - HEADER);
                 let ok = match h.kind {
                     VIDEO => video_send.write_all(&chunk).await.is_ok(),
                     CLIP | DRAG => bulk_send.write_all(&chunk).await.is_ok(),
-                    _ if use_datagram && chunk.len() <= conn.max_datagram_size().unwrap_or(0) => {
-                        conn.send_datagram(chunk.into()).is_ok()
-                    }
+                    // One that doesn't fit is lost like others on their way.
+                    AUDIO => matches!(
+                        conn.send_datagram(chunk.into()),
+                        Ok(()) | Err(quinn::SendDatagramError::TooLarge)
+                    ),
                     _ => write_frame(&mut ctrl_send, TAG_CHUNK, &chunk).await.is_ok(),
                 };
                 if !ok {
@@ -468,7 +583,7 @@ where
         let _ = ctrl_send.finish();
         let _ = tokio::time::timeout(Duration::from_secs(1), ctrl_send.stopped()).await;
         ctrl_rx_task.abort();
-        xfer_rx_task.abort();
+        uni_rx_task.abort();
         ssh_watch.abort();
         close_watch.abort();
         let _ = unix_write.lock().await.shutdown().await;
@@ -485,8 +600,10 @@ where
 pub enum ConnectOutcome {
     /// Connected over QUIC; read/write FROST2 on the returned local socketpair.
     Quic(StdUnixStream),
-    /// QUIC bootstrap failed or timed out; continue over SSH on the returned socket.
+    /// QUIC bootstrap failed; continue over SSH on the returned socket.
     Fallback(StdUnixStream),
+    /// The same, because nothing came back by UDP. A firewall can be the reason.
+    Silence(StdUnixStream),
     /// Host replied with a non-QUIC line (e.g. `FAIL2 ...` or legacy host error).
     NonQuic(String, StdUnixStream),
 }
@@ -509,7 +626,36 @@ fn read_line_unbuffered(sock: &mut StdUnixStream) -> io::Result<String> {
     String::from_utf8(bytes).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "non-UTF8"))
 }
 
-/// Linux viewer side: read the `QUIC1` bootstrap line from `ssh_sock`, connect
+#[cfg(any(target_os = "linux", test))]
+async fn dial(addr: SocketAddr, fingerprint: String) -> Result<(Endpoint, quinn::Connection)> {
+    let provider = crypto_provider();
+    let verifier = Arc::new(PinnedCertVerifier {
+        expected_sha256: fingerprint,
+        provider: provider.clone(),
+    });
+    let tls_client = rustls::ClientConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])?
+        .dangerous()
+        .with_custom_certificate_verifier(verifier)
+        .with_no_client_auth();
+    let mut client_config = ClientConfig::new(Arc::new(QuicClientConfig::try_from(tls_client)?));
+    client_config.transport_config(Arc::new(make_transport()?));
+
+    let here = if addr.is_ipv4() {
+        "0.0.0.0:0"
+    } else {
+        "[::]:0"
+    };
+    let mut endpoint = Endpoint::client(here.parse()?)?;
+    endpoint.set_default_client_config(client_config);
+    let conn = endpoint
+        .connect(addr, "frostlight.local")?
+        .await
+        .context("QUIC connect failed")?;
+    Ok((endpoint, conn))
+}
+
+/// Linux viewer side: read the `QUIC2` bootstrap line from `ssh_sock`, connect
 /// directly over QUIC with exact SHA-256 certificate pinning, and return a
 /// local `UnixStream` speaking standard FROST2 to `view()`.
 #[cfg(any(target_os = "linux", test))]
@@ -522,45 +668,32 @@ pub fn connect(mut ssh_sock: StdUnixStream) -> Result<ConnectOutcome> {
     if line.trim_end_matches(['\r', '\n']) == "QUIC_UNAVAILABLE" {
         return Ok(ConnectOutcome::Fallback(ssh_sock));
     }
-    let Some((addr, fingerprint)) = parse_bootstrap(&line) else {
+    if line.starts_with("QUIC1 ") {
+        // It would let in whoever is first, and that may be somebody else.
+        eprintln!("Using SSH. An update of Frostlight on the Mac allows for a faster connection.");
+        ssh_sock.write_all(b"FALLBACK\n")?;
+        return Ok(ConnectOutcome::Fallback(ssh_sock));
+    }
+    let Some((addr, fingerprint, secret)) = parse_bootstrap(&line) else {
         return Ok(ConnectOutcome::NonQuic(line, ssh_sock));
     };
 
     let rt = build_runtime()?;
-
-    let connect_res: Result<(Endpoint, quinn::Connection)> = rt.block_on(async {
-        let provider = crypto_provider();
-        let verifier = Arc::new(PinnedCertVerifier {
-            expected_sha256: fingerprint,
-            provider: provider.clone(),
-        });
-        let tls_client = rustls::ClientConfig::builder_with_provider(provider)
-            .with_protocol_versions(&[&rustls::version::TLS13])?
-            .dangerous()
-            .with_custom_certificate_verifier(verifier)
-            .with_no_client_auth();
-        let mut client_config =
-            ClientConfig::new(Arc::new(QuicClientConfig::try_from(tls_client)?));
-        client_config.transport_config(make_transport()?);
-
-        let mut endpoint = Endpoint::client(unspecified_addr(addr.ip()))?;
-        endpoint.set_default_client_config(client_config);
-
-        let conn =
-            tokio::time::timeout(CONNECT_TIMEOUT, endpoint.connect(addr, "frostlight.local")?)
-                .await
-                .context("QUIC connect timed out")?
-                .context("QUIC connect failed")?;
-        Ok((endpoint, conn))
-    });
+    let connect_res =
+        rt.block_on(async { tokio::time::timeout(CONNECT_TIMEOUT, dial(addr, fingerprint)).await });
 
     let (endpoint, conn) = match connect_res {
-        Ok(pair) => pair,
-        Err(e) => {
-            eprintln!("QUIC unavailable ({e}), falling back to SSH");
+        Ok(Ok(pair)) => pair,
+        problem => {
             let _ = ssh_sock.write_all(b"FALLBACK\n");
             let _ = ssh_sock.flush();
-            return Ok(ConnectOutcome::Fallback(ssh_sock));
+            return Ok(if let Ok(Err(e)) = problem {
+                eprintln!("QUIC unavailable ({e}), falling back to SSH");
+                ConnectOutcome::Fallback(ssh_sock)
+            } else {
+                eprintln!("Nothing came back by UDP, falling back to SSH");
+                ConnectOutcome::Silence(ssh_sock)
+            });
         }
     };
 
@@ -570,17 +703,38 @@ pub fn connect(mut ssh_sock: StdUnixStream) -> Result<ConnectOutcome> {
     std::thread::Builder::new()
         .name("quic-client".into())
         .spawn(move || {
-            let _keep_ssh_alive = ssh_sock;
-            let _ = rt.block_on(run_client_bridge(endpoint, conn, bridge_sock));
+            rt.spawn(watch_ssh(ssh_sock, conn.clone()));
+            let _ = rt.block_on(run_client_bridge(endpoint, conn, secret, bridge_sock));
         })?;
 
     Ok(ConnectOutcome::Quic(viewer_sock))
+}
+
+/// Keeps ssh, which ends with this. The Mac closes the session along with ssh, so
+/// if that comes first, either the Mac's side died, or only ssh lost its network.
+#[cfg(any(target_os = "linux", test))]
+async fn watch_ssh(ssh: StdUnixStream, conn: quinn::Connection) -> Result<()> {
+    ssh.set_nonblocking(true)?;
+    let mut ssh = TokioUnixStream::from_std(ssh)?;
+    while matches!(ssh.read(&mut [0; 64]).await, Ok(1..)) {}
+    let answer = async {
+        let mut nothing = conn.open_uni().await?;
+        nothing.finish()?;
+        nothing.stopped().await?;
+        anyhow::Ok(())
+    };
+    let answer = tokio::time::timeout(CONNECT_TIMEOUT, answer).await;
+    if !matches!(answer, Ok(Ok(()))) {
+        conn.close(0u32.into(), b"no answer");
+    }
+    Ok(())
 }
 
 #[cfg(any(target_os = "linux", test))]
 async fn run_client_bridge(
     endpoint: Endpoint,
     conn: quinn::Connection,
+    secret: Secret,
     bridge_sock: StdUnixStream,
 ) -> Result<()> {
     let unix = TokioUnixStream::from_std(bridge_sock)?;
@@ -589,22 +743,24 @@ async fn run_client_bridge(
 
     let (mut ctrl_send, mut ctrl_recv) = conn.open_bi().await?;
     let _ = ctrl_send.set_priority(10);
-    // QUIC open_bi() is lazy; write 1 byte so accept_bi() wakes immediately.
-    ctrl_send.write_all(b"Q").await?;
+    // QUIC open_bi() is lazy, so nothing comes before this.
+    ctrl_send.write_all(&[HELLO]).await?;
+    ctrl_send.write_all(&secret).await?;
 
+    // Once the Mac knows who this is.
     let mut xfer_send = conn.open_uni().await?;
     let _ = xfer_send.set_priority(-10);
+    let mut pulse_send = conn.open_uni().await?;
+    let _ = pulse_send.set_priority(10);
 
     // Wait for pre-stream handshake lines on the control stream before starting
-    // concurrent video/audio/bulk forwarding so FROST2 always arrives first.
+    // concurrent video/audio/bulk forwarding so FROST2 always arrives first, and
+    // then what the Mac can do. A Mac without that would be an old one.
     let mut started = false;
     while let Ok(Some((tag, payload))) = read_frame(&mut ctrl_recv).await {
-        if tag != TAG_LINE {
-            bail!("unexpected pre-stream QUIC control frame");
-        }
         unix_write.lock().await.write_all(&payload).await?;
-        if let Some(ok) = handshake_outcome(&payload) {
-            started = ok;
+        started = tag == TAG_CHUNK && payload.starts_with(&ABLE);
+        if started || (tag == TAG_LINE && handshake_outcome(&payload) == Some(false)) {
             break;
         }
     }
@@ -616,12 +772,15 @@ async fn run_client_bridge(
         return Ok(());
     }
 
-    // Forward ongoing control stream chunks (PNG2, NAK2, ERR2, END2, large CUR2).
-    let ctrl_rx_task = tokio::spawn(forward_frames(
-        ctrl_recv,
-        unix_write.clone(),
-        &[TAG_CHUNK],
-    ));
+    // Forward ongoing control stream chunks: everything but media and transfers.
+    let uw_ctrl = unix_write.clone();
+    let ctrl_rx_task = tokio::spawn(async move {
+        while let Ok(Some((TAG_CHUNK, chunk))) = read_frame(&mut ctrl_recv).await {
+            if !write_unix(&uw_ctrl, &chunk).await {
+                break;
+            }
+        }
+    });
 
     // Forward host -> viewer uni-streams (video and bulk clipboard/drag).
     let conn_uni = conn.clone();
@@ -645,9 +804,9 @@ async fn run_client_bridge(
         }
     });
 
-    // Forward unreliable QUIC datagrams (AUD2 audio and small CUR2 cursors).
-    // Rewrite AUD2 IDs monotonically when datagrams are lost so the viewer's
-    // strict audio sequence check accepts natural UDP drops cleanly.
+    // Forward unreliable QUIC datagrams (AUD2 audio). Rewrite their IDs
+    // monotonically when datagrams are lost so the viewer's strict audio
+    // sequence check accepts natural UDP drops cleanly.
     let conn_dg = conn.clone();
     let uw_dg = unix_write.clone();
     let dg_rx_task = tokio::spawn(async move {
@@ -660,33 +819,26 @@ async fn run_client_bridge(
                 continue;
             };
             let h = Header::from_bytes(raw);
-            if dg.len() != HEADER + h.len {
-                continue;
+            if dg.len() != HEADER + h.len || h.kind != AUDIO || h.id <= last_seen_audio {
+                continue; // drop late/reordered audio datagram
             }
-            let ok = if h.kind == AUDIO {
-                if h.id <= last_seen_audio {
-                    continue; // drop late/reordered audio datagram
-                }
-                last_seen_audio = h.id;
-                delivered_audio += 1;
-                let mut chunk = dg.to_vec();
-                chunk[8..16].copy_from_slice(&delivered_audio.to_be_bytes());
-                write_unix(&uw_dg, &chunk).await
-            } else if h.kind == CURSOR {
-                write_unix(&uw_dg, &dg).await
-            } else {
-                continue;
-            };
-            if !ok {
+            last_seen_audio = h.id;
+            delivered_audio += 1;
+            let mut chunk = dg.to_vec();
+            chunk[8..16].copy_from_slice(&delivered_audio.to_be_bytes());
+            if !write_unix(&uw_dg, &chunk).await {
                 break;
             }
         }
     });
 
     // Read viewer -> host commands from local UnixStream and route:
-    // - X <id> <total> <offset> <len>\n + <len> bytes, COMMIT, CANCEL -> low-priority transfer stream
-    // - I, A, PING -> high-priority control stream
+    // - X <id> <total> <offset> <len>\n + <len> bytes -> low-priority transfer stream
+    // - A, PING -> a stream of their own
+    // - anything else -> high-priority control stream
     let mut reader = AsyncBufReader::new(unix_read);
+    // What went out so far, and which command was the last to end a transfer.
+    let (mut chunks, mut commands, mut ended) = (0u64, 0u64, 0u64);
     loop {
         let mut line = String::new();
         let n = tokio::select! {
@@ -696,36 +848,40 @@ async fn run_client_bridge(
         if n == 0 {
             break;
         }
-        let ok = if let Some(rest) = line.strip_prefix("X ") {
-            let len: usize = rest
-                .split_ascii_whitespace()
-                .nth(3)
-                .and_then(|s| s.parse().ok())
-                .ok_or_else(|| anyhow!("Invalid X chunk header"))?;
-            ensure!(len <= CHUNK, "Oversized X chunk");
-            let mut payload = Vec::with_capacity(line.len() + len);
-            payload.extend_from_slice(line.as_bytes());
-            let start = payload.len();
-            payload.resize(start + len, 0);
-            reader.read_exact(&mut payload[start..]).await?;
-            write_frame(&mut xfer_send, TAG_XFER_CHUNK, &payload)
-                .await
-                .is_ok()
-        } else if line.starts_with("COMMIT ") || line.starts_with("CANCEL ") {
-            write_frame(&mut xfer_send, TAG_XFER_LINE, line.as_bytes())
-                .await
-                .is_ok()
-        } else {
-            write_frame(&mut ctrl_send, TAG_CMD, line.as_bytes())
-                .await
-                .is_ok()
+        let sent = match line.split(' ').next() {
+            Some("X") => {
+                let len: usize = line
+                    .split_ascii_whitespace()
+                    .nth(4)
+                    .and_then(|s| s.parse().ok())
+                    .ok_or_else(|| anyhow!("Invalid X chunk header"))?;
+                ensure!(len <= CHUNK, "Oversized X chunk");
+                let mut payload = [&ended.to_be_bytes(), line.as_bytes()].concat();
+                let start = payload.len();
+                payload.resize(start + len, 0);
+                reader.read_exact(&mut payload[start..]).await?;
+                chunks += 1;
+                write_frame(&mut xfer_send, TAG_XFER_CHUNK, &payload).await
+            }
+            Some("A" | "PING") => write_frame(&mut pulse_send, TAG_PULSE, line.as_bytes()).await,
+            word => {
+                commands += 1;
+                let mut before = 0;
+                if let Some("COMMIT" | "CANCEL" | "GIVE") = word {
+                    ended = commands;
+                    before = chunks;
+                }
+                let payload = [&before.to_be_bytes(), line.as_bytes()].concat();
+                write_frame(&mut ctrl_send, TAG_CMD, &payload).await
+            }
         };
-        if !ok {
+        if sent.is_err() {
             break;
         }
     }
 
     let _ = xfer_send.finish();
+    let _ = pulse_send.finish();
     let _ = ctrl_send.finish();
     ctrl_rx_task.abort();
     uni_rx_task.abort();
@@ -739,74 +895,235 @@ async fn run_client_bridge(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::wire::{Header, PONG};
-    use std::net::Shutdown;
+    use crate::protocol::wire::{Assembly, CURSOR, PONG};
+    use anyhow::bail;
+    use std::{
+        net::{Ipv4Addr, Shutdown, UdpSocket},
+        sync::atomic::{AtomicBool, Ordering},
+    };
 
     #[test]
     fn parse_bootstrap_validation() {
         let fp = "a".repeat(64);
-        let line = format!("QUIC1 127.0.0.1 45678 {fp}\n");
-        let (addr, parsed_fp) = parse_bootstrap(&line).unwrap();
-        assert_eq!(
-            addr,
-            SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 45678)
+        let secret = std::array::from_fn(|i| 7 * i as u8);
+        let line = format!("QUIC2 127.0.0.1 45678 {fp} {}\n", hex(&secret));
+        let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 45678);
+        assert_eq!(parse_bootstrap(&line), Some((addr, fp.clone(), secret)));
+        for bad in [
+            "FAIL2 locked Wake and unlock the Mac\n".into(),
+            format!("QUIC1 127.0.0.1 45678 {fp}\n"),
+            format!("QUIC2 127.0.0.1 45678 {fp}\n"),
+            format!("QUIC2 127.0.0.1 0 {fp} {fp}\n"),
+            format!("QUIC2 0.0.0.0 45678 {fp} {fp}\n"),
+            format!("QUIC2 127.0.0.1 45678 {fp} {}\n", "A".repeat(64)),
+            format!("QUIC2 127.0.0.1 45678 {fp} {fp}a\n"),
+            format!("QUIC2 127.0.0.1 45678 aaaa {fp}\n"),
+            format!("QUIC2 127.0.0.1 45678 {fp} {fp} {fp}\n"),
+        ] {
+            assert_eq!(parse_bootstrap(&bad), None, "{bad}");
+        }
+    }
+
+    /// The worker's end, ssh's end and what the Mac's side comes to.
+    type Host = (
+        StdUnixStream,
+        StdUnixStream,
+        std::thread::JoinHandle<Result<ServeOutcome>>,
+    );
+
+    fn host() -> Result<Host> {
+        let (worker, bridge) = StdUnixStream::pair()?;
+        let (ssh_host, ssh_client) = StdUnixStream::pair()?;
+        let out = ssh_host.try_clone()?;
+        let ip = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        let serve = move || serve_with_io(bridge, ip, ssh_host, out, Duration::from_secs(5));
+        Ok((worker, ssh_client, std::thread::spawn(serve)))
+    }
+
+    fn quic(ssh: StdUnixStream) -> Result<StdUnixStream> {
+        match connect(ssh)? {
+            ConnectOutcome::Quic(viewer) => Ok(viewer),
+            _ => bail!("expected QUIC connection"),
+        }
+    }
+
+    /// All chunks of a record, as the Mac's writer makes them.
+    fn record(kind: [u8; 4], id: u64, data: &[u8]) -> Vec<u8> {
+        let chunk = |(i, part): (usize, &[u8])| {
+            let h = Header {
+                kind,
+                id,
+                total: data.len(),
+                offset: i * CHUNK,
+                len: part.len(),
+                ..Default::default()
+            };
+            [&h.bytes(), part].concat()
+        };
+        data.chunks(CHUNK).enumerate().flat_map(chunk).collect()
+    }
+
+    /// Hands the line on, as if somebody had looked at the port meanwhile. Comes
+    /// back with both ends of what the viewer takes for ssh.
+    fn relay(line: &str) -> Result<(StdUnixStream, StdUnixStream)> {
+        let (mut ssh, viewer) = StdUnixStream::pair()?;
+        ssh.write_all(line.as_bytes())?;
+        Ok((ssh, viewer))
+    }
+
+    /// Connects over a network that loses every fifth packet, so that streams
+    /// really do overtake each other, and every packet once that is said.
+    fn poorly(host: &mut StdUnixStream) -> Result<(StdUnixStream, StdUnixStream, Arc<AtomicBool>)> {
+        let line = read_line_unbuffered(host)?;
+        let (addr, ..) = parse_bootstrap(&line).unwrap();
+        let here = (Ipv4Addr::LOCALHOST, 0);
+        let (near, far) = (UdpSocket::bind(here)?, UdpSocket::bind(here)?);
+        far.connect(addr)?;
+        let line = line.replace(
+            &format!(" {} ", addr.port()),
+            &format!(" {} ", near.local_addr()?.port()),
         );
-        assert_eq!(parsed_fp, fp);
-        assert!(parse_bootstrap("QUIC1 0.0.0.0 45678 aaaa\n").is_none());
-        assert!(parse_bootstrap("FAIL2 locked Wake and unlock the Mac\n").is_none());
-        assert!(parse_bootstrap(&format!("QUIC1 127.0.0.1 0 {fp}\n")).is_none());
+        let gone = Arc::new(AtomicBool::new(false));
+        let lost = gone.clone();
+        std::thread::spawn(move || -> io::Result<()> {
+            let mut packet = [0; 65536];
+            let (_, viewer) = near.peek_from(&mut packet)?;
+            near.connect(viewer)?;
+            let there = (near.try_clone()?, far.try_clone()?);
+            let lose = |(from, to): (UdpSocket, UdpSocket)| {
+                let mut packet = [0; 65536];
+                for n in 1.. {
+                    let Ok(len) = from.recv(&mut packet) else {
+                        break;
+                    };
+                    // The start is not what this is about.
+                    let arrives = (n < 20 || n % 5 > 0) && !lost.load(Ordering::Relaxed);
+                    if arrives && to.send(&packet[..len]).is_err() {
+                        break;
+                    }
+                }
+            };
+            std::thread::scope(|both| {
+                both.spawn(|| lose(there));
+                lose((far, near));
+            });
+            Ok(())
+        });
+        let (ssh, viewer) = relay(&line)?;
+        Ok((quic(viewer)?, ssh, gone))
+    }
+
+    #[test]
+    fn strangers_get_nothing_and_are_not_in_the_way() -> Result<()> {
+        let (mut worker, mut ssh, server) = host()?;
+        let line = read_line_unbuffered(&mut ssh)?;
+        let (addr, fingerprint, secret) = parse_bootstrap(&line).unwrap();
+        worker.write_all(b"FROST2 1280 800 1 640 400 0\n")?;
+        worker.write_all(&record(ABLE, 1, b"0.3.0"))?;
+        let rt = build_runtime()?;
+        // Anybody can take the certificate from the first answer.
+        let stranger = || {
+            let patience = Duration::from_millis(500);
+            rt.block_on(async {
+                tokio::time::timeout(patience, dial(addr, fingerprint.clone())).await?
+            })
+        };
+        let mut wrong = secret;
+        wrong[31] ^= 1;
+        let silent = stranger()?;
+        for words in [
+            [&[HELLO][..], &wrong].concat(),
+            [&[HELLO ^ 1][..], &secret].concat(),
+            // What let everybody in before.
+            [&[HELLO][..], &[0; 32], b"A\0\0\0\x07I x key"].concat(),
+        ] {
+            let (_endpoint, conn) = stranger()?;
+            let reason = rt.block_on(async {
+                let (mut send, mut recv) = conn.open_bi().await?;
+                send.write_all(&words).await?;
+                assert!(recv.read(&mut [0]).await.is_err(), "The Mac answered");
+                anyhow::Ok(conn.closed().await)
+            })?;
+            assert!(reason.to_string().contains("unknown viewer"), "{reason}");
+        }
+        // They can't even fill the Mac's memory.
+        let (_endpoint, greedy) = stranger()?;
+        rt.block_on(async {
+            let short = Duration::from_millis(100);
+            let opened = tokio::time::timeout(short, greedy.open_uni()).await;
+            assert!(opened.is_err());
+            assert!(greedy.send_datagram(vec![0].into()).is_err());
+            let (mut send, _recv) = greedy.open_bi().await?;
+            let all = [0; 64 * 1024];
+            let sent = tokio::time::timeout(short, send.write_all(&all)).await;
+            assert!(!matches!(sent, Ok(Ok(()))));
+            anyhow::Ok(())
+        })?;
+
+        let (_ssh, viewer) = relay(&line)?;
+        let viewer = quic(viewer)?;
+        let mut greeting = String::new();
+        BufReader::new(viewer.try_clone()?).read_line(&mut greeting)?;
+        assert_eq!(greeting, "FROST2 1280 800 1 640 400 0\n");
+        // Whoever was waiting is gone, and nobody else comes in, not even with the secret.
+        rt.block_on(silent.1.closed());
+        assert!(stranger().is_err());
+        (&viewer).write_all(b"PING 1\n")?;
+        let mut said = String::new();
+        BufReader::new(worker.try_clone()?).read_line(&mut said)?;
+        assert_eq!(said, "PING 1\n");
+        viewer.shutdown(Shutdown::Both)?;
+        drop(worker);
+        assert!(matches!(server.join().unwrap()?, ServeOutcome::Done));
+        Ok(())
+    }
+
+    #[test]
+    fn a_crowd_only_makes_it_slower() -> Result<()> {
+        let (_worker, mut ssh, server) = host()?;
+        let line = read_line_unbuffered(&mut ssh)?;
+        let (addr, fingerprint, _) = parse_bootstrap(&line).unwrap();
+        let rt = build_runtime()?;
+        let crowd: Vec<_> = (0..GUESTS)
+            .map(|_| rt.block_on(dial(addr, fingerprint.clone())))
+            .collect::<Result<_>>()?;
+        // The words for that come over SSH, which still works.
+        let (_ssh, mut viewer) = relay(&line)?;
+        assert!(matches!(
+            connect(viewer.try_clone()?)?,
+            ConnectOutcome::Silence(_)
+        ));
+        viewer.set_nonblocking(true)?;
+        assert!(viewer.read(&mut [0]).is_err());
+        ssh.write_all(b"FALLBACK\n")?;
+        assert!(matches!(server.join().unwrap()?, ServeOutcome::Fallback(_)));
+        drop(crowd);
+        Ok(())
+    }
+
+    #[test]
+    fn an_older_mac_gets_ssh() -> Result<()> {
+        let (mut host, client) = StdUnixStream::pair()?;
+        let fp = "a".repeat(64);
+        host.write_all(format!("QUIC1 127.0.0.1 45678 {fp}\n").as_bytes())?;
+        assert!(matches!(connect(client)?, ConnectOutcome::Fallback(_)));
+        assert_eq!(read_line_unbuffered(&mut host)?, "FALLBACK\n");
+        Ok(())
     }
 
     #[test]
     fn loopback_round_trip_streams_and_datagrams() -> Result<()> {
-        let (host_worker, host_bridge) = StdUnixStream::pair()?;
-        let (ssh_host, ssh_client) = StdUnixStream::pair()?;
-        let ssh_host_out = ssh_host.try_clone()?;
-
-        let server_thread = std::thread::spawn(move || {
-            serve_with_io(
-                host_bridge,
-                IpAddr::V4(Ipv4Addr::LOCALHOST),
-                ssh_host,
-                ssh_host_out,
-                Duration::from_secs(5),
-            )
-        });
-
-        let viewer = match connect(ssh_client)? {
-            ConnectOutcome::Quic(s) => s,
-            _ => bail!("expected QUIC connection"),
-        };
+        let (host_worker, ssh_client, server_thread) = host()?;
+        let viewer = quic(ssh_client)?;
 
         // Host worker sends greeting + video + audio datagrams (with a gap to test monotonic ID rewrite) + pong.
         let mut hw = host_worker.try_clone()?;
         let host_send = std::thread::spawn(move || -> Result<()> {
             hw.write_all(b"FROST2 1280 800 1 640 400 0\n")?;
-            let vid = vec![0x55u8; CHUNK + 17];
-            for (offset, part) in [(0, &vid[..CHUNK]), (CHUNK, &vid[CHUNK..])] {
-                let h = Header {
-                    kind: VIDEO,
-                    id: 1,
-                    total: vid.len(),
-                    offset,
-                    len: part.len(),
-                    ..Default::default()
-                };
-                hw.write_all(&h.bytes())?;
-                hw.write_all(part)?;
-            }
+            hw.write_all(&record(ABLE, 1, b"0.3.0"))?;
+            hw.write_all(&record(VIDEO, 1, &[0x55; CHUNK + 17]))?;
             for id in [1u64, 2, 4] {
-                let payload = vec![id as u8; 120];
-                let h = Header {
-                    kind: AUDIO,
-                    id,
-                    total: payload.len(),
-                    offset: 0,
-                    len: payload.len(),
-                    ..Default::default()
-                };
-                hw.write_all(&h.bytes())?;
-                hw.write_all(&payload)?;
+                hw.write_all(&record(AUDIO, id, &[id as u8; 120]))?;
             }
             let pong = Header {
                 kind: PONG,
@@ -883,6 +1200,137 @@ mod tests {
     }
 
     #[test]
+    fn a_paste_is_complete_when_it_is_used() -> Result<()> {
+        let (mut worker, mut host, _server) = host()?;
+        worker.write_all(b"FROST2 1280 800 1 640 400 0\n")?;
+        worker.write_all(&record(ABLE, 1, b"0.3.0"))?;
+        let (mut viewer, _ssh, _) = poorly(&mut host)?;
+        let patience = Some(Duration::from_secs(10));
+        viewer.set_write_timeout(patience)?;
+        worker.set_read_timeout(patience)?;
+        // Nobody reads yet, so all of that is on its way at once.
+        let mut upload = |id: u64, size: usize, then: &str| -> io::Result<()> {
+            for at in (0..size).step_by(CHUNK) {
+                let part = vec![id as u8; CHUNK.min(size - at)];
+                writeln!(viewer, "X {id} {size} {at} {}", part.len())?;
+                viewer.write_all(&part)?;
+            }
+            viewer.write_all(then.as_bytes())
+        };
+        upload(0, 0, "I 1 click\n")?;
+        upload(1, 2 * 1024 * 1024, "COMMIT 1 1\nA 1 5\nI 1 return\n")?;
+        upload(2, 3, "GIVE 2\nI 1 key\n")?;
+        upload(3, CHUNK, "CANCEL 3\n")?;
+        upload(4, CHUNK + 1, "COMMIT 4 1\nI 1 end\n")?;
+
+        let mut worker = BufReader::new(worker);
+        let (mut paste, mut said) = (Assembly::default(), Vec::new());
+        while said.last().is_none_or(|last| last != "I 1 end") {
+            let mut line = String::new();
+            ensure!(worker.read_line(&mut line)? > 0, "The connection ended");
+            let number = |i| line.split_whitespace().nth(i).unwrap().parse::<usize>();
+            match line.split(' ').next() {
+                Some("X") => {
+                    let h = Header {
+                        kind: CLIP,
+                        id: number(1)? as u64,
+                        total: number(2)?,
+                        offset: number(3)?,
+                        len: number(4)?,
+                        ..Default::default()
+                    };
+                    paste.push(h, &mut worker)?;
+                }
+                Some("CANCEL") => paste.cancel(number(1)? as u64)?,
+                Some("COMMIT" | "GIVE") => {
+                    let bytes = paste.finish(number(1)? as u64)?;
+                    said.push(format!("{} of {}", bytes.len(), bytes[0]));
+                }
+                _ => said.push(line.trim_end().into()),
+            }
+        }
+        let expected = [
+            "I 1 click",
+            // This one waits for nothing.
+            "A 1 5",
+            "2097152 of 1",
+            "I 1 return",
+            "3 of 2",
+            "I 1 key",
+            "16385 of 4",
+            "I 1 end",
+        ];
+        assert_eq!(said, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn the_mac_introduces_itself_before_pictures_and_its_last_cursor_wins() -> Result<()> {
+        let (mut worker, mut host, _server) = host()?;
+        let (mut viewer, _ssh, _) = poorly(&mut host)?;
+        viewer.set_read_timeout(Some(Duration::from_secs(10)))?;
+        worker.write_all(b"FROST2 1280 800 1 640 400 0\n")?;
+        // As if the packet with the introduction got lost at first.
+        worker.write_all(&record(VIDEO, 1, &[1]))?;
+        std::thread::sleep(Duration::from_millis(100));
+        worker.write_all(&record(ABLE, 1, b"0.3.0"))?;
+        // An arrow takes two chunks, and the one for text a single one.
+        for id in 2..100 {
+            worker.write_all(&record(CURSOR, id, &vec![1; CHUNK + id as usize % 2]))?;
+        }
+        read_line_unbuffered(&mut viewer)?;
+        assert_eq!(Header::read(&mut viewer)?.kind, ABLE);
+        viewer.read_exact(&mut [0; 5])?;
+        let (mut cursor, mut last) = (Assembly::default(), 1);
+        while last < 99 {
+            let h = Header::read(&mut viewer)?;
+            if h.kind != CURSOR {
+                viewer.read_exact(&mut vec![0; h.len])?;
+            } else if cursor.push(h, &mut viewer)? {
+                cursor.finish(h.id)?;
+                assert_eq!(h.id, last + 1);
+                last = h.id;
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_end_of_ssh_only_matters_if_the_mac_is_gone() -> Result<()> {
+        for dead in [false, true] {
+            let (mut worker, mut host, _server) = host()?;
+            worker.write_all(b"FROST2 1280 800 1 640 400 0\n")?;
+            worker.write_all(&record(ABLE, 1, b"0.3.0"))?;
+            let (mut viewer, ssh, gone) = poorly(&mut host)?;
+            read_line_unbuffered(&mut viewer)?;
+            viewer.read_exact(&mut [0; HEADER + 5])?;
+            gone.store(dead, Ordering::Relaxed);
+            drop(ssh);
+            viewer.set_read_timeout(Some(2 * CONNECT_TIMEOUT))?;
+            let ended = matches!(viewer.read(&mut [0]), Ok(0));
+            assert_eq!(ended, dead);
+            if !dead {
+                viewer.write_all(b"PING 1\n")?;
+                assert_eq!(read_line_unbuffered(&mut worker)?, "PING 1\n");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_mac_that_cannot_listen_uses_ssh() -> Result<()> {
+        let (_worker, bridge) = StdUnixStream::pair()?;
+        let (ssh_host, ssh) = StdUnixStream::pair()?;
+        // Reserved for documentation, so no computer has it.
+        let nowhere = IpAddr::from([192, 0, 2, 1]);
+        let out = ssh_host.try_clone()?;
+        let outcome = serve_with_io(bridge, nowhere, ssh_host, out, Duration::ZERO)?;
+        assert!(matches!(outcome, ServeOutcome::Fallback(_)));
+        assert!(matches!(connect(ssh)?, ConnectOutcome::Fallback(_)));
+        Ok(())
+    }
+
+    #[test]
     fn non_quic_and_unavailable_outcomes() -> Result<()> {
         let (mut host, client) = StdUnixStream::pair()?;
         host.write_all(b"QUIC_UNAVAILABLE\n")?;
@@ -913,20 +1361,7 @@ mod tests {
 
     #[test]
     fn fallback_when_udp_unreachable() -> Result<()> {
-        let (_host_worker, host_bridge) = StdUnixStream::pair()?;
-        let (ssh_host, mut ssh_client) = StdUnixStream::pair()?;
-        let ssh_host_out = ssh_host.try_clone()?;
-
-        let server_thread = std::thread::spawn(move || {
-            serve_with_io(
-                host_bridge,
-                IpAddr::V4(Ipv4Addr::LOCALHOST),
-                ssh_host,
-                ssh_host_out,
-                Duration::from_secs(5),
-            )
-        });
-
+        let (_host_worker, mut ssh_client, server_thread) = host()?;
         let line = read_line_unbuffered(&mut ssh_client)?;
         assert!(parse_bootstrap(&line).is_some());
         ssh_client.write_all(b"FALLBACK\n")?;

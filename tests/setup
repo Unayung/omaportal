@@ -62,6 +62,10 @@ MAC_TOOLS = {
         shift 2
         exec "$@"
     ''',
+    "socketfilterfw": """
+        [ "$1" = --getglobalstate ] || exit 1
+        [ -e "$HOME/firewall" ] && echo 'Firewall is enabled. (State = 1)' || echo 'Firewall is disabled. (State = 0)'
+    """,
     "open": '''
         echo "open $*" >> "$HOME/events"
         case "$*" in *Sharing*) touch "$HOME/sharing" ;; *) touch "$HOME/allowed" ;; esac
@@ -283,6 +287,11 @@ class Lab(unittest.TestCase):
             self.assertEqual(path.stat().st_mode & 0o077, 0, path)
         # Tests belong to those who change the source. Updates only build.
         self.assertEqual(len((self.studio / "cargo").read_text().splitlines()), 1)
+        self.assertNotIn("firewall", text)
+
+    def test_a_firewall_will_ask(self):
+        (self.studio / "firewall").touch()
+        self.assertIn("firewall is on. When it asks", self.run_tool("setup", "studio"))
 
     def test_unlocking_takes_one_question(self):
         self.save("studio")

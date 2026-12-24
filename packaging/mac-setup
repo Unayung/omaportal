@@ -2,7 +2,8 @@
 # The Mac's part of "frostlight setup" and "frostlight update", sent there over
 # SSH. build.sh uses it too. Only building needs more than macOS itself.
 set -euo pipefail
-export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH" COPYFILE_DISABLE=1
+export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH:/usr/libexec/ApplicationFirewall"
+export COPYFILE_DISABLE=1
 apps="${FROSTLIGHT_APP_DIR:-$HOME/Applications}"
 app="$apps/frostlight.app"
 work="$HOME/Library/Caches/frostlight/build"
@@ -34,6 +35,7 @@ probe() {
     if [[ -d $(xcode-select -p 2>/dev/null) ]]; then echo "clang=yes"; fi
     if command -v cargo >/dev/null; then echo "cargo=$(cargo --version | cut -d' ' -f2)"; fi
     if command -v brew >/dev/null; then echo "brew=yes"; fi
+    if [[ $(socketfilterfw --getglobalstate 2>/dev/null) == *enabled* ]]; then echo "firewall=yes"; fi
     # The same place where build.sh looks.
     local opus=${OPUS_PREFIX:-$(brew --prefix opus 2>/dev/null || true)}
     if [[ -f $opus/lib/libopus.a ]]; then echo "opus=$opus"; fi

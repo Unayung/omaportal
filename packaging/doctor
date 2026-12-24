@@ -90,6 +90,13 @@ def main():
         print("Screen capture and input permissions granted.")
     else:
         print("View only. For control, allow Accessibility on the Mac and reopen frostlight.app.")
+    # The viewer makes a note when it gives up on UDP. After this, it tries again.
+    cache = Path(os.getenv("XDG_CACHE_HOME") or Path.home() / ".cache")
+    note = cache / "frostlight/no-udp" / host
+    if note.is_file() and note.stat().st_size > 1:
+        print("Mirrors use SSH alone, because nothing came back by UDP. If the Mac's firewall is on, "
+              "allow incoming connections for frostlight in System Settings → Network → Firewall → Options.")
+        note.unlink()
     if not os.getenv("WAYLAND_DISPLAY"):
         print("No Wayland display here. Run the launcher from your Linux desktop.")
     print(f"Run frostlight launcher and choose or add {host} in Machines.")

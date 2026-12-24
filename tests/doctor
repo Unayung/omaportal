@@ -66,4 +66,13 @@ exit "$CODE"
     check("View only", output="capture=1 input=0 AX=1\n", rc=0)
     check("permissions granted", "studio", output="capture=1 input=1 AX=1\n", rc=0)
     assert set(root.iterdir()) == {ssh, args, doctor, viewer}
+
+    # Mirrors failed to use UDP once, then twice in a row. Afterwards they try again.
+    note = root / ".cache/frostlight/no-udp/studio"
+    note.parent.mkdir(parents=True)
+    note.write_text("x")
+    check("permissions granted.\nNo Wayland", "studio", output="capture=1 input=1 AX=1\n", rc=0)
+    note.write_text("xx")
+    check("Mac's firewall", "studio", output="capture=1 input=1 AX=1\n", rc=0)
+    assert not note.exists()
 print("Doctor SSH and permission checks passed")

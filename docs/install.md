@@ -132,6 +132,12 @@ done already, so you can stop it at any time and run it again.
    you only want to watch, and stop the command with Ctrl+C.
 7. It saves the Mac for the launcher.
 
+If the Mac's firewall is on, macOS asks whether frostlight may accept incoming
+connections as soon as a mirror opens. Allow that. Mirrors use SSH alone where
+UDP doesn't get through, which works but is less smooth. After two attempts in
+a row, Frostlight tries UDP once an hour at most. `frostlight doctor studio`
+tells you if it gave up, and has it try again at once.
+
 A log is in `~/.cache/frostlight/setup.log`. Both computers share the Mac's
 screen, input focus and clipboard. For first use, take a test document without
 sensitive content and leave the Mac unlocked.

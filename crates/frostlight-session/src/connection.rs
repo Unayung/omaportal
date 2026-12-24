@@ -1,9 +1,12 @@
-use crate::settings::{Machine, valid};
+use crate::settings::{self, Machine, valid};
 use crate::trouble::{Kind, Trouble};
 use anyhow::{Result, bail, ensure};
 use std::{
-    path::Path,
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
+    time::Duration,
 };
 
 #[path = "manager/client.rs"]
@@ -125,7 +128,42 @@ impl LaunchIntent<'_> {
     }
 }
 
+/// How long to go without UDP once a firewall seems to be in its way. Trying it
+/// delays a mirror by almost a second.
+const UDP_AGAIN: Duration = Duration::from_secs(3600);
+
+// The note has a byte for each time in a row. A single one can be bad luck.
+fn silent(note: &Path) -> bool {
+    fs::metadata(note).is_ok_and(|note| {
+        let age = note.modified().map(|at| at.elapsed().unwrap_or_default());
+        note.len() > 1 && age.is_ok_and(|age| age < UDP_AGAIN)
+    })
+}
+
+fn note_silence(note: &Path) -> std::io::Result<()> {
+    note.parent().map_or(Ok(()), fs::create_dir_all)?;
+    let mut note = fs::File::options().create(true).append(true).open(note)?;
+    note.write_all(b"x")
+}
+
 impl Machine {
+    // frostlight doctor looks there, too.
+    fn silence(&self) -> PathBuf {
+        settings::cache().join("frostlight/no-udp").join(&self.host)
+    }
+
+    pub fn try_udp(&self) -> bool {
+        !silent(&self.silence())
+    }
+
+    pub fn note_udp(&self, works: bool) {
+        let _ = if works {
+            fs::remove_file(self.silence())
+        } else {
+            note_silence(&self.silence())
+        };
+    }
+
     // Only a missing manager reply permits fallback. A remote error is final.
     // Previews always use a separate channel, never the resident cache.
     pub fn query(&self, request: &str) -> Result<Vec<u8>> {
@@ -206,6 +244,24 @@ impl Machine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn udp_rests_once_it_failed_twice_in_a_row() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let note = folder.path().join("new/sam@studio");
+        assert!(!silent(&note));
+        note_silence(&note)?;
+        assert!(!silent(&note));
+        note_silence(&note)?;
+        assert!(silent(&note));
+        // Later, a single failure is enough to leave it alone again.
+        let old = std::time::SystemTime::now() - UDP_AGAIN;
+        fs::File::options().append(true).open(&note)?.set_modified(old)?;
+        assert!(!silent(&note));
+        note_silence(&note)?;
+        assert!(silent(&note));
+        Ok(())
+    }
 
     #[test]
     fn queries_preserve_binary_data_and_surface_host_errors() -> Result<()> {

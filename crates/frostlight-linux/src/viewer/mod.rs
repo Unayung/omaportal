@@ -298,12 +298,20 @@ fn connect_stream(request: &str, o: &Options, reconnect: bool, line: &Line) -> R
     };
     let ssh = |request: String| line.dial(o.machine.stream_ssh(&request, reconnect)?);
     let ssh_direct = || ssh(format!("wire2 {access} {request}"));
-    if !o.quic() {
+    if !o.quic() || !o.machine.try_udp() {
         return ssh_direct();
     }
     let ssh_sock = ssh(format!("quic wire2 {access} {request}"))?;
     match crate::quic::connect(ssh_sock)? {
-        crate::quic::ConnectOutcome::Quic(s) | crate::quic::ConnectOutcome::Fallback(s) => Ok(s),
+        crate::quic::ConnectOutcome::Quic(s) => {
+            o.machine.note_udp(true);
+            Ok(s)
+        }
+        crate::quic::ConnectOutcome::Silence(s) => {
+            o.machine.note_udp(false);
+            Ok(s)
+        }
+        crate::quic::ConnectOutcome::Fallback(s) => Ok(s),
         crate::quic::ConnectOutcome::NonQuic(line, ssh_sock) if line.starts_with("FAIL2 ") => {
             let (viewer_sock, mut writer) = UnixStream::pair()?;
             let _ = std::io::Write::write_all(&mut writer, line.as_bytes());
