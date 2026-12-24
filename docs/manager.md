@@ -20,7 +20,9 @@ FROSTLIGHT_MANAGER=0 frostlight launcher
 ```
 
 Use an ID from the status output. Each machine has an `id`, SSH `host` and
-connection `state`. Status and stop never start the manager. Both report an
+connection `state`. An offline one also has the `reason` and a `hint` in plain
+words, which the tray and the launcher show too. Status and stop never start
+the manager. Both report an
 error if it isn't running. Reconnect queues a fresh connection to the selected
 Mac or all saved Macs. After changing an SSH alias, key or agent, reconnect to
 apply the change.
@@ -30,7 +32,7 @@ apply the change.
 | idle | No connection requested, or an older host needs direct SSH |
 | connecting | Opening SSH and verifying the resident bridge |
 | connected | The bridge answered a ping on a verified connection |
-| offline | Connection failed or was lost, retry pending |
+| offline | Connection failed or was lost, retry pending or in progress |
 
 **Stopping or reconnecting can interrupt viewers using that connection.**
 An established viewer can reconnect directly. The next request can

@@ -68,16 +68,32 @@ pub(super) fn resolve(
         window.bundle.is_empty() || window.bundle == bundle,
         "Unexpected app identifier"
     );
+    window.icon = saved_icon(m, bundle);
+    window.bundle = bundle.to_owned();
+    Ok(Some(window))
+}
+
+pub(super) fn saved_icon(m: &Machine, bundle: &str) -> Vec<u8> {
+    if bundle.is_empty() {
+        return vec![];
+    }
     let root = data();
     let icon = root.join(m.icon(bundle));
-    window.icon = fs::read(if icon.is_file() {
+    fs::read(if icon.is_file() {
         icon
     } else {
         root.join(m.mirror_icon(bundle))
     })
-    .unwrap_or_default();
-    window.bundle = bundle.to_owned();
-    Ok(Some(window))
+    .unwrap_or_default()
+}
+
+/// The name in a launcher entry, without the Mac in parentheses.
+pub(super) fn pinned_name(m: &Machine, id: &str) -> Option<String> {
+    let entry = data().join("applications").join(format!("{id}.desktop"));
+    let entry = fs::read_to_string(entry).ok()?;
+    let name = entry.lines().find_map(|line| line.strip_prefix("Name="))?;
+    let suffix = format!(" ({})", m.host);
+    Some(name.strip_suffix(&suffix).unwrap_or(name).to_owned())
 }
 
 pub(super) fn windows(m: &Machine) -> Result<Vec<Window>> {

@@ -10,6 +10,7 @@ mod fonts;
 mod geometry;
 mod keys;
 mod metrics;
+mod offline;
 mod options;
 mod outbound;
 mod overlay;
@@ -19,34 +20,88 @@ mod shortcuts;
 mod stream;
 mod typing;
 
+use crate::helper::{Said, reap_within};
 use crate::protocol::{Command, Size};
-use anyhow::{Result, ensure};
-use controls::{Controls, Offline};
+use crate::trouble::{self, Kind, Trouble};
+use anyhow::{Context, Result, ensure};
+use apps::Window;
+use controls::Controls;
 use display::{Display, Sdl};
+use offline::{Choice, Offline};
 use options::{Options, Target};
 use overlay::Action;
 use selection::Selection;
 use std::{
     env,
-    io::BufReader,
+    io::{self, BufReader},
     net::Shutdown,
     os::{fd::OwnedFd, unix::net::UnixStream},
     process::{self, Stdio},
-    sync::Arc,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
-use stream::{Sender, Stream};
+use stream::{Reported, Sender, Stream};
 
-fn launch(mut command: process::Command) -> Result<(UnixStream, process::Child)> {
-    let (socket, child) = UnixStream::pair()?;
-    socket.set_write_timeout(Some(Duration::from_secs(2)))?;
-    socket.set_read_timeout(Some(Duration::from_secs(20)))?;
-    let ssh = command
-        .stdin(Stdio::from(OwnedFd::from(child.try_clone()?)))
-        .stdout(Stdio::from(OwnedFd::from(child)))
-        .spawn()?;
-    Ok((socket, ssh))
+/// Opening a window takes long enough by itself. Only a slower Mac needs one
+/// that says so.
+const EARLY: Duration = Duration::from_millis(500);
+
+/// A program that explains itself on stderr.
+struct Helper {
+    child: process::Child,
+    said: Said,
+}
+impl Helper {
+    fn start(command: &mut process::Command) -> io::Result<Self> {
+        let mut child = command.stderr(Stdio::piped()).spawn()?;
+        let said = Said::listen(child.stderr.take().unwrap(), true);
+        Ok(Self { child, said })
+    }
+    /// Gives it time to finish, but never hangs the launcher.
+    fn end(self) -> (Option<i32>, String) {
+        let code = reap_within(self.child, Duration::from_secs(1)).unwrap_or(None);
+        (code, self.said.text())
+    }
+}
+
+/// The ssh process of this attempt. The window can hang up at any time.
+#[derive(Default)]
+struct Line {
+    ssh: Mutex<Option<Helper>>,
+    cut: AtomicBool,
+}
+impl Line {
+    fn dial(&self, mut command: process::Command) -> Result<UnixStream> {
+        let (socket, child) = UnixStream::pair()?;
+        socket.set_write_timeout(Some(Duration::from_secs(2)))?;
+        socket.set_read_timeout(Some(Duration::from_secs(20)))?;
+        command
+            .stdin(Stdio::from(OwnedFd::from(child.try_clone()?)))
+            .stdout(Stdio::from(OwnedFd::from(child)));
+        let mut ssh = self.ssh.lock().unwrap();
+        ensure!(!self.cut.load(Ordering::Relaxed), "Cancelled");
+        // Not an I/O error of the connection, so don't let it look like one.
+        *ssh = Some(
+            Helper::start(&mut command)
+                .map_err(|e| anyhow::anyhow!("Could not start ssh: {e}"))?,
+        );
+        Ok(socket)
+    }
+    fn hang_up(&self) {
+        let mut ssh = self.ssh.lock().unwrap();
+        self.cut.store(true, Ordering::Relaxed);
+        if let Some(ssh) = ssh.as_mut() {
+            let _ = ssh.child.kill();
+        }
+    }
+    fn end(&self) -> (Option<i32>, String) {
+        let ssh = self.ssh.lock().unwrap().take();
+        ssh.map_or((None, String::new()), Helper::end)
+    }
 }
 
 pub fn run() -> Result<()> {
@@ -68,154 +123,286 @@ pub fn run() -> Result<()> {
     let sdl = Sdl::init(o.bench)?;
     let mut clipboard = Clipboard::default();
     let mut display = None;
-    let mut retries = 0;
-    let mut unlocked = false;
+    let mut offline = Offline::new(&o);
+    let mut choice = Choice::Retry;
+    // Nobody who just opened an app has to ask for the unlock again.
+    let mut may_unlock = !o.companion && o.unlock_command().is_some();
+    let mut seen = false;
+    let mut tries = 0;
+    let mut noted = None;
     loop {
         let started = Instant::now();
-        let request = o.request(|| sdl.primary())?;
-        let result = session(&request, &mut o, &mut display, &mut clipboard);
-        let Err(ref error) = result else {
-            return result;
+        let result = match choice {
+            Choice::Close => return Ok(()),
+            Choice::Another => {
+                process::Command::new(crate::settings::home().join(".local/bin/frostlight"))
+                    .args(["launcher", "--windows", "--machine", &o.machine.selector()])
+                    .spawn()?;
+                return Ok(());
+            }
+            Choice::Unlock => {
+                may_unlock = false;
+                tries = 0;
+                noted = None;
+                unlock(&o, sdl.primary().ok(), &mut display, &mut offline)
+            }
+            Choice::Reopen | Choice::Retry | Choice::Terminal => {
+                if choice == Choice::Reopen
+                    && let Some(bundle) = o.target.bundle()
+                {
+                    o.target = Target::Pinned(bundle.to_owned());
+                    let name = trouble::name(&o.machine.host);
+                    offline.announce(o.label(), format!("Opening it on {name}…"));
+                    noted = None;
+                }
+                let request = o.request(|| sdl.primary())?;
+                session(&request, &mut o, &sdl, &mut display, &mut clipboard, &mut offline)
+            }
         };
-        let Some(cause) = error.downcast_ref::<std::io::Error>() else {
-            return result;
+        if display.as_ref().is_some_and(|d: &Display| d.live) {
+            seen = true;
+            noted = None;
+        }
+        let error = match result {
+            Ok(None) => return Ok(()),
+            Ok(Some(next)) => {
+                choice = next;
+                continue;
+            }
+            Err(error) => error,
+        };
+        // A companion comes back with its main window.
+        let Some(problem) = error.downcast_ref::<Trouble>().cloned() else {
+            return Err(error);
         };
         if o.bench || o.floating {
-            return result;
+            return Err(error);
         }
         if started.elapsed().as_secs() > 15 {
-            retries = 0;
+            tries = 0;
         }
-        // Locked/asleep are valid replies from a reachable Mac. A dropped
+        // Locked and asleep are valid replies from a reachable Mac. A dropped
         // transport is a hint to recheck the manager, never to repeat a launch.
-        if cause.kind() != std::io::ErrorKind::NotConnected && retries == 0 {
+        if tries == 0 && !matches!(problem.kind, Kind::Locked | Kind::Asleep) {
             o.machine.connection_lost();
         }
+        if problem.kind == Kind::Locked && !seen && may_unlock {
+            choice = Choice::Unlock;
+            continue;
+        }
+        if display.is_none() && o.keeps_company() {
+            display = Some(early(&o, &sdl)?);
+        }
         let Some(d) = display.as_mut() else {
-            if !unlocked
-                && !o.companion
-                && stream::locked(error)
-                && let Some(mut cmd) = o.unlock_command()
-            {
-                if let Ok(Size(w, h)) = sdl.primary() {
-                    cmd.env("FROSTLIGHT_UNLOCK_SIZE", format!("{w}x{h}"));
-                }
-                unlocked = true;
-                match cmd.output() {
-                    Ok(out) if out.status.success() => continue,
-                    Ok(out) => {
-                        let stderr = String::from_utf8_lossy(&out.stderr);
-                        if let Some(detail) = stderr
-                            .lines()
-                            .map(str::trim)
-                            .find(|line| !line.is_empty())
-                        {
-                            let detail = detail.strip_prefix("Error:").unwrap_or(detail).trim();
-                            return Err(anyhow::anyhow!("{detail}"));
-                        }
-                        return Err(anyhow::anyhow!("Unlock command failed ({})", out.status));
-                    }
-                    Err(e) => return Err(anyhow::anyhow!("Could not run unlock command: {e}")),
-                }
-            }
-            return result;
+            return Err(error);
         };
-        let delay = Duration::from_millis(400 << retries.min(4));
-        retries += 1;
-        eprintln!("Connection interrupted. Reconnecting ({retries})");
         d.keyboard_grab(false);
-        let unlock_cmd = stream::locked(error).then(|| o.unlock_command()).flatten();
-        let offer = unlock_cmd.is_some();
-        let notice = if offer {
-            "Mac locked · Click to unlock"
-        } else {
-            stream::reconnect_notice(error)
-        };
-        d.title(
-            &format!("{notice}   Ctrl+Shift+Esc to close"),
-            &o.machine.host,
-            !o.machine.settings.view_only,
-        )?;
-        d.reconnecting(notice)?;
+        d.listen(false);
+        // Otherwise, the same card is still up and its buttons keep working.
+        if noted.as_ref() != Some(&problem) {
+            crate::note_error(&problem.to_string());
+            d.title(&o.label(), &problem.title(), true)?;
+            offline.explain(&problem, &o);
+        }
         // Ignore clicks queued during SSH teardown, before this offer appeared.
         if controls::discard_pending() {
             return Ok(());
         }
-        match controls::offline(delay, offer) {
-            Offline::Close => return Ok(()),
-            Offline::Retry => (),
-            Offline::SignIn => {
-                d.reconnecting("Unlocking Mac…")?;
-                if let Some(mut cmd) = unlock_cmd {
-                    if let Ok(Size(w, h)) = sdl.primary() {
-                        cmd.env("FROSTLIGHT_UNLOCK_SIZE", format!("{w}x{h}"));
-                    }
-                    if unlock_closed(cmd)? {
-                        return Ok(());
-                    }
-                }
-                retries = 0;
-            }
+        choice = offline.wait(d, problem.delay(tries))?;
+        tries += 1;
+        noted = Some(problem);
+    }
+}
+
+/// A window for what is on its way. It adapts once the Mac has answered.
+fn early(o: &Options, sdl: &Sdl) -> Result<Display> {
+    let size = match o.target {
+        Target::Desktop => sdl.primary()?,
+        _ => Size(2400, 1600),
+    };
+    let display = Display::new(
+        size,
+        !o.machine.settings.view_only,
+        o.machine.settings.windowed,
+        false,
+        false,
+        geometry::Geometry::for_app(o),
+    )?;
+    display.title(&o.label(), &o.machine.host, true)?;
+    Ok(display)
+}
+
+/// Runs the optional external unlock hook while the window stays responsive.
+fn unlock(
+    o: &Options,
+    size: Option<Size>,
+    display: &mut Option<Display>,
+    offline: &mut Offline,
+) -> Result<Option<Choice>> {
+    let Some(mut command) = o.unlock_command() else {
+        return Ok(Some(Choice::Retry));
+    };
+    if let Some(Size(w, h)) = size {
+        command.env("FROSTLIGHT_UNLOCK_SIZE", format!("{w}x{h}"));
+    }
+    let host = &o.machine.host;
+    let failed = |why: &str| Trouble::new(Kind::Unlock, host, why);
+    offline.announce(format!("Unlocking {}…", trouble::name(host)), String::new());
+    let mut helper = Helper::start(&mut command)
+        .map_err(|e| failed(&format!("Could not run unlock command: {e}")))?;
+    while helper.child.try_wait()?.is_none() {
+        let Some(d) = display.as_mut() else {
+            thread::sleep(Duration::from_millis(50));
+            continue;
+        };
+        if offline.poll(d, "")? == Some(Choice::Close) {
+            let _ = helper.child.kill();
+            helper.end();
+            return Ok(Some(Choice::Close));
+        }
+    }
+    match helper.end() {
+        (Some(0), _) => Ok(Some(Choice::Retry)),
+        (code, said) => {
+            let first = said.lines().find(|line| !line.trim().is_empty());
+            let why = first.map_or_else(
+                || code.map_or("It was stopped".into(), |c| format!("It failed with code {c}")),
+                str::to_owned,
+            );
+            Err(failed(&why).into())
         }
     }
 }
 
-// Run the optional external unlock hook while keeping close events responsive.
-fn unlock_closed(mut cmd: process::Command) -> Result<bool> {
-    let poll = Duration::from_millis(50);
-    match cmd.spawn() {
-        Ok(mut child) => {
-            while child.try_wait()?.is_none() {
-                if controls::disconnected(poll) {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Ok(true);
-                }
-            }
-        }
-        Err(e) => eprintln!("Could not run unlock command: {e}"),
-    }
-    Ok(false)
-}
-
-fn reap(ssh: process::Child) -> Result<()> {
-    // Give SSH time to close the host session, but never hang the launcher.
-    crate::reap_within(ssh, Duration::from_secs(1))?;
-    Ok(())
-}
-
-fn connect_stream(request: &str, o: &Options, reconnect: bool) -> Result<(UnixStream, process::Child)> {
+fn connect_stream(request: &str, o: &Options, reconnect: bool, line: &Line) -> Result<UnixStream> {
     let access = if o.machine.settings.view_only {
         "view"
     } else {
         "control"
     };
-    let ssh_direct = || launch(o.machine.stream_ssh(&format!("wire2 {access} {request}"), reconnect)?);
+    let ssh = |request: String| line.dial(o.machine.stream_ssh(&request, reconnect)?);
+    let ssh_direct = || ssh(format!("wire2 {access} {request}"));
     if !o.quic() {
         return ssh_direct();
     }
-    let (ssh_sock, ssh) = launch(
-        o.machine
-            .stream_ssh(&format!("quic wire2 {access} {request}"), reconnect)?,
-    )?;
+    let ssh_sock = ssh(format!("quic wire2 {access} {request}"))?;
     match crate::quic::connect(ssh_sock)? {
-        crate::quic::ConnectOutcome::Quic(s) | crate::quic::ConnectOutcome::Fallback(s) => {
-            Ok((s, ssh))
-        }
+        crate::quic::ConnectOutcome::Quic(s) | crate::quic::ConnectOutcome::Fallback(s) => Ok(s),
         crate::quic::ConnectOutcome::NonQuic(line, ssh_sock) if line.starts_with("FAIL2 ") => {
             let (viewer_sock, mut writer) = UnixStream::pair()?;
             let _ = std::io::Write::write_all(&mut writer, line.as_bytes());
             drop(writer);
             let _ = ssh_sock.shutdown(Shutdown::Both);
-            Ok((viewer_sock, ssh))
+            Ok(viewer_sock)
         }
         crate::quic::ConnectOutcome::NonQuic(_, ssh_sock) => {
             let _ = ssh_sock.shutdown(Shutdown::Both);
-            let _ = reap(ssh);
+            line.end();
             eprintln!("Mac host does not support QUIC, falling back to SSH");
             ssh_direct()
         }
     }
+}
+
+/// What the Mac offers once it has answered.
+struct Mirror {
+    socket: UnixStream,
+    reader: BufReader<UnixStream>,
+    window: Option<Window>,
+    size: Size,
+    allowed: bool,
+}
+enum Answer {
+    Mirror(Mirror),
+    /// The app has several windows.
+    Choose,
+}
+
+// Runs beside the window, which stays responsive.
+fn call(request: &str, o: &Options, reconnect: bool, line: &Line) -> Result<Answer> {
+    let socket = connect_stream(request, o, reconnect, line)?;
+    let mut reader = BufReader::new(socket.try_clone()?);
+    let mut window = None;
+    if let Target::Pinned(bundle) = &o.target {
+        stream::check_pinned(&mut reader)?;
+        window = apps::resolve(&o.machine, bundle, &mut reader)?;
+        if window.is_none() {
+            return Ok(Answer::Choose);
+        }
+    }
+    let (size, allowed) = stream::greeting(&mut reader, o.machine.settings.view_only)?;
+    socket.set_read_timeout(None)?;
+    Ok(Answer::Mirror(Mirror {
+        socket,
+        reader,
+        window,
+        size,
+        allowed,
+    }))
+}
+
+fn answer(
+    request: &str,
+    o: &Options,
+    sdl: &Sdl,
+    display: &mut Option<Display>,
+    offline: &mut Offline,
+    line: &Line,
+) -> Result<std::result::Result<Answer, Choice>> {
+    let (began, before) = (Instant::now(), Tick::now());
+    let again = display.is_some();
+    thread::scope(|scope| {
+        let call = scope.spawn(|| call(request, o, again, line));
+        let mut wait = || -> Result<Option<Choice>> {
+            while !call.is_finished() {
+                let Some(d) = display.as_mut() else {
+                    if began.elapsed() >= EARLY && o.keeps_company() {
+                        *display = Some(early(o, sdl)?);
+                    } else {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    continue;
+                };
+                let note = offline.note(Some(Duration::ZERO));
+                if let Some(choice) = offline.poll(d, &note)?
+                    && choice != Choice::Retry
+                {
+                    return Ok(Some(choice));
+                }
+                let late = again && began.elapsed() >= Duration::from_secs(10);
+                if late || Tick::now().resumed_since(before) {
+                    return Err(io::Error::from(io::ErrorKind::TimedOut).into());
+                }
+            }
+            Ok(None)
+        };
+        let waited = wait();
+        if !matches!(waited, Ok(None)) {
+            line.hang_up();
+        }
+        let answer = call.join().unwrap();
+        match waited? {
+            Some(choice) => Ok(Err(choice)),
+            None => answer.map(Ok),
+        }
+    })
+}
+
+/// The transport only knows that it broke. Usually, ssh knows why.
+fn explain(error: anyhow::Error, (code, said): (Option<i32>, String), host: &str) -> Trouble {
+    if let Some(Reported { code, detail }) = error.downcast_ref() {
+        return Trouble::mac(host, code, detail);
+    }
+    if let Some(cause) = error.downcast_ref::<io::Error>() {
+        use io::ErrorKind::*;
+        let kind = match cause.kind() {
+            TimedOut | WouldBlock => Kind::Silent,
+            _ => Kind::Dropped,
+        };
+        return Trouble::ssh(host, code, &said)
+            .unwrap_or_else(|| Trouble::new(kind, host, &cause.to_string()));
+    }
+    Trouble::new(Kind::Failed, host, &format!("{error:#}"))
 }
 
 // What was copied in a mirror outlives it.
@@ -232,63 +419,55 @@ impl Drop for Clipboard {
 fn session(
     request: &str,
     o: &mut Options,
+    sdl: &Sdl,
     display: &mut Option<Display>,
     clipboard: &mut Clipboard,
-) -> Result<()> {
+    offline: &mut Offline,
+) -> Result<Option<Choice>> {
     let synthetic = request.starts_with("pattern ")
         && env::var("FROSTLIGHT_PATTERN_AUDIO").as_deref() == Ok("1")
         && env::var("SDL_AUDIO_DRIVER").as_deref() == Ok("dummy");
-    let (socket, ssh) = connect_stream(request, o, display.is_some())?;
-    let result = view(&socket, o, display, clipboard, synthetic);
-    let _ = socket.shutdown(Shutdown::Both);
-    reap(ssh)?;
-    result
+    let line = Line::default();
+    let result = answer(request, o, sdl, display, offline, &line).and_then(|answer| match answer {
+        Ok(Answer::Mirror(mirror)) => {
+            let socket = mirror.socket.try_clone()?;
+            let result = view(mirror, o, display, clipboard, synthetic);
+            let _ = socket.shutdown(Shutdown::Both);
+            result.map(|()| None)
+        }
+        Ok(Answer::Choose) => {
+            let bundle = o.target.bundle().context("No app to choose from")?;
+            process::Command::new(crate::settings::home().join(".local/bin/frostlight"))
+                .args(o.launcher_args(bundle))
+                .spawn()?;
+            Ok(None)
+        }
+        Err(choice) => Ok(Some(choice)),
+    });
+    let ended = line.end();
+    result.map_err(|error| explain(error, ended, &o.machine.host).into())
 }
 fn view(
-    socket: &UnixStream,
+    mirror: Mirror,
     o: &mut Options,
     slot: &mut Option<Display>,
     clipboard: &mut Clipboard,
     synthetic: bool,
 ) -> Result<()> {
     let started = Tick::now();
-    let mut reader = BufReader::new(socket);
-    if let Target::Pinned(bundle) = &o.target {
-        stream::check_pinned(&mut reader)?;
-        let Some(window) = apps::resolve(&o.machine, bundle, &mut reader)? else {
-            process::Command::new(crate::settings::home().join(".local/bin/frostlight"))
-                .args(o.launcher_args(bundle))
-                .spawn()?;
-            return Ok(());
-        };
-        // Reconnect to this exact window without launching the app again.
+    let Mirror {
+        socket,
+        reader,
+        window,
+        size,
+        allowed,
+    } = mirror;
+    // Reconnect to this exact window without launching the app again.
+    if let Some(window) = window {
         o.target = Target::Window(window);
     }
-    let view_only = o.machine.settings.view_only;
-    let greeting = thread::scope(|scope| -> Result<_> {
-        if slot.is_none() {
-            return stream::greeting(&mut reader, view_only).map(Some);
-        }
-        let task = scope.spawn(|| stream::greeting(&mut reader, view_only));
-        let waiting = Instant::now();
-        while !task.is_finished() {
-            if controls::disconnected(Duration::from_millis(40)) {
-                let _ = socket.shutdown(Shutdown::Both);
-                return Ok(None);
-            }
-            if waiting.elapsed() >= Duration::from_secs(10) || Tick::now().resumed_since(started) {
-                let _ = socket.shutdown(Shutdown::Both);
-                return Err(std::io::Error::from(std::io::ErrorKind::TimedOut).into());
-            }
-        }
-        Ok(Some(task.join().unwrap()?))
-    })?;
-    let Some((size, allowed)) = greeting else {
-        return Ok(());
-    };
     let settings = &o.machine.settings;
     let allowed = allowed && !settings.view_only;
-    socket.set_read_timeout(None)?;
     if !allowed && !o.bench && !settings.view_only {
         eprintln!("View only. Enable Accessibility for frostlight.")
     }
@@ -296,12 +475,9 @@ fn view(
     if transfers && clipboard.0.is_none() && display::on_wayland() {
         clipboard.0 = Selection::open(&o.machine.id);
     }
-    let tx = Sender::start(socket, transfers, clipboard.0.clone())?;
+    let tx = Sender::start(&socket, transfers, clipboard.0.clone())?;
     let display = match slot {
-        Some(d) => {
-            d.resize(size)?;
-            d
-        }
+        Some(d) => d,
         None => slot.insert(Display::new(
             size,
             allowed,
@@ -311,6 +487,7 @@ fn view(
             geometry::Geometry::for_app(o),
         )?),
     };
+    display.expect(size)?;
     let window = o.target.window();
     let title = window.map_or_else(|| "frostlight".to_owned(), |target| target.label());
     display.title(&title, &o.machine.host, allowed)?;
@@ -456,9 +633,7 @@ fn render(
         // channels even when the SSH master hasn't yet noticed the roam.
         let next = Tick::now();
         if !o.bench && next.resumed_since(tick) {
-            return Err(
-                std::io::Error::new(std::io::ErrorKind::ConnectionReset, "Laptop resumed").into(),
-            );
+            return Err(io::Error::new(io::ErrorKind::ConnectionReset, "Laptop resumed").into());
         }
         tick = next;
         let update = stream.take();
@@ -555,11 +730,9 @@ fn render(
         }
         match frames.start {
             None if connected.elapsed().as_secs() > 12 => {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::TimedOut,
-                    "Timed out waiting for first frame",
-                )
-                .into());
+                return Err(
+                    io::Error::new(io::ErrorKind::TimedOut, "Timed out waiting for first frame").into(),
+                );
             }
             Some(t) if o.bench && t.elapsed().as_secs() >= 10 => {
                 ensure!(
@@ -576,6 +749,59 @@ fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explains_why_there_is_no_mirror() {
+        let kind = |wire: &str, code, said: &str| {
+            let error = stream::greeting(&mut wire.as_bytes(), false).unwrap_err();
+            explain(error, (code, said.into()), "m5").kind
+        };
+        for (wire, expected) in [
+            ("", Kind::Dropped),
+            ("FROST2 32", Kind::Dropped),
+            ("FROST2 32\n", Kind::Failed),
+            (&"X".repeat(512), Kind::Failed),
+            ("FAIL2 asleep macOS could not start display capture.\n", Kind::Asleep),
+            ("FAIL2 locked Wake and unlock the Mac\n", Kind::Locked),
+            ("FAIL2 asleep Wake and unlock the Mac\n", Kind::Asleep),
+            ("FAIL2 failed User stopped capture.\n", Kind::Other),
+            ("FAIL2 failed Mac display is asleep\n", Kind::Other),
+            ("FAIL2 failed Window no longer available.\n", Kind::Closed),
+            ("zsh: welcome\n", Kind::Other),
+        ] {
+            assert_eq!(kind(wire, Some(255), ""), expected, "{wire}");
+        }
+        // ssh knows more than that the line went dead, but not more than the Mac.
+        let ssh = "ssh: connect to host m5 port 22: No route to host";
+        assert_eq!(kind("", Some(255), ssh), Kind::Silent);
+        assert_eq!(kind("FAIL2 locked now\n", Some(255), ssh), Kind::Locked);
+        let late = io::Error::from(io::ErrorKind::TimedOut).into();
+        assert_eq!(explain(late, (None, String::new()), "m5").kind, Kind::Silent);
+        let local = anyhow::anyhow!("Could not start ssh: not found");
+        let local = explain(local, (None, String::new()), "m5");
+        assert_eq!(local.hint(), "Could not start ssh: not found");
+    }
+
+    #[test]
+    fn a_helper_is_heard_and_can_be_cut_off() -> Result<()> {
+        let shell = |script: &str| {
+            let mut command = process::Command::new("sh");
+            command.args(["-c", script]);
+            command
+        };
+        let helper = Helper::start(&mut shell("echo one >&2; echo two >&2; exit 7"))?;
+        assert_eq!(helper.end(), (Some(7), "one\ntwo\n".into()));
+        let line = Line::default();
+        let mut socket = line.dial(shell("printf hi; exec sleep 30"))?;
+        let mut greeting = [0; 2];
+        io::Read::read_exact(&mut socket, &mut greeting)?;
+        line.hang_up();
+        assert_eq!(io::Read::read(&mut socket, &mut greeting)?, 0);
+        assert_eq!(line.end(), (None, String::new()));
+        // Nothing dials again after that, such as a fallback on its way.
+        assert!(line.dial(shell("true")).is_err());
+        Ok(())
+    }
 
     #[test]
     fn mirror_waits_for_first_present_and_configure() {

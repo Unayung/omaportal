@@ -89,21 +89,25 @@ fn permissions(raw: &str, elapsed: Duration) -> Result<String> {
 }
 
 impl Catalog {
-    pub fn target<'a>(&self, bundle: &'a str) -> Option<crate::LaunchTarget<'a>> {
+    pub fn target<'a>(&'a self, bundle: &'a str) -> Option<crate::LaunchTarget<'a>> {
         use crate::LaunchTarget::*;
         Some(match self.apps.get(bundle)?.windows.as_slice() {
             [] => Mirror(bundle),
-            &[index] => self.windows[index].target(),
+            &[index] => self.window(&self.windows[index]),
             _ => Choose(bundle),
         })
     }
-}
 
-impl RemoteWindow {
-    pub fn target(&self) -> crate::LaunchTarget<'static> {
+    pub fn window<'a>(&'a self, window: &'a RemoteWindow) -> crate::LaunchTarget<'a> {
+        let app = self.apps.get(&window.bundle).map(|app| app.name.as_str());
         crate::LaunchTarget::Window {
-            id: self.id,
-            pid: self.pid,
+            id: window.id,
+            pid: window.pid,
+            bundle: &window.bundle,
+            app: app
+                .filter(|name| !name.is_empty())
+                .unwrap_or(&window.bundle),
+            title: &window.title,
         }
     }
 }
@@ -150,7 +154,14 @@ mod tests {
         )?;
         use crate::LaunchTarget::*;
         assert_eq!(catalog.target("org.Cold"), Some(Mirror("org.Cold")));
-        assert_eq!(catalog.target("org.Chat"), Some(Window { id: 3, pid: 3 }));
+        let chat = Window {
+            id: 3,
+            pid: 3,
+            bundle: "org.Chat",
+            app: "Chat",
+            title: "Chat",
+        };
+        assert_eq!(catalog.target("org.Chat"), Some(chat));
         assert_eq!(catalog.target("org.Mail"), Some(Choose("org.Mail")));
         assert_eq!(catalog.target("org.Unknown"), None);
         let mail = &catalog.apps["org.Mail"];

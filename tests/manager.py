@@ -190,6 +190,27 @@ class Connections(unittest.TestCase):
         lab.wait_state("connected", 10)
         self.assertGreaterEqual(len(self.masters()), 2)
 
+    def test_says_why_a_mac_is_offline(self):
+        lab = self.lab
+        unreachable = lab.root / "unreachable"
+        unreachable.write_text("255 ssh: connect to host studio port 22: Connection refused\n")
+        lab.serve(state="offline")
+        self.assertEqual(lab.status()["reason"], "studio refuses connections")
+        self.assertIn("Remote Login", lab.status()["hint"])
+        result = lab.cli("list", check=False)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("studio refuses connections. Turn on Remote Login", result.stderr)
+        # It stays readable during the next tries.
+        count = len(self.masters())
+        states = until(lambda: len(self.masters()) > count and [lab.status()["state"]], 10)
+        self.assertEqual(states, ["offline"])
+        unreachable.write_text("127 zsh:1: no such file or directory: frostlight\n")
+        until(lambda: lab.status().get("reason") == "Frostlight isn’t installed on studio", 10)
+        unreachable.unlink()
+        lab.cli("manager", "reconnect")
+        lab.wait_state("connected")
+        self.assertNotIn("reason", lab.status())
+
     def test_replaced_control_socket(self):
         lab = self.lab
         lab.serve()
@@ -372,7 +393,7 @@ class Connections(unittest.TestCase):
         # View-only sessions must never invoke the unlock hook.
         lab.configure("studio", view_only=True, unlock_command=[sys.executable, "-c", script])
         (lab.root / "locked-initial").touch()
-        self.assertIn(b"Wake and unlock", lab.launch(expect_error=True))
+        self.assertIn(b"studio is locked", lab.launch(expect_error=True))
         self.assertEqual((lab.root / "unlocks").read_text().splitlines(), ["unlocked"])
 
 

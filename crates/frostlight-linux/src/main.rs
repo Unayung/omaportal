@@ -1,25 +1,10 @@
 mod clock;
+mod helper;
 mod manager;
 mod viewer;
 
 use frostlight_proto::{protocol, quic};
-use frostlight_session::{connection, settings};
-
-pub(crate) fn reap_within(
-    mut child: std::process::Child,
-    timeout: std::time::Duration,
-) -> std::io::Result<()> {
-    let deadline = std::time::Instant::now() + timeout;
-    while std::time::Instant::now() < deadline {
-        if child.try_wait()?.is_some() {
-            return Ok(());
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    let _ = child.kill();
-    child.wait()?;
-    Ok(())
-}
+use frostlight_session::{connection, settings, trouble};
 
 pub(crate) fn hyprland_window_rule(name: &str, class: &str, size: Option<&str>) {
     if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_none() {
@@ -36,7 +21,7 @@ pub(crate) fn hyprland_window_rule(name: &str, class: &str, size: Option<&str>) 
         .stderr(std::process::Stdio::null())
         .spawn()
     {
-        let _ = reap_within(child, std::time::Duration::from_secs(1));
+        let _ = helper::reap_within(child, std::time::Duration::from_secs(1));
     }
 }
 
@@ -72,8 +57,8 @@ fn run_launcher(args: &[std::ffi::OsString]) -> anyhow::Result<()> {
     exec_sibling("frostlight-launcher", args)
 }
 
-fn report_viewer_error(err: &anyhow::Error) {
-    let summary = format!("{err:#}");
+/// Leaves a problem where people look for it: the terminal and the log.
+pub(crate) fn note_error(summary: &str) {
     let message = format!("Error: {summary}\n");
     eprint!("{message}");
     let dir = std::env::var_os("XDG_RUNTIME_DIR")
@@ -81,6 +66,11 @@ fn report_viewer_error(err: &anyhow::Error) {
         .filter(|p| p.is_absolute())
         .unwrap_or_else(settings::cache);
     let _ = settings::atomic_write(dir.join("frostlight.log"), message.as_bytes());
+}
+
+fn report_viewer_error(err: &anyhow::Error) {
+    let summary = format!("{err:#}");
+    note_error(&summary);
     let body = summary
         .lines()
         .next()

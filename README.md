@@ -136,6 +136,11 @@ lock the Mac again.
 
 ## If something goes wrong
 
+The mirror's window, the launcher and the tray say what is wrong and, if
+there is something you can do about it, offer that. A mirror continues by
+itself once the Mac is back. `frostlight doctor studio` checks everything
+from a terminal.
+
 - **SSH fails.** Check the hostname, Remote Login account and desktop SSH
   agent. Verify a changed host key directly on the Mac before trusting it.
 - **Connected but no video or input.** Unlock the Mac. Reopen the host setup,

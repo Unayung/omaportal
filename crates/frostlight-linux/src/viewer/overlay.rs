@@ -314,9 +314,145 @@ pub fn draft(style: DraftStyle) -> Result<ImageSurface> {
     Ok(surface)
 }
 
+/// Something to tell while there is no picture, and what can be done about it.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Card {
+    pub title: String,
+    pub hint: String,
+    pub note: String,
+    pub buttons: Vec<&'static str>,
+    pub hover: Option<usize>,
+}
+const CARD_W: i32 = 460;
+const CARD_H: i32 = 210;
+const BUTTON: (f64, f64) = (150., 34.);
+
+impl Card {
+    /// In the middle, and smaller in a small window.
+    pub fn bounds(Size(w, h): Size) -> Rect {
+        let (w, h) = (f64::from(w), f64::from(h));
+        let (cw, ch) = (f64::from(CARD_W), f64::from(CARD_H));
+        let scale = (w / cw).min(h / ch).min(1.);
+        let (cw, ch) = (cw * scale, ch * scale);
+        Rect(((w - cw) / 2.).round(), ((h - ch) / 2.).round(), cw, ch)
+    }
+    fn button(&self, index: usize) -> Rect {
+        let (w, h) = BUTTON;
+        let step = w + 12.;
+        let left = (f64::from(CARD_W) - step * self.buttons.len() as f64 + 12.) / 2.;
+        Rect(left + step * index as f64, 124., w, h)
+    }
+    pub fn hit(&self, size: Size, x: f64, y: f64) -> Option<usize> {
+        let Rect(left, top, w, _) = Self::bounds(size);
+        let scale = w / f64::from(CARD_W);
+        let (x, y) = ((x - left) / scale, (y - top) / scale);
+        (0..self.buttons.len()).find(|&i| {
+            let Rect(bx, by, bw, bh) = self.button(i);
+            (bx..=bx + bw).contains(&x) && (by..=by + bh).contains(&y)
+        })
+    }
+    #[cfg(test)]
+    pub fn center(&self, size: Size, button: usize) -> (f64, f64) {
+        let Rect(left, top, w, _) = Self::bounds(size);
+        let scale = w / f64::from(CARD_W);
+        let Rect(x, y, w, h) = self.button(button);
+        (left + (x + w / 2.) * scale, top + (y + h / 2.) * scale)
+    }
+}
+
+// Break between words, or anywhere in a text without spaces.
+fn wrap(c: &Context, text: &str, width: f64, rows: usize) -> Result<Vec<String>> {
+    let fits = |s: &str| -> Result<bool> { Ok(c.text_extents(s)?.x_advance() <= width) };
+    let mut lines = vec![];
+    let mut rest = text.trim();
+    while !rest.is_empty() {
+        if fits(rest)? {
+            lines.push(rest.to_owned());
+            break;
+        }
+        let last = lines.len() + 1 == rows;
+        let (mut end, mut space) = (0, None);
+        for (at, ch) in rest.char_indices() {
+            let next = at + ch.len_utf8();
+            let line = &rest[..next];
+            if !(if last {
+                fits(&format!("{line}…"))?
+            } else {
+                fits(line)?
+            }) {
+                break;
+            }
+            if ch == ' ' {
+                space = Some(at);
+            }
+            end = next;
+        }
+        if last {
+            lines.push(format!("{}…", rest[..end].trim_end()));
+            break;
+        }
+        // Even a single character may be too wide. Never loop forever.
+        let end = space
+            .unwrap_or(end)
+            .max(rest.chars().next().map_or(0, char::len_utf8));
+        lines.push(rest[..end].trim_end().to_owned());
+        rest = rest[end..].trim_start();
+    }
+    Ok(lines)
+}
+
+pub fn card(card: Card) -> Result<ImageSurface> {
+    let (surface, c) = canvas(CARD_W, CARD_H)?;
+    let (w, h) = (f64::from(CARD_W), f64::from(CARD_H));
+    panel(&c, Rect(8., 6., w - 16., h - 18.), 18.)?;
+    let font = |text: &str, size: f64, weight| {
+        c.select_font_face(&family(text), FontSlant::Normal, weight);
+        c.set_font_size(size);
+    };
+    // On one line whether or not a text has letters that reach below it.
+    let write = |text: &str, x: f64, y: f64| -> Result<()> {
+        let font = c.font_extents()?;
+        let left = x - c.text_extents(text)?.x_advance() / 2.;
+        c.move_to(left, y + (font.ascent() - font.descent()) / 2.);
+        c.show_text(text)?;
+        Ok(())
+    };
+    font(&card.title, 17., FontWeight::Bold);
+    let title = wrap(&c, &card.title, w - 60., 1)?;
+    c.set_source_rgb(0.96, 0.97, 1.);
+    write(title.first().map_or("", String::as_str), w / 2., 42.)?;
+    font(&card.hint, 13.5, FontWeight::Normal);
+    c.set_source_rgb(0.76, 0.80, 0.88);
+    let lines = wrap(&c, &card.hint, w - 60., 2)?;
+    // One line sits between title and buttons, like two do.
+    let top = if lines.len() == 1 { 82. } else { 73. };
+    for (i, line) in lines.iter().enumerate() {
+        write(line, w / 2., top + 20. * i as f64)?;
+    }
+    font("", 13.5, FontWeight::Normal);
+    for (i, label) in card.buttons.iter().enumerate() {
+        let rect = card.button(i);
+        let hovered = card.hover == Some(i);
+        // The first one helps, the other gives up.
+        if i == 0 && card.buttons.len() > 1 {
+            c.set_source_rgba(0.24, 0.50, 0.88, if hovered { 1. } else { 0.85 });
+        } else {
+            c.set_source_rgba(1., 1., 1., if hovered { 0.22 } else { 0.12 });
+        }
+        rounded(&c, rect, 9.);
+        c.fill()?;
+        c.set_source_rgb(0.97, 0.98, 1.);
+        write(label, rect.0 + rect.2 / 2., rect.1 + rect.3 / 2.)?;
+    }
+    c.set_source_rgb(0.56, 0.61, 0.70);
+    c.set_font_size(11.5);
+    write(&card.note, w / 2., 176.)?;
+    Ok(surface)
+}
+
 pub const NOTICE_SIZE: (i32, i32) = (308, 84);
 
-pub fn reconnecting(notice: &'static str) -> Result<ImageSurface> {
+pub fn notice(notice: &'static str) -> Result<ImageSurface> {
     let (surface, c) = canvas(NOTICE_SIZE.0, NOTICE_SIZE.1)?;
     panel(&c, Rect(7., 6., 294., 68.), 16.)?;
     c.set_source_rgb(0.94, 0.95, 1.);
@@ -569,4 +705,40 @@ fn blocked_banner_hits_and_renders() {
     let s1 = blocked(same).unwrap();
     let s2 = blocked(other).unwrap();
     assert_eq!((s1.width(), s1.height()), (s2.width(), s2.height()));
+}
+
+#[test]
+fn card_fits_its_window_and_its_text() -> Result<()> {
+    let mut c = Card {
+        title: "M5 doesn’t answer".into(),
+        hint: "It may be asleep, off or in another network.".into(),
+        buttons: vec!["Try again", "Close"],
+        ..Card::default()
+    };
+    for size in [Size(1200, 800), Size(230, 400), Size(900, 100)] {
+        let Rect(x, y, w, h) = Card::bounds(size);
+        assert!(x >= 0. && y >= 0. && x + w <= size.0 as f64 + 1. && y + h <= size.1 as f64 + 1.);
+        for button in 0..2 {
+            let (x, y) = c.center(size, button);
+            assert_eq!(c.hit(size, x, y), Some(button));
+        }
+        assert_eq!(c.hit(size, x + 1., y + 1.), None);
+    }
+    c.buttons.pop();
+    let (x, _) = c.center(Size(1200, 800), 0);
+    assert_eq!(x, 600.);
+
+    let (_, context) = canvas(1, 1)?;
+    context.set_font_size(13.5);
+    let wrapped = |text: &str, rows| wrap(&context, text, 120., rows).unwrap();
+    assert_eq!(wrapped("short", 2), ["short"]);
+    assert_eq!(wrapped("", 2).len(), 0);
+    let words = "Turn on Remote Login in the settings of the Mac";
+    assert_eq!(wrapped(words, 9).join(" "), words);
+    let cut = wrapped(words, 2);
+    assert!(cut.len() == 2 && cut[1].ends_with('…'));
+    let dense = "a".repeat(80);
+    assert_eq!(wrapped(&dense, 20).concat(), dense);
+    assert_eq!(card(c)?.width(), 2 * CARD_W);
+    Ok(())
 }

@@ -244,17 +244,6 @@ fn shortcut(k: SDL_Keycode, held: i32) -> Option<Action> {
         _ => None,
     }
 }
-// Discard offline input. Never replay clicks or keystrokes after reconnect.
-#[derive(PartialEq, Debug)]
-pub(super) enum Offline {
-    Retry,
-    Close,
-    SignIn,
-}
-
-pub fn disconnected(delay: std::time::Duration) -> bool {
-    offline(delay, false) == Offline::Close
-}
 pub(super) fn wait_event(timeout: i32) -> Option<SDL_Event> {
     unsafe {
         let mut e = std::mem::zeroed();
@@ -272,6 +261,7 @@ pub(super) fn closes(e: SDL_Event) -> bool {
         }
     }
 }
+// Discard offline input. Never replay clicks or keystrokes after reconnect.
 pub(super) fn discard_pending() -> bool {
     // wait_event(0) stops at any SDL_EVENT_POLL_SENTINEL left behind by a prior
     // wait_event(timeout > 0), leaving events queued after the sentinel undrained.
@@ -284,41 +274,6 @@ pub(super) fn discard_pending() -> bool {
         }
         closed
     }
-}
-pub(super) fn offline(delay: std::time::Duration, offer: bool) -> Offline {
-    let before = crate::clock::Tick::now();
-    wait_offline(delay, offer, || {
-        crate::clock::Tick::now().resumed_since(before)
-    })
-}
-
-fn wait_offline(delay: std::time::Duration, offer: bool, resumed: impl Fn() -> bool) -> Offline {
-    let start = std::time::Instant::now();
-    while start.elapsed() < delay {
-        let event = wait_event(20);
-        if event.is_some_and(closes) {
-            return Offline::Close;
-        }
-        // A waking click must not approve a pre-suspend sign-in offer.
-        // Retry the connection and require a fresh lock response first.
-        if resumed() {
-            return Offline::Retry;
-        }
-        if let Some(e) = event {
-            unsafe {
-                match SDL_EventType(e.r#type) {
-                    SDL_EVENT_KEY_DOWN if offer && !e.key.repeat && e.key.key == SDLK_RETURN => {
-                        return Offline::SignIn;
-                    }
-                    SDL_EVENT_MOUSE_BUTTON_DOWN if offer && e.button.button == 1 => {
-                        return Offline::SignIn;
-                    }
-                    _ => {}
-                }
-            }
-        }
-    }
-    Offline::Retry
 }
 impl Controls {
     pub fn new(allowed: bool, options: &Options, muted: bool) -> Self {
@@ -1257,31 +1212,19 @@ mod tests {
             }
             Ok(())
         };
-        d.reconnecting("Reconnecting to Mac…")?;
-        d.reconnecting("Unlock the Mac to resume")?;
-        d.reconnecting("Mac locked · Click to sign in")?;
-        let wait = std::time::Duration::from_millis(50);
-        let offline_click = || unsafe {
+        crate::viewer::offline::tests::offers_help(&mut d)?;
+        // Leave an SDL poll sentinel ahead of the next click, as a real wait_event loop does.
+        let stray_click = || unsafe {
             let mut e: SDL_Event = std::mem::zeroed();
             e.r#type = SDL_EVENT_MOUSE_BUTTON_DOWN.0;
             e.button.button = 1;
             assert!(SDL_PushEvent(&mut e));
         };
-        offline_click();
-        assert_eq!(offline(wait, false), Offline::Retry);
-        // Leave an SDL poll sentinel ahead of the next click, as a real wait_event loop does.
-        offline_click();
+        stray_click();
         assert!(wait_event(20).is_some());
-        offline_click();
+        stray_click();
         assert!(!discard_pending());
-        assert_eq!(offline(wait, true), Offline::Retry);
-        offline_click();
-        assert_eq!(wait_offline(wait, true, || true), Offline::Retry);
-        assert_eq!(offline(wait, true), Offline::Retry);
-        offline_click();
-        assert_eq!(offline(wait, true), Offline::SignIn);
-        // The sign-in click is consumed locally and cannot fire twice.
-        assert_eq!(offline(wait, true), Offline::Retry);
+        assert!(wait_event(20).is_none());
         let Size(w, h) = d.window_size();
         assert_eq!(w, 1200);
         let mid = h as f32 / 2.;

@@ -213,6 +213,33 @@ FROSTLIGHT_LAUNCHER=sdl frostlight --machine studio launcher
 
 **Ctrl+Shift+Esc** disconnects and leaves the Mac app open.
 
+## When a Mac can't be reached
+
+A mirror opens its window after half a second even if the Mac hasn't
+answered yet. If something is wrong, the window names it. The launcher and
+the tray use the same words.
+
+| It says | What helps |
+| --- | --- |
+| This computer is offline | A network connection |
+| Can’t find studio | Check the name. A `.local` name needs multicast DNS and the same network |
+| studio doesn’t answer | Wake the Mac, check the network or VPN |
+| studio refuses connections | Turn on **Remote Login** on the Mac |
+| studio doesn’t accept this computer’s key | **Open terminal** runs `ssh-copy-id` |
+| studio hasn’t been confirmed yet | **Open terminal** connects once, so that you can compare the fingerprint |
+| studio has a different key than before | Expected after reinstalling macOS. Verify the new fingerprint on the Mac first |
+| Frostlight isn’t installed on studio | Install the Mac app for the SSH account |
+| Frostlight on studio doesn’t match this version | Update both computers |
+| Frostlight can’t see the screen of studio | Allow **Screen & System Audio Recording** in Frostlight on the Mac |
+| studio is locked | Unlock it there, or [from here](#remote-unlock-optional) |
+| The display of studio is asleep | Wake the Mac |
+| This window is gone | **Open again** opens the app's window anew |
+
+A lost connection only freezes the picture for the first moments. After that,
+the last picture stays, dimmed, until the Mac is back. No click or key reaches
+the Mac while a message is up. **Open terminal** needs `xdg-terminal-exec`.
+Without it, the message shows the command.
+
 ## Remote unlock (optional)
 
 Frostlight includes a clean-room remote unlock helper (`frostlight unlock`)

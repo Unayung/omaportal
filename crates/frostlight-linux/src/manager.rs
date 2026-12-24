@@ -38,7 +38,7 @@ extern "C" fn terminate(_: libc::c_int) {
 struct Process(Child);
 impl Process {
     fn spawn(cmd: &mut Command) -> Result<Self> {
-        cmd.stderr(Stdio::null()).process_group(0);
+        cmd.process_group(0);
         let parent = std::process::id();
         // SAFETY: only async-signal-safe syscalls after fork.
         unsafe {
@@ -181,8 +181,16 @@ impl Manager {
             .machines
             .iter()
             .map(|m| {
-                let state = self.links.get(&m.id).map_or("idle", Link::state);
-                serde_json::json!({ "id": m.id, "host": m.host, "state": state })
+                let (state, reason) = match self.links.get(&m.id) {
+                    Some(link) => link.state(),
+                    None => ("idle", None),
+                };
+                let mut row = serde_json::json!({ "id": m.id, "host": m.host, "state": state });
+                if let Some(reason) = reason {
+                    row["reason"] = reason.title().into();
+                    row["hint"] = reason.hint().into();
+                }
+                row
             })
             .collect();
         let json = serde_json::json!({"machines": machines});
@@ -244,7 +252,11 @@ fn tray() -> Option<Process> {
         return None;
     }
     let exe = env::current_exe().ok()?.with_file_name("frostlight-tray");
-    Process::spawn(Command::new(exe).stdin(Stdio::null()).stdout(Stdio::null())).ok()
+    let mut tray = Command::new(exe);
+    tray.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    Process::spawn(&mut tray).ok()
 }
 
 fn setup_dir(dir: &Path) -> Result<()> {

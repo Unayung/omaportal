@@ -132,6 +132,7 @@ bus.register_object("/StatusNotifierWatcher", info.interfaces[0], register, None
 bus.signal_subscribe(name, None, None, None, None, 0, lambda *a: changes.append(a[4]))
 mini = dict(host="mac-mini", id="0123456789abcdef", state="connected")
 other = dict(host="studio", id="fedcba9876543210", state="offline")
+asleep = other | dict(reason="studio doesn’t answer", hint="It may be asleep.")
 
 
 def status(*rows):
@@ -182,6 +183,9 @@ try:
         wait(lambda: "studio · Offline" in client_labels())
         del client
     assert props()["IconPixmap"] != p["IconPixmap"]
+    status(asleep, mini)
+    wait(lambda: "studio doesn’t answer" in labels() and "studio · Offline" not in labels())
+    assert props()["ToolTip"][3].splitlines() == ["studio doesn’t answer", "mac-mini · Connected"]
     Gio.bus_unown_name(owner)
     owner = watch()
     wait(lambda: len(registered) == 2)

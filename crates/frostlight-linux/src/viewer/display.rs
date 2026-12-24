@@ -3,7 +3,7 @@ use super::{
     codec::Frame,
     geometry::Geometry,
     keys::{Keyboard, Rect},
-    overlay::{self, Bar, BlockedBanner, DraftStyle},
+    overlay::{self, Bar, BlockedBanner, Card, DraftStyle},
     shortcuts::Desktop,
     stream::Shape,
 };
@@ -40,6 +40,11 @@ pub fn on_wayland() -> bool {
     let driver = unsafe { SDL_GetCurrentVideoDriver() };
     !driver.is_null() && unsafe { CStr::from_ptr(driver) } == c"wayland"
 }
+/// Whether somebody looks at the windows. Tests and scripts have none.
+pub fn on_desktop() -> bool {
+    let driver = unsafe { SDL_GetCurrentVideoDriver() };
+    !driver.is_null() && [c"wayland", c"x11"].contains(&unsafe { CStr::from_ptr(driver) })
+}
 pub fn wake() {
     unsafe {
         let mut e: SDL_Event = std::mem::zeroed();
@@ -47,7 +52,8 @@ pub fn wake() {
         SDL_PushEvent(&mut e);
     }
 }
-pub struct Sdl;
+/// SDL runs for as long as this exists.
+pub struct Sdl(());
 impl Sdl {
     pub fn app_id(id: &str) {
         if let Ok(id) = std::ffi::CString::new(id) {
@@ -87,7 +93,7 @@ impl Sdl {
             );
             ensure!(SDL_Init(SDL_INIT_VIDEO), error());
         }
-        Ok(Self)
+        Ok(Self(()))
     }
     pub fn primary(&self) -> Result<Size> {
         unsafe {
@@ -131,6 +137,46 @@ unsafe fn set_letterbox(r: *mut SDL_Renderer, Size(w, h): Size) -> Result<()> {
         error()
     );
     Ok(())
+}
+
+/// Draw in the window's own units, over the whole of it, until set_letterbox.
+unsafe fn window_units(
+    r: *mut SDL_Renderer,
+    Size(w, h): Size,
+) -> Result<impl Fn(Rect) -> SDL_FRect> {
+    let (mut pw, mut ph) = (0, 0);
+    ensure!(
+        unsafe {
+            SDL_GetRenderOutputSize(r, &mut pw, &mut ph)
+                && SDL_SetRenderLogicalPresentation(r, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED)
+        },
+        error()
+    );
+    let (sx, sy) = (f64::from(pw) / f64::from(w), f64::from(ph) / f64::from(h));
+    Ok(move |Rect(x, y, w, h): Rect| SDL_FRect {
+        x: (x * sx) as f32,
+        y: (y * sy) as f32,
+        w: (w * sx) as f32,
+        h: (h * sy) as f32,
+    })
+}
+
+fn initial_size(size: Size, floating: bool, geometry: Option<&Geometry>) -> Size {
+    let mut bounds = SDL_Rect::default();
+    unsafe { SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &mut bounds) };
+    let default = if floating {
+        let raw = Size((size.0 / 2).max(160), (size.1 / 2).max(100));
+        let max = Size(
+            if bounds.w > 0 { (bounds.w * 85 / 100).max(320) } else { 1200 },
+            if bounds.h > 0 { (bounds.h * 85 / 100).max(240) } else { 900 },
+        );
+        let fitted = super::geometry::fit_within(raw, max);
+        Size(fitted.0.max(160), fitted.1.max(100))
+    } else {
+        let w = 1200.min(1000 * size.0 / size.1).max(160);
+        Size(w, (w * size.1 / size.0).clamp(100, 1200))
+    };
+    geometry.map_or(default, |g| g.initial(default, Size(bounds.w, bounds.h)))
 }
 
 impl<T: Clone + Eq> Layer<T> {
@@ -183,12 +229,16 @@ pub struct Display {
     renderer: *mut SDL_Renderer,
     texture: *mut SDL_Texture,
     pub size: Size,
+    /// The texture holds a picture of the Mac.
+    pub live: bool,
+    floating: bool,
     color: SDL_Colorspace,
     bar: Layer<Bar>,
     keyboard: Layer<Keyboard>,
     blocked: Layer<BlockedBanner>,
     grab_error: std::cell::Cell<Option<(std::time::Instant, &'static str)>>,
     notice: Layer<&'static str>,
+    card: Layer<Card>,
     composition: Layer<DraftStyle>,
     // What the input method is composing, and where that is drawn.
     pub(super) draft: std::cell::RefCell<Option<(DraftStyle, Rect)>>,
@@ -236,28 +286,7 @@ impl Display {
             c"frostlight  ·  View only"
         };
         unsafe {
-            let mut bounds = SDL_Rect {
-                x: 0,
-                y: 0,
-                w: 0,
-                h: 0,
-            };
-            SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &mut bounds);
-            let default = if floating {
-                let raw = Size((size.0 / 2).max(160), (size.1 / 2).max(100));
-                let max = Size(
-                    if bounds.w > 0 { (bounds.w * 85 / 100).max(320) } else { 1200 },
-                    if bounds.h > 0 { (bounds.h * 85 / 100).max(240) } else { 900 },
-                );
-                let fitted = super::geometry::fit_within(raw, max);
-                Size(fitted.0.max(160), fitted.1.max(100))
-            } else {
-                let w = 1200.min(1000 * size.0 / size.1).max(160);
-                Size(w, (w * size.1 / size.0).clamp(100, 1200))
-            };
-            let initial = geometry
-                .as_ref()
-                .map_or(default, |g| g.initial(default, Size(bounds.w, bounds.h)));
+            let initial = initial_size(size, floating, geometry.as_ref());
             let window = SDL_CreateWindow(title.as_ptr(), initial.0, initial.1, flags);
             ensure!(!window.is_null(), error());
             let mut d = Self {
@@ -265,11 +294,14 @@ impl Display {
                 renderer: renderer(window),
                 texture: null_mut(),
                 size,
+                live: false,
+                floating,
                 color: SDL_COLORSPACE_YUV_DEFAULT,
                 bar: Layer::new(),
                 keyboard: Layer::new(),
                 blocked: Layer::new(),
                 notice: Layer::new(),
+                card: Layer::new(),
                 composition: Layer::new(),
                 draft: Default::default(),
                 grab_error: Default::default(),
@@ -280,19 +312,34 @@ impl Display {
                 awake: Default::default(),
             };
             ensure!(!d.renderer.is_null(), error());
-            eprintln!(
-                "{}x{} via {} / {}",
-                size.0,
-                size.1,
-                CStr::from_ptr(SDL_GetCurrentVideoDriver()).to_string_lossy(),
-                CStr::from_ptr(SDL_GetRendererName(d.renderer)).to_string_lossy()
-            );
             d.resize(size)?;
             if control {
                 SDL_ShowCursor();
             }
             Ok(d)
         }
+    }
+    /// The Mac answered. This is how large its picture will be.
+    pub fn expect(&mut self, size: Size) -> Result<()> {
+        unsafe {
+            eprintln!(
+                "{}x{} via {} / {}",
+                size.0,
+                size.1,
+                CStr::from_ptr(SDL_GetCurrentVideoDriver()).to_string_lossy(),
+                CStr::from_ptr(SDL_GetRendererName(self.renderer)).to_string_lossy()
+            );
+            // The last picture stays until the next one arrives.
+            if self.size == size {
+                return Ok(());
+            }
+            // A window that opened early guessed.
+            if !self.live && !self.geometry.as_ref().is_some_and(Geometry::remembers) {
+                let Size(w, h) = initial_size(size, self.floating, None);
+                SDL_SetWindowSize(self.window, w, h);
+            }
+        }
+        self.resize(size)
     }
     pub fn title(&self, label: &str, host: &str, allowed: bool) -> Result<()> {
         let suffix = if allowed { "" } else { " · View only" };
@@ -340,6 +387,7 @@ impl Display {
                 SDL_DestroyTexture(self.texture)
             }
             self.texture = texture;
+            self.live = false;
             self.size = size;
             set_letterbox(self.renderer, size)?;
         }
@@ -362,6 +410,7 @@ impl Display {
             self.resize(f.size)?;
         }
         ensure!(unsafe { f.upload(self.texture) }, error());
+        self.live = true;
         Ok(())
     }
     pub fn full(&self) -> bool {
@@ -447,25 +496,26 @@ impl Display {
         let norm = |v: f32| (v.clamp(0., 1.) * 65535.) as i32;
         Some((norm(x), norm(y)))
     }
-    pub fn reconnecting(&mut self, notice: &'static str) -> Result<()> {
+    /// The last picture, dimmed, and what keeps the next one from coming.
+    pub fn offline(&mut self, card: &Card) -> Result<()> {
         let r = self.renderer;
-        let Size(w, h) = self.window_size();
-        if w <= 0 || h <= 0 {
+        let size = self.window_size();
+        if size.0 <= 0 || size.1 <= 0 {
             return Ok(());
         }
-        let (nw, nh) = (overlay::NOTICE_SIZE.0 as f32, overlay::NOTICE_SIZE.1 as f32);
-        let width = (nw * self.size.0 as f32 / w as f32).min(self.size.0 as f32);
-        let height = width * nh / nw;
-        let dst = SDL_FRect {
-            x: (self.size.0 as f32 - width) / 2.,
-            y: (self.size.1 as f32 - height) / 2.,
-            w: width,
-            h: height,
-        };
         unsafe {
             SDL_SetCursor(SDL_GetDefaultCursor());
             ensure!(SDL_RenderClear(r), error());
-            self.notice.draw(r, notice, overlay::reconnecting, dst)?;
+            if self.live {
+                SDL_SetTextureColorMod(self.texture, 96, 96, 96);
+                let drawn = SDL_RenderTexture(r, self.texture, null(), null());
+                SDL_SetTextureColorMod(self.texture, 255, 255, 255);
+                ensure!(drawn, error());
+            }
+            let place = window_units(r, size)?;
+            let at = place(Card::bounds(size));
+            self.card.draw(r, card.clone(), overlay::card, at)?;
+            set_letterbox(r, self.size)?;
             ensure!(SDL_RenderPresent(r), error());
         }
         Ok(())
@@ -482,24 +532,7 @@ impl Display {
                 if w <= 0 || h <= 0 {
                     return Ok(());
                 }
-                let (mut pw, mut ph) = (0, 0);
-                ensure!(
-                    SDL_GetRenderOutputSize(r, &mut pw, &mut ph)
-                        && SDL_SetRenderLogicalPresentation(
-                            r,
-                            0,
-                            0,
-                            SDL_LOGICAL_PRESENTATION_DISABLED
-                        ),
-                    error()
-                );
-                let (sx, sy) = (pw as f64 / w as f64, ph as f64 / h as f64);
-                let dst = |Rect(x, y, w, h): Rect| SDL_FRect {
-                    x: (x * sx) as f32,
-                    y: (y * sy) as f32,
-                    w: (w * sx) as f32,
-                    h: (h * sy) as f32,
-                };
+                let dst = window_units(r, Size(w, h))?;
                 if let Some((draft, at)) = self.draft.get_mut() {
                     // The surface is always as large as the longest one.
                     let canvas = overlay::DRAFT_SIZE;
@@ -512,7 +545,7 @@ impl Display {
                     self.notice.draw(
                         r,
                         message,
-                        overlay::reconnecting,
+                        overlay::notice,
                         dst(Rect((w as f64 - nw) / 2., 8., nw, nh)),
                     )?;
                 } else if let Some(banner) = banner {

@@ -28,7 +28,7 @@ impl Geometry {
         Self::load(
             settings::cache().join("frostlight/windows"),
             &o.machine.id,
-            &o.target.window()?.bundle,
+            o.target.bundle()?,
         )
     }
 
@@ -45,6 +45,10 @@ impl Geometry {
             })
             .filter(valid);
         Some(Self { path, last })
+    }
+
+    pub fn remembers(&self) -> bool {
+        self.last.is_some()
     }
 
     pub fn initial(&self, default: Size, bounds: Size) -> Size {

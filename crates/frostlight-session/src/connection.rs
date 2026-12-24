@@ -1,4 +1,5 @@
 use crate::settings::{Machine, valid};
+use crate::trouble::{Kind, Trouble};
 use anyhow::{Result, bail, ensure};
 use std::{
     path::Path,
@@ -54,9 +55,9 @@ pub fn transport(host: &str, path: Option<&Path>, master: bool) -> Command {
 pub const BRIDGE: &str =
     "exec ~/Applications/frostlight.app/Contents/MacOS/frostlight --bridge";
 
-fn query_reply(bytes: Vec<u8>) -> Result<Vec<u8>> {
+fn query_reply(host: &str, bytes: Vec<u8>) -> Result<Vec<u8>> {
     if let Some(error) = bytes.strip_prefix(b"ERROR ") {
-        bail!("{}", String::from_utf8_lossy(error).trim());
+        bail!(Trouble::mac(host, "failed", &String::from_utf8_lossy(error)));
     }
     Ok(bytes)
 }
@@ -65,8 +66,17 @@ fn query_reply(bytes: Vec<u8>) -> Result<Vec<u8>> {
 // separate action so a CHOOSE response cannot turn into another app launch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LaunchTarget<'a> {
-    Desktop { virtual_display: bool },
-    Window { id: u32, pid: i32 },
+    Desktop {
+        virtual_display: bool,
+    },
+    // With names, so that the viewer doesn't have to ask for them again.
+    Window {
+        id: u32,
+        pid: i32,
+        bundle: &'a str,
+        app: &'a str,
+        title: &'a str,
+    },
     Mirror(&'a str),
     Choose(&'a str),
 }
@@ -90,11 +100,23 @@ impl LaunchIntent<'_> {
                 }
                 args
             }
-            Window { id, pid } => vec![
+            Window {
+                id,
+                pid,
+                bundle,
+                app,
+                title,
+            } => vec![
                 "window".into(),
                 id.to_string(),
                 "--owner".into(),
                 pid.to_string(),
+                "--bundle".into(),
+                bundle.into(),
+                "--app".into(),
+                app.into(),
+                "--title".into(),
+                title.into(),
             ],
             Mirror(bundle) => vec!["remote".into(), bundle.into()],
             Choose(bundle) => vec!["launcher".into(), "--choose".into(), bundle.into()],
@@ -121,34 +143,29 @@ impl Machine {
             .arg(ssh.get_program())
             .args(ssh.get_args())
             .stdin(Stdio::null());
+        let out = command.output()?;
+        let said = String::from_utf8_lossy(&out.stderr);
         // The CLI shows SSH diagnostics directly. The launcher needs one line.
         if request == "targets" {
-            let out = command.stderr(Stdio::inherit()).output()?;
-            ensure!(out.status.success(), "Could not list Mac windows");
-            std::str::from_utf8(&out.stdout)?;
-            return query_reply(out.stdout);
+            eprint!("{said}");
         }
-        let out = command.output()?;
-        ensure!(
-            out.status.code() != Some(124),
-            "Mac did not respond within 15 seconds"
-        );
-        ensure!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-                .lines()
-                .next()
-                .unwrap_or("Check SSH and frostlight on the Mac")
-        );
-        query_reply(out.stdout)
+        if !out.status.success() {
+            let code = out.status.code();
+            bail!(if code == Some(124) {
+                Trouble::new(Kind::Silent, &self.host, "")
+            } else {
+                Trouble::ssh(&self.host, code, &said)
+                    .unwrap_or_else(|| Trouble::new(Kind::Dropped, &self.host, ""))
+            });
+        }
+        query_reply(&self.host, out.stdout)
     }
 
     pub fn managed_query(&self, request: &str) -> Option<Result<Vec<u8>>> {
         if !client::metadata(request) {
             return None;
         }
-        client::query(self, request).map(query_reply)
+        client::query(self, request).map(|reply| query_reply(&self.host, reply))
     }
 
     pub fn connection_lost(&self) {
@@ -192,9 +209,9 @@ mod tests {
 
     #[test]
     fn queries_preserve_binary_data_and_surface_host_errors() -> Result<()> {
-        assert_eq!(query_reply(b"\x89PNG\0\xff".to_vec())?, b"\x89PNG\0\xff");
-        let error = query_reply(b"ERROR permission denied\n".to_vec()).unwrap_err();
-        assert_eq!(error.to_string(), "permission denied");
+        assert_eq!(query_reply("m5", b"\x89PNG\0\xff".to_vec())?, b"\x89PNG\0\xff");
+        let error = query_reply("m5", b"ERROR permission denied\n".to_vec()).unwrap_err();
+        assert_eq!(error.to_string(), "m5 reports a problem. permission denied");
         let m = Machine::default();
         for request in ["resident", "wire2 view main", "test", "catalog\nstatus"] {
             assert_eq!(
@@ -274,9 +291,20 @@ mod tests {
             args(Choose("org.example.Mail"), &m),
             ["launcher", "--choose", "org.example.Mail", "--machine", id]
         );
+        let window = Window {
+            id: 42,
+            pid: 77,
+            bundle: "org.example.Mail",
+            app: "Mail",
+            title: "--mute in $(title)",
+        };
         assert_eq!(
-            args(Window { id: 42, pid: 77 }, &m),
-            ["window", "42", "--owner", "77", "--machine", id]
+            args(window, &m)[..8],
+            ["window", "42", "--owner", "77", "--bundle", "org.example.Mail", "--app", "Mail"]
+        );
+        assert_eq!(
+            args(window, &m)[8..],
+            ["--title", "--mute in $(title)", "--machine", id]
         );
     }
 }

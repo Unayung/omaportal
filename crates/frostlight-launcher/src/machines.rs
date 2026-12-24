@@ -1,4 +1,6 @@
-use super::{Machines, Palette, Row, RowAction, Settings, State, Tab, connection, pins, settings};
+use super::{
+    Machines, Palette, Row, RowAction, Settings, State, Tab, connection, pins, settings, trouble,
+};
 use anyhow::Result;
 use gpui::Context;
 use settings::Machine;
@@ -11,6 +13,7 @@ pub(super) enum Manage {
     Save,
     Alias,
     Test,
+    Fix,
     Edit,
     Default,
     Remove,
@@ -108,6 +111,11 @@ pub(super) fn add_machine(host: String) -> Result<()> {
 }
 
 impl Palette {
+    /// What would bring this Mac back, if a command can.
+    pub(super) fn fix(&self, machine: usize) -> Option<Vec<String>> {
+        let state = self.states.get(&self.saved.machines.get(machine)?.id)?;
+        state.trouble.as_ref()?.command()
+    }
     pub(super) fn edit(&mut self, index: Option<usize>) {
         self.query = index
             .map(|i| self.saved.machines[i].host.clone())
@@ -168,6 +176,9 @@ impl Palette {
             }
             Editor::Actions(i) => {
                 let i = *i;
+                if let Some(command) = self.fix(i) {
+                    add(i, "Open terminal", &command.join(" "), Fix);
+                }
                 add(i, "Test connection", "Check permissions", Test);
                 add(i, "Stream defaults", "Settings", Defaults);
                 add(i, "Edit Mac", "SSH destination", Edit);
@@ -214,6 +225,14 @@ impl Palette {
             }
             Cancel => self.switch(Tab::Machines, cx),
             Test => self.fetch(i, None, cx),
+            Fix => {
+                if self
+                    .fix(i)
+                    .is_some_and(|command| trouble::in_terminal(&command))
+                {
+                    cx.quit()
+                }
+            }
             Defaults | Cycle => {
                 let index = if matches!(action, Cycle) {
                     (i + 1) % self.saved.machines.len()

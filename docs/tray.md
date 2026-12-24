@@ -6,7 +6,7 @@ uses Python 3 with PyGObject and Gio (`python-gobject` on Arch) and your
 session D-Bus. On Waybar, the panel needs its tray module.
 
 Click the snowflake to open Frostlight. Hover for details or right-click
-to see each Mac and reconnect it. The dot is green for a verified connection,
+to see each Mac, why it is offline, and reconnect it. The dot is green for a verified connection,
 amber while connecting, red for an offline Mac or unavailable manager, and
 gray when idle. If several Macs are saved, an offline or connecting Mac takes
 priority. The menu distinguishes the Macs by SSH destination.

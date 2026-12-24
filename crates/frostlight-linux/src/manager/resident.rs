@@ -2,6 +2,8 @@
 //! Stream bytes always use separate ssh processes and SSH channels.
 use super::{Process, now, reply};
 use crate::connection::{BRIDGE, client, transport};
+use crate::helper::Said;
+use crate::trouble::{Kind, Trouble};
 use anyhow::{Result, ensure};
 use std::{
     collections::HashMap,
@@ -14,8 +16,8 @@ use std::{
     path::{Path, PathBuf},
     process::Stdio,
     sync::{
-        Arc,
-        atomic::{AtomicBool, AtomicU8, Ordering},
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, SyncSender},
     },
     thread::{self, JoinHandle},
@@ -46,10 +48,15 @@ impl Signals {
     }
 }
 
-const STATE_CONNECTING: u8 = 0;
-const STATE_CONNECTED: u8 = 1;
-const STATE_IDLE: u8 = 2;
-const STATE_OFFLINE: u8 = 3;
+#[derive(Clone, Debug, Default)]
+enum State {
+    #[default]
+    Connecting,
+    Connected,
+    Idle,
+    /// Also while trying again, so that the reason stays readable.
+    Offline(Trouble),
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(super) enum Op {
@@ -145,21 +152,28 @@ impl Master {
             transport(host, Some(&path), true)
                 .arg(format!("{BRIDGE} resident"))
                 .stdin(Stdio::from(OwnedFd::from(remote.try_clone()?)))
-                .stdout(Stdio::from(OwnedFd::from(remote))),
+                .stdout(Stdio::from(OwnedFd::from(remote)))
+                .stderr(Stdio::piped()),
         )?;
+        let said = Said::listen(child.0.stderr.take().unwrap(), false);
         let mut banner = [0; BANNER.len()];
         if let Err(e) = read(&mut socket, &mut banner, now() + 7 * SECOND, signals) {
             if e.downcast_ref::<io::Error>()
                 .is_some_and(|e| e.kind() == io::ErrorKind::UnexpectedEof)
             {
                 for _ in 0..10 {
-                    if let Some(status) = child.0.try_wait()? {
-                        if status.code().is_some_and(|code| code != 255) {
-                            return Ok(None);
-                        }
-                        break;
-                    }
-                    thread::sleep(Duration::from_millis(10));
+                    let Some(status) = child.0.try_wait()? else {
+                        thread::sleep(Duration::from_millis(10));
+                        continue;
+                    };
+                    return match (
+                        status.code(),
+                        Trouble::ssh(host, status.code(), &said.text()),
+                    ) {
+                        (Some(126 | 127 | 255), Some(trouble)) => Err(trouble.into()),
+                        (None | Some(255), _) => Err(e),
+                        _ => Ok(None),
+                    };
                 }
             }
             return Err(e);
@@ -260,7 +274,7 @@ struct Job {
 
 pub struct Link {
     tx: SyncSender<Job>,
-    state: Arc<AtomicU8>,
+    state: Arc<Mutex<State>>,
     signals: Arc<Signals>,
     thread: Option<JoinHandle<()>>,
 }
@@ -268,7 +282,7 @@ pub struct Link {
 impl Link {
     pub fn new(host: String, dir: PathBuf) -> Result<Self> {
         let (tx, rx) = mpsc::sync_channel(24);
-        let state = Arc::new(AtomicU8::new(STATE_CONNECTING));
+        let state = Arc::<Mutex<State>>::default();
         let signals = Arc::<Signals>::default();
         let (s, cancel) = (state.clone(), signals.clone());
         let worker = thread::Builder::new().spawn(move || run(&host, &dir, &s, &cancel, rx))?;
@@ -279,12 +293,12 @@ impl Link {
             thread: Some(worker),
         })
     }
-    pub fn state(&self) -> &'static str {
-        match self.state.load(Ordering::Relaxed) {
-            STATE_CONNECTING => "connecting",
-            STATE_CONNECTED => "connected",
-            STATE_IDLE => "idle",
-            _ => "offline",
+    pub fn state(&self) -> (&'static str, Option<Trouble>) {
+        match &*self.state.lock().unwrap() {
+            State::Connecting => ("connecting", None),
+            State::Connected => ("connected", None),
+            State::Idle => ("idle", None),
+            State::Offline(reason) => ("offline", Some(reason.clone())),
         }
     }
     pub fn send(&self, op: Op, socket: Option<UnixStream>) {
@@ -308,7 +322,8 @@ impl Drop for Link {
     }
 }
 
-fn run(host: &str, root: &Path, state: &AtomicU8, signals: &Signals, rx: Receiver<Job>) {
+fn run(host: &str, root: &Path, state: &Mutex<State>, signals: &Signals, rx: Receiver<Job>) {
+    let show = |next| *state.lock().unwrap() = next;
     let mut master: Option<Master> = None;
     let mut retry = Some(Duration::ZERO);
     let mut delay = SECOND;
@@ -323,23 +338,25 @@ fn run(host: &str, root: &Path, state: &AtomicU8, signals: &Signals, rx: Receive
             master = None;
             retry = Some(Duration::ZERO);
             delay = SECOND;
+            show(State::Connecting);
         }
         if master.is_none() && retry.is_some_and(|at| now() >= at) {
-            state.store(STATE_CONNECTING, Ordering::Relaxed);
             match Master::connect(host, root, signals) {
                 Ok(Some(m)) => {
                     master = Some(m);
-                    state.store(STATE_CONNECTED, Ordering::Relaxed);
+                    show(State::Connected);
                     delay = SECOND;
                 }
                 Ok(None) => {
                     retry = None;
-                    state.store(STATE_IDLE, Ordering::Relaxed);
+                    show(State::Idle);
                 }
-                Err(_) => {
+                Err(e) => {
                     retry = Some(now() + delay);
                     delay = (delay * 2).min(60 * SECOND);
-                    state.store(STATE_OFFLINE, Ordering::Relaxed);
+                    let silent = || Trouble::new(Kind::Silent, host, "");
+                    let reason = e.downcast_ref().cloned().unwrap_or_else(silent);
+                    show(State::Offline(reason));
                 }
             }
         }
@@ -362,7 +379,7 @@ fn run(host: &str, root: &Path, state: &AtomicU8, signals: &Signals, rx: Receive
         if healthy.is_err() {
             master = None;
             retry = Some(now() + SECOND);
-            state.store(STATE_OFFLINE, Ordering::Relaxed);
+            show(State::Offline(Trouble::new(Kind::Dropped, host, "")));
         }
     }
 }

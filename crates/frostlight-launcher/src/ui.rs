@@ -455,7 +455,15 @@ impl Palette {
         } else if loading {
             "Connecting…".into()
         } else if !online {
-            "Offline · Check Machines".into()
+            let known = self
+                .scoped()
+                .filter_map(|m| self.states[&m.id].trouble.as_ref());
+            match known.collect::<Vec<_>>().as_slice() {
+                [] => "Offline · Check Machines".into(),
+                [only] => format!("{}\n{}", only.title(), only.hint()),
+                // The Machines tab has the details.
+                all => all.iter().map(|t| t.title()).collect::<Vec<_>>().join("\n"),
+            }
         } else if self.filter.is_some() && self.query.is_empty() {
             "No windows left for this app. Ctrl+R to refresh or Esc for Apps.".into()
         } else if self.tab == Tab::Windows && self.query.is_empty() {
@@ -463,13 +471,16 @@ impl Palette {
         } else {
             "No matches".into()
         };
+        let fix = (0..self.saved.machines.len())
+            .find(|&i| self.fix(i).is_some())
+            .filter(|_| !online && !loading && trouble::terminal());
         col()
             .size_full()
             .items_center()
             .justify_center()
             .gap(px(14.))
             .child(symbol(LINK, t.accent, 38.))
-            .child(text(label, t.sub, 15.))
+            .child(text(label, t.sub, 15.).max_w(px(640.)).text_center())
             .when(!online && !loading, |d| {
                 d.child(
                     line()
@@ -477,6 +488,17 @@ impl Palette {
                         .cursor_pointer()
                         .on_click(cx.listener(|s, _, _, cx| s.refresh(None, cx)))
                         .child(text("Retry", t.accent, 15.)),
+                )
+            })
+            .when_some(fix, |d, i| {
+                d.child(
+                    line()
+                        .id("fix")
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            let _ = s.manage(Manage::Fix, i, String::new(), cx);
+                        }))
+                        .child(text("Open terminal", t.accent, 15.)),
                 )
             })
     }

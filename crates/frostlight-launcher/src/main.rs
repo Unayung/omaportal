@@ -5,7 +5,7 @@ mod rows;
 mod scroll;
 mod ui;
 
-use frostlight_session::{connection, settings};
+use frostlight_session::{connection, settings, trouble};
 
 use connection::{LaunchIntent, LaunchTarget};
 use gpui::{prelude::*, *};
@@ -25,6 +25,7 @@ use std::{
     },
     time::Duration,
 };
+use trouble::Trouble;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Tab {
@@ -48,6 +49,7 @@ struct State {
     catalog: Catalog,
     preview_busy: bool,
     status: String,
+    trouble: Option<Trouble>,
     online: bool,
     loading: bool,
     stats: String,
@@ -184,6 +186,11 @@ impl Palette {
         .detach();
         s
     }
+    fn scoped(&self) -> impl Iterator<Item = &settings::Machine> {
+        let scope = self.scope.as_ref();
+        let in_scope = move |m: &&settings::Machine| scope.is_none_or(|id| *id == m.id);
+        self.saved.machines.iter().filter(in_scope)
+    }
     fn refresh(&mut self, mut pending: Option<String>, cx: &mut Context<Self>) {
         self.message.clear();
         for i in 0..self.saved.machines.len() {
@@ -233,6 +240,7 @@ impl Palette {
 
                 state.online = status.is_some();
                 state.status = status.unwrap_or_default();
+                state.trouble = None;
                 match result {
                     Ok(c) => {
                         state.catalog = c;
@@ -246,7 +254,9 @@ impl Palette {
                             state.status.push_str(" · ");
                         }
                         state.status.push_str(&e.to_string());
-                        if pending.is_some() || s.saved.machines.len() == 1 {
+                        state.trouble = e.downcast_ref().cloned();
+                        // The empty list explains why it is empty.
+                        if pending.is_some() && state.online {
                             s.message = e.to_string();
                         }
                     }
@@ -374,11 +384,28 @@ impl Palette {
         self.preview_row(rows.get(self.selection), cx);
         cx.notify()
     }
-    fn connect(&mut self, i: usize, target: LaunchTarget, cx: &mut Context<Self>) {
-        match remote::connect(&self.saved.machines[i], LaunchIntent { target }) {
+    fn connected(&mut self, result: anyhow::Result<()>, cx: &mut Context<Self>) {
+        match result {
             Ok(()) => cx.quit(),
             Err(e) => self.message = e.to_string(),
         }
+    }
+    /// Starts the viewer. It finds the app's name and icon here, and with them
+    /// the right entry in docks and window switchers, before the Mac answers.
+    fn mirror(&self, i: usize, target: LaunchTarget) -> anyhow::Result<()> {
+        let machine = &self.saved.machines[i];
+        let bundle = match target {
+            LaunchTarget::Mirror(bundle) | LaunchTarget::Window { bundle, .. } => Some(bundle),
+            _ => None,
+        };
+        let apps = &self.states[&machine.id].catalog.apps;
+        if let Some((bundle, app)) = bundle.and_then(|b| Some((b, apps.get(b)?)))
+            && let Some(icon) = &app.icon
+        {
+            // Icon lookup is optional. It must never block a launch on failure.
+            let _ = machine.mirror_identity(&settings::data(), bundle, &app.name, &icon.bytes);
+        }
+        remote::connect(machine, LaunchIntent { target })
     }
     fn activate_app(&mut self, i: usize, b: String, cx: &mut Context<Self>) {
         let id = &self.saved.machines[i].id;
@@ -396,20 +423,8 @@ impl Palette {
                 self.preview(cx)
             }
             _ => {
-                let machine = &self.saved.machines[i];
-                if matches!(target, LaunchTarget::Mirror(_)) {
-                    let app = &catalog.apps[&b];
-                    if let Some(icon) = &app.icon {
-                        // Icon lookup is optional. It must never block a launch on failure.
-                        let _ = machine.mirror_identity(
-                            &settings::data(),
-                            &b,
-                            &app.name,
-                            &icon.bytes,
-                        );
-                    }
-                }
-                self.connect(i, target, cx)
+                let result = self.mirror(i, target);
+                self.connected(result, cx)
             }
         }
     }
@@ -427,11 +442,14 @@ impl Palette {
             RowAction::App { .. } => self.activate_app(i, r.bundle, cx),
             RowAction::Window => {
                 if let Some(w) = r.window {
-                    self.connect(i, w.target(), cx)
+                    let catalog = &self.states[&self.saved.machines[i].id].catalog;
+                    let result = self.mirror(i, catalog.window(&w));
+                    self.connected(result, cx)
                 }
             }
             RowAction::Desktop { virtual_display } => {
-                self.connect(i, LaunchTarget::Desktop { virtual_display }, cx)
+                let result = self.mirror(i, LaunchTarget::Desktop { virtual_display });
+                self.connected(result, cx)
             }
             RowAction::Setting { change, .. } => {
                 if let Err(e) = self.edit_saved(|next| {

@@ -124,6 +124,10 @@ def ssh():
     host, command = ARGS[ARGS.index("--") + 1:]
     request = command.split(" --bridge ", 1)[1]
     log("ssh", host=host, request=request, path=path, args=ARGS)
+    if flag("unreachable"):
+        code, _, said = (ROOT / "unreachable").read_text().partition(" ")
+        sys.stderr.write(said)
+        return int(code)
     if "-oControlMaster=yes" in ARGS:
         if request != "resident":
             raise ValueError(request)

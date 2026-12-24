@@ -38,6 +38,16 @@ impl Target {
         }
     }
 
+    pub(super) fn bundle(&self) -> Option<&str> {
+        match self {
+            Self::Desktop => None,
+            Self::Pinned(bundle) => Some(bundle),
+            Self::Window(window) => Some(&window.bundle)
+                .filter(|b| !b.is_empty())
+                .map(|b| b as _),
+        }
+    }
+
     pub(super) fn window(&self) -> Option<&Window> {
         match self {
             Self::Window(w) => Some(w),
@@ -51,6 +61,7 @@ struct WindowFlags {
     owner: Option<i32>,
     app: Option<String>,
     title: Option<String>,
+    bundle: Option<String>,
 }
 
 #[derive(Default)]
@@ -65,6 +76,22 @@ pub(super) struct Options {
     size: Option<Size>,
 }
 impl Options {
+    /// What opens, before the Mac has said anything about it.
+    pub(super) fn label(&self) -> String {
+        match &self.target {
+            Target::Desktop => "Desktop".into(),
+            Target::Window(window) => window.label(),
+            Target::Pinned(bundle) => {
+                let id = self.target.app_id(&self.machine);
+                apps::pinned_name(&self.machine, &id)
+                    .unwrap_or_else(|| bundle.rsplit('.').next().unwrap_or(bundle).into())
+            }
+        }
+    }
+    /// Whether a window can show that something is on its way, or wrong.
+    pub(super) fn keeps_company(&self) -> bool {
+        !self.bench && !self.companion && !self.floating && super::display::on_desktop()
+    }
     pub(super) fn unlock_command(&self) -> Option<std::process::Command> {
         if self.machine.settings.view_only || self.bench {
             return None;
@@ -136,6 +163,10 @@ impl Options {
                 "--floating" => self.floating = true,
                 "--app" => extra.app = Some(args.next().context("Missing app name")?),
                 "--title" => extra.title = Some(args.next().context("Missing title")?),
+                "--bundle" => {
+                    let bundle = args.next().filter(|b| valid(b));
+                    extra.bundle = Some(bundle.context("Missing app identifier")?);
+                }
                 "--keyboard" => settings.keyboard = true,
                 "--cursor-percent" => {
                     let pct = args.next().context("Missing cursor size")?.parse()?;
@@ -263,20 +294,23 @@ fn parse_resolved(
         !opts.virtual_display && !opts.bench && opts.size.is_none(),
         "Window mode uses the selected Mac window’s size"
     );
+    // Whoever knows the window saves a round trip to the Mac, and the viewer
+    // can say what went wrong if there is none.
     if let Request::Window(id) = request
-        && opts.companion
+        && (opts.companion || extra.bundle.is_some())
     {
-        let pid = extra.owner.context("Companion window requires --owner PID")?;
-        ensure!(id > 0 && pid > 0, "Invalid companion window");
+        let pid = extra.owner.context("Known windows require --owner PID")?;
+        ensure!(id > 0 && pid > 0, "Invalid window");
         let app = extra.app.unwrap_or_else(|| "Mac".into());
         let title = extra.title.unwrap_or_else(|| app.clone());
+        let bundle = extra.bundle.unwrap_or_default();
         opts.target = Target::Window(Window {
             id,
             pid,
             app,
             title,
-            bundle: String::new(),
-            icon: vec![],
+            icon: apps::saved_icon(&opts.machine, &bundle),
+            bundle,
         });
         opts.machine.settings.windowed = true;
         return Ok(Some(opts));

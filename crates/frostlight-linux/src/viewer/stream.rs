@@ -23,40 +23,29 @@ struct Encoded {
     queued: Instant,
 }
 
-// Only the protocol's locked code can offer sign-in. Error text from the
-// host, including an asleep explanation, must never select that action.
-#[derive(Debug)]
-struct Locked;
-impl std::fmt::Display for Locked {
+/// An error the Mac reported itself.
+#[derive(Debug, PartialEq)]
+pub(super) struct Reported {
+    pub code: String,
+    pub detail: String,
+}
+impl std::fmt::Display for Reported {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Wake and unlock the Mac")
+        write!(f, "{}: {}", self.code, self.detail)
     }
 }
-impl std::error::Error for Locked {}
+impl std::error::Error for Reported {}
 
-fn typed_error(message: &str) -> anyhow::Error {
+fn reported(message: &str) -> anyhow::Error {
     let (code, detail) = message
         .trim()
         .split_once(' ')
         .unwrap_or(("failed", message));
-    match code {
-        "locked" => std::io::Error::new(std::io::ErrorKind::NotConnected, Locked).into(),
-        "asleep" => std::io::Error::new(std::io::ErrorKind::NotConnected, detail.to_owned()).into(),
-        _ => anyhow::anyhow!("{code}: {detail}"),
+    Reported {
+        code: code.into(),
+        detail: detail.into(),
     }
-}
-pub(super) fn locked(error: &anyhow::Error) -> bool {
-    error
-        .downcast_ref::<std::io::Error>()
-        .and_then(std::io::Error::get_ref)
-        .is_some_and(|cause| cause.is::<Locked>())
-}
-pub(super) fn reconnect_notice(error: &anyhow::Error) -> &'static str {
-    if locked(error) {
-        "Unlock the Mac to resume"
-    } else {
-        "Reconnecting to Mac…"
-    }
+    .into()
 }
 
 // A pinned app can fail before TARGET or CHOOSE. Only consume the error
@@ -66,7 +55,7 @@ pub(super) fn check_pinned(reader: &mut impl BufRead) -> Result<()> {
         let mut msg = String::new();
         line(reader, &mut msg)?;
         if let Some(error) = msg.strip_prefix("FAIL2 ") {
-            return Err(typed_error(error));
+            return Err(reported(error));
         }
         bail!("Invalid pinned response");
     }
@@ -96,7 +85,14 @@ fn hello(reader: &mut impl BufRead) -> Result<(Size, bool)> {
 pub fn greeting(reader: &mut impl BufRead, view: bool) -> Result<(Size, bool)> {
     let buf = read_line_bounded(reader, 512, "Oversized stream greeting")?;
     if let Some(msg) = buf.strip_prefix("FAIL2 ") {
-        return Err(typed_error(msg));
+        return Err(reported(msg));
+    }
+    // A shell that prints something on every login gets in the way.
+    if !buf.starts_with("FROST") {
+        let text: String = buf.chars().filter(|c| !c.is_control()).take(60).collect();
+        bail!(reported(&format!(
+            "failed Its shell says “{text}” before Frostlight can start. Remove that from the startup files there."
+        )));
     }
     let mut fields = buf.split_ascii_whitespace();
     ensure!(fields.next() == Some(CAPS), "Unexpected stream greeting");
@@ -406,7 +402,7 @@ impl Stream {
                 }
                 ERROR => {
                     let data = read_inline(r, h, 512)?;
-                    return Err(typed_error(std::str::from_utf8(&data)?));
+                    return Err(reported(std::str::from_utf8(&data)?));
                 }
                 END => {
                     self.publish(|p| p.closed = true);
@@ -447,36 +443,11 @@ fn read_inline(r: &mut impl Read, h: Header, max_len: usize) -> Result<Vec<u8>> 
 mod tests {
     use super::*;
     #[test]
-    fn reconnect_only_on_transient_errors() {
-        for (input, retry) in [
-            ("", true),
-            ("FROST2 32", true),
-            ("FROST2 32\n", false),
-            (&"X".repeat(512), false),
-            (
-                "FAIL2 asleep macOS could not start display capture. Wake the display or wait for reconnection.\n",
-                true,
-            ),
-            ("FAIL2 failed User stopped capture.\n", false),
-            ("FAIL2 asleep Mac display is asleep. Wake it.\n", true),
-            ("FAIL2 failed Window no longer available.\n", false),
-        ] {
-            assert_eq!(
-                hello(&mut input.as_bytes())
-                    .unwrap_err()
-                    .is::<std::io::Error>(),
-                retry
-            );
-        }
-    }
-    #[test]
-    fn locked_window_retries_with_instruction() {
-        assert!(!locked(&typed_error("asleep Wake and unlock the Mac")));
-        let mut wire = &b"FAIL2 locked Wake and unlock the Mac\n"[..];
-        let error = hello(&mut wire).unwrap_err();
-        assert_eq!(reconnect_notice(&error), "Unlock the Mac to resume");
-        let error = hello(&mut &b""[..]).unwrap_err();
-        assert_eq!(reconnect_notice(&error), "Reconnecting to Mac…");
+    fn a_talkative_shell_is_called_out() {
+        let error = hello(&mut &b"\x1b[1mWelcome!\nFROST2 2 2 1 1 1 0\n"[..]).unwrap_err();
+        let Reported { code, detail } = error.downcast_ref().unwrap();
+        assert_eq!(code, "failed");
+        assert!(detail.contains("“[1mWelcome!”"), "{detail}");
     }
     #[test]
     fn greetings() {
@@ -506,8 +477,6 @@ mod tests {
                 accept
             );
         }
-        assert!(typed_error("locked arbitrary detail").is::<std::io::Error>());
-        assert!(!typed_error("failed Mac display is asleep").is::<std::io::Error>());
     }
     #[test]
     fn pinned_prefix() {
@@ -520,10 +489,11 @@ mod tests {
             "FAIL2 locked detail\n",
             "FAIL2 asleep Mac display is asleep.\n",
         ] {
-            assert!(
-                check_pinned(&mut message.as_bytes())
-                    .unwrap_err()
-                    .is::<std::io::Error>()
+            let error = check_pinned(&mut message.as_bytes()).unwrap_err();
+            let reported = error.downcast_ref::<Reported>().unwrap();
+            assert_eq!(
+                message,
+                format!("FAIL2 {} {}\n", reported.code, reported.detail)
             );
         }
         assert!(

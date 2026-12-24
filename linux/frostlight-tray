@@ -193,6 +193,7 @@ class Tray:
             machines = json.loads(output)["machines"]
             if not isinstance(machines, list) or not all(
                 all(isinstance(m[k], str) for k in ("id", "host", "state"))
+                and isinstance(m.get("reason", ""), str)
                 for m in machines
             ):
                 raise ValueError
@@ -224,7 +225,7 @@ class Tray:
         for m in self.machines or []:
             host, state = m["host"], m["state"]
             states.add(state)
-            lines.append(f"{host} · {state.capitalize()}")
+            lines.append(m.get("reason") or f"{host} · {state.capitalize()}")
             add(("state", m["id"]), lines[-1])
             add(("reconnect", m["id"]), f"Reconnect {host}",
                 ("manager", "reconnect", "--machine", m["id"]))
