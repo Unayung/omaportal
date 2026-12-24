@@ -133,7 +133,8 @@ static int share(AVFrame *shared, const AVFrame *frame) {
     return result;
 }
 
-// Fills shared as well if that isn't null and the picture is in video memory.
+// Returns 1 for a picture in main memory, and 2 if it is in video memory and in
+// shared, which can be null.
 int frostlight_receive(AVCodecContext *ctx, AVFrame *frame, AVFrame *shared, int *w, int *h,
                        SDL_Colorspace *color) {
     int result = avcodec_receive_frame(ctx, frame);
@@ -141,11 +142,17 @@ int frostlight_receive(AVCodecContext *ctx, AVFrame *frame, AVFrame *shared, int
         return 0;
     if (result < 0)
         return result;
+    bool stays = false;
     if (ctx->hw_device_ctx) {
         if (frame->format != AV_PIX_FMT_VAAPI || frame->decode_error_flags ||
-            (frame->flags & AV_FRAME_FLAG_CORRUPT))
+            (frame->flags & AV_FRAME_FLAG_CORRUPT) || !frame->hw_frames_ctx)
             return AVERROR_INVALIDDATA;
-        if (!shared || share(shared, frame) < 0) {
+        // Some know 4:4:4, in all kinds of formats. Software has just one.
+        const AVHWFramesContext *pool = (const AVHWFramesContext *)frame->hw_frames_ctx->data;
+        if (pool->sw_format != AV_PIX_FMT_NV12)
+            return AVERROR_INVALIDDATA;
+        stays = shared && share(shared, frame) >= 0;
+        if (!stays) {
             result = download(frame);
             if (result < 0)
                 return result;
@@ -166,7 +173,7 @@ int frostlight_receive(AVCodecContext *ctx, AVFrame *frame, AVFrame *shared, int
         *color = full ? SDL_COLORSPACE_BT601_FULL : SDL_COLORSPACE_BT601_LIMITED;
     *w = frame->width;
     *h = frame->height;
-    return 1;
+    return stays ? 2 : 1;
 }
 
 // SDL shows color in half the resolution only.
@@ -182,8 +189,13 @@ static uint8_t *halve(const AVFrame *frame, int plane, int w, int h) {
     return half;
 }
 
+// Gets the picture out of video memory if it is there.
+bool frostlight_copied(AVFrame *frame) {
+    return frame->format != AV_PIX_FMT_VAAPI || download(frame) >= 0;
+}
+
 bool frostlight_upload(SDL_Texture *texture, AVFrame *frame) {
-    if (frame->format == AV_PIX_FMT_VAAPI && download(frame) < 0)
+    if (!frostlight_copied(frame))
         return SDL_SetError("Cannot read the decoded picture");
     if (frame->format != AV_PIX_FMT_YUV444P)
         return SDL_UpdateYUVTexture(texture, NULL, frame->data[0], frame->linesize[0], frame->data[1],

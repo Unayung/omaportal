@@ -32,9 +32,9 @@ The viewer connects with TLS 1.3 and accepts only the certificate with that SHA-
 | Pulse | | A and PING |
 | Datagrams | AUD2. Lost ones stay lost, and the others get new IDs. | |
 
-Streams can overtake each other, but both ends of a session expect what SSH gives them. So the viewer's side passes on nothing after the greeting until cap2 has come, and cursors use the control stream. Commands and chunks of a transfer begin with a number of eight bytes: how many frames of the other stream the host has to pass on before this one. It is zero for most commands, which don't wait for a large paste. COMMIT, CANCEL and GIVE wait for the chunks before them. Whatever comes after them waits, too.
+Streams can overtake each other, but both ends of a session expect what SSH gives them. So the viewer's side passes on nothing after the greeting until cap2 has come, and cursors use the control stream. Commands and chunks of a transfer begin with a number of eight bytes: how many frames of the other stream the host has to pass on before this one. It is zero for most commands, which don't wait for a large paste. COMMIT, CANCEL and GIVE wait for the chunks before them. Whatever comes after them waits, too. Chunks also wait for `I 0 C`, before which the host takes none.
 
-The host closes the session when SSH ends. If SSH ends on the viewer's side first, that side sends an empty stream and closes the connection if the host doesn't confirm it within 800 ms. Otherwise only SSH lost its network, and the session goes on.
+The host closes the session when SSH ends. If SSH ends on the viewer's side first, that side sends an empty stream and closes the connection if the host doesn't confirm it within 800 ms. Otherwise only SSH lost its network, and the session goes on. A viewer that ends gives its last commands up to 200 ms to arrive. Then it closes the connection, so the host hears of it even without SSH. When either side closes it, the other one still passes on what had arrived by then.
 
 ## Forward records
 

@@ -263,6 +263,8 @@ pub struct Display {
     gpu: Option<Gpu>,
     texture: *mut SDL_Texture,
     pub size: Size,
+    /// What the Mac said when the session began.
+    announced: Size,
     /// The texture holds a picture of the Mac.
     pub live: bool,
     floating: bool,
@@ -334,6 +336,7 @@ impl Display {
                 gpu: None,
                 texture: null_mut(),
                 size,
+                announced: size,
                 live: false,
                 floating,
                 color: SDL_COLORSPACE_YUV_DEFAULT,
@@ -373,6 +376,7 @@ impl Display {
                 CStr::from_ptr(SDL_GetCurrentVideoDriver()).to_string_lossy(),
                 CStr::from_ptr(SDL_GetRendererName(self.renderer)).to_string_lossy()
             );
+            self.announced = size;
             // The last picture stays until the next one arrives.
             if self.size == size {
                 return Ok(());
@@ -442,8 +446,9 @@ impl Display {
     }
     pub fn upload(&mut self, f: Frame, follow: bool) -> Result<()> {
         if self.size != f.size {
-            // The Mac may have to scale a picture down to compress it.
-            let smaller = f.size.0 <= self.size.0 && f.size.1 <= self.size.1;
+            // The Mac may have to scale a picture down to compress it, but only
+            // for as long as it uses the same encoder.
+            let smaller = f.size.0 <= self.announced.0 && f.size.1 <= self.announced.1;
             ensure!(
                 (follow || smaller)
                     && [f.size.0, f.size.1]
@@ -690,6 +695,27 @@ fn make_cursor(shape: &mut Shape, percent: u32) -> *mut SDL_Cursor {
         SDL_DestroySurface(lo);
         cursor
     }
+}
+
+#[cfg(test)]
+pub(super) fn sizes_are_checked() -> Result<()> {
+    let mut d = Display::new(Size(320, 200), false, true, true, false, None)?;
+    let mut show = |announced, frame| {
+        d.expect(announced)?;
+        d.upload(frame, false)?;
+        Ok::<_, anyhow::Error>(d.size)
+    };
+    let small = super::codec::tiny;
+    let large = || Ok::<_, anyhow::Error>(super::codec::from_a_mac()?.remove(1));
+    assert_eq!(show(Size(64, 64), large()?)?, Size(64, 64));
+    assert_eq!(show(Size(64, 64), small()?)?, Size(16, 16));
+    // An encoder with another limit takes over.
+    d.upload(large()?, false)?;
+    assert_eq!(d.size, Size(64, 64));
+    d.upload(small()?, false)?;
+    d.expect(Size(32, 32))?;
+    assert!(d.upload(large()?, false).is_err());
+    d.upload(large()?, true)
 }
 
 /// Whatever draws the pictures, they look like on the Mac.

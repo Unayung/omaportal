@@ -1,9 +1,11 @@
 #include "../crates/frostlight-mac/mac/Rate.h"
 #include <assert.h>
 
+static bool capped;
+
 static void feed(AdaptiveRate *r, int count, double interval, int ack, int decode, int queue, int bytes) {
     for (int i = 0; i < count; i++) {
-        observeFrame(r, r->last + interval, ack, decode, queue, bytes);
+        observeFrame(r, r->last + interval, ack, decode, queue, bytes, capped);
         assert(r->level >= 0 && r->level <= 2);
         assert(r->fps >= 10 && r->fps <= 60);
         assert(r->mbps >= (r->ceiling < 2 ? 1 : 2) && r->mbps <= r->ceiling);
@@ -143,7 +145,24 @@ static void feedbackTests(void) {
     assert(frameDelay(10, 5, 5.01) > 0.089 && frameDelay(10, 5, 5.01) < 0.091);
 }
 
+static void cappedTests(void) {
+    capped = true;
+    AdaptiveRate r = initialRate(8);
+    // A video takes everything up to the limit. That used to halve the target
+    // again and again, until a film was a slide show.
+    feed(&r, 128, 1. / 60, 12000, 4000, 0, 24000);
+    assert(r.mbps == 8);
+    // A connection that can't take it still gets less.
+    feed(&r, 32, 1. / 60, 60000, 4000, 0, 24000);
+    assert(r.mbps == 6);
+    // And more again as soon as it can, although the video goes on.
+    feed(&r, 64, 1. / 60, 12000, 4000, 0, 18000);
+    assert(r.mbps == 7);
+    capped = false;
+}
+
 int main(void) {
+    cappedTests();
     feedbackTests();
     levelTests();
     spatialTests();

@@ -49,6 +49,7 @@ use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader as AsyncBufReader},
     net::{UnixStream as TokioUnixStream, unix::OwnedWriteHalf},
     sync::Mutex as AsyncMutex,
+    task::JoinHandle,
 };
 
 const MAX_CONTROL_FRAME: usize = 64 * 1024;
@@ -153,6 +154,16 @@ async fn forward_viewer(
         }
         these.send_modify(|n| *n += 1);
     }
+}
+
+/// Whatever one side says before it closes the connection has arrived by then,
+/// but the other one may still have to pass it on.
+async fn last_words(conn: &quinn::Connection, passing_on: JoinHandle<()>) {
+    let task = passing_on.abort_handle();
+    if conn.close_reason().is_some() {
+        let _ = tokio::time::timeout(Duration::from_secs(1), passing_on).await;
+    }
+    task.abort();
 }
 
 /// How much may be on its way at once.
@@ -527,14 +538,6 @@ where
             }
         });
 
-        // If the QUIC peer disconnects, shut down the host worker's input so it exits cleanly.
-        let conn_close = conn.clone();
-        let uw_close = unix_write.clone();
-        let close_watch = tokio::spawn(async move {
-            conn_close.closed().await;
-            let _ = uw_close.lock().await.shutdown().await;
-        });
-
         // Forward pre-stream handshake lines, then FROST2 binary chunks.
         let mut reader = AsyncBufReader::new(unix_read);
         let mut started = false;
@@ -582,13 +585,13 @@ where
         let _ = bulk_send.finish();
         let _ = ctrl_send.finish();
         let _ = tokio::time::timeout(Duration::from_secs(1), ctrl_send.stopped()).await;
-        ctrl_rx_task.abort();
+        last_words(&conn, ctrl_rx_task).await;
         uni_rx_task.abort();
         ssh_watch.abort();
-        close_watch.abort();
+        // The worker ends when its input does.
         let _ = unix_write.lock().await.shutdown().await;
         conn.close(0u32.into(), b"done");
-        drop(endpoint);
+        let _ = tokio::time::timeout(Duration::from_millis(50), endpoint.wait_idle()).await;
         Ok::<(), anyhow::Error>(())
     });
 
@@ -704,7 +707,12 @@ pub fn connect(mut ssh_sock: StdUnixStream) -> Result<ConnectOutcome> {
         .name("quic-client".into())
         .spawn(move || {
             rt.spawn(watch_ssh(ssh_sock, conn.clone()));
-            let _ = rt.block_on(run_client_bridge(endpoint, conn, secret, bridge_sock));
+            rt.block_on(async {
+                let _ = run_client_bridge(&conn, secret, bridge_sock).await;
+                conn.close(0u32.into(), b"viewer closed");
+                // If ssh is gone already, only this tells the Mac.
+                let _ = tokio::time::timeout(Duration::from_millis(50), endpoint.wait_idle()).await;
+            });
         })?;
 
     Ok(ConnectOutcome::Quic(viewer_sock))
@@ -732,8 +740,7 @@ async fn watch_ssh(ssh: StdUnixStream, conn: quinn::Connection) -> Result<()> {
 
 #[cfg(any(target_os = "linux", test))]
 async fn run_client_bridge(
-    endpoint: Endpoint,
-    conn: quinn::Connection,
+    conn: &quinn::Connection,
     secret: Secret,
     bridge_sock: StdUnixStream,
 ) -> Result<()> {
@@ -767,8 +774,6 @@ async fn run_client_bridge(
 
     if !started {
         let _ = unix_write.lock().await.shutdown().await;
-        conn.close(0u32.into(), b"handshake done");
-        endpoint.wait_idle().await;
         return Ok(());
     }
 
@@ -867,7 +872,9 @@ async fn run_client_bridge(
             word => {
                 commands += 1;
                 let mut before = 0;
-                if let Some("COMMIT" | "CANCEL" | "GIVE") = word {
+                // Without I 0 C, the Mac takes no transfers at all.
+                let first = line.ends_with(" C\n");
+                if first || matches!(word, Some("COMMIT" | "CANCEL" | "GIVE")) {
                     ended = commands;
                     before = chunks;
                 }
@@ -883,19 +890,19 @@ async fn run_client_bridge(
     let _ = xfer_send.finish();
     let _ = pulse_send.finish();
     let _ = ctrl_send.finish();
-    ctrl_rx_task.abort();
+    last_words(conn, ctrl_rx_task).await;
     uni_rx_task.abort();
     dg_rx_task.abort();
     let _ = unix_write.lock().await.shutdown().await;
-    conn.close(0u32.into(), b"viewer closed");
-    drop(endpoint);
+    // The last command may be the one to close the window on the Mac.
+    let _ = tokio::time::timeout(Duration::from_millis(200), ctrl_send.stopped()).await;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::wire::{Assembly, CURSOR, PONG};
+    use crate::protocol::wire::{Assembly, CURSOR, END, PONG};
     use anyhow::bail;
     use std::{
         net::{Ipv4Addr, Shutdown, UdpSocket},
@@ -1314,6 +1321,94 @@ mod tests {
                 assert_eq!(read_line_unbuffered(&mut worker)?, "PING 1\n");
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn no_command_is_too_late() -> Result<()> {
+        // Another packet gets lost every time.
+        let round = |count| -> Result<()> {
+            let (mut worker, mut host, _server) = host()?;
+            let introduction = record(ABLE, 1, b"0.3.0");
+            worker.write_all(b"FROST2 1280 800 1 640 400 0\n")?;
+            worker.write_all(&introduction)?;
+            let (mut viewer, _ssh, _) = poorly(&mut host)?;
+            read_line_unbuffered(&mut viewer)?;
+            viewer.read_exact(&mut vec![0; introduction.len()])?;
+            worker.set_read_timeout(Some(Duration::from_secs(5)))?;
+            // The Mac takes nothing before it has heard the first of these.
+            for _ in 0..count {
+                viewer.write_all(b"I 0 C\nX 1 0 0 0\n")?;
+                assert_eq!(read_line_unbuffered(&mut worker)?, "I 0 C\n");
+                assert_eq!(read_line_unbuffered(&mut worker)?, "X 1 0 0 0\n");
+            }
+            // And it is still there for the last one.
+            viewer.write_all(b"I 1 Q\n")?;
+            drop(viewer);
+            assert_eq!(read_line_unbuffered(&mut worker)?, "I 1 Q\n");
+            Ok(())
+        };
+        // More at once would need more files than macOS lets a program open.
+        std::thread::scope(|both| {
+            let half = both.spawn(|| (15..19).try_for_each(round));
+            (19..23).try_for_each(round)?;
+            half.join().unwrap()
+        })
+    }
+
+    #[test]
+    fn the_last_command_arrives_and_so_does_the_end() -> Result<()> {
+        // More than fits into the worker's socket before it reads.
+        let last = "I 1 K 0 1 0 0\n".repeat(1000) + "I 1 Q\n";
+        for last in [&last, ""] {
+            let (mut worker, mut host, _server) = host()?;
+            worker.write_all(b"FROST2 1280 800 1 640 400 0\n")?;
+            // Only this side knows that ssh broke.
+            let (ssh, viewer) = relay(&read_line_unbuffered(&mut host)?)?;
+            let mut viewer = quic(viewer)?;
+            read_line_unbuffered(&mut viewer)?;
+            drop(ssh);
+            let introduction = record(ABLE, 1, b"0.3.0");
+            if last.is_empty() {
+                // It may close as early as this.
+                drop(viewer);
+                worker.write_all(&introduction)?;
+            } else {
+                worker.write_all(&introduction)?;
+                viewer.read_exact(&mut vec![0; introduction.len()])?;
+                viewer.write_all(last.as_bytes())?;
+                drop(viewer);
+            }
+            worker.set_read_timeout(Some(Duration::from_secs(5)))?;
+            std::thread::sleep(Duration::from_millis(100));
+            let mut words = String::new();
+            worker.read_to_string(&mut words)?;
+            assert!(words == last, "{} of {} bytes", words.len(), last.len());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_macs_last_word_arrives() -> Result<()> {
+        let (mut worker, mut host, server) = host()?;
+        worker.write_all(b"FROST2 1280 800 1 640 400 0\n")?;
+        let (_ssh, viewer) = relay(&read_line_unbuffered(&mut host)?)?;
+        let mut viewer = quic(viewer)?;
+        read_line_unbuffered(&mut viewer)?;
+        let mut words = record(ABLE, 1, b"0.3.0");
+        for n in 1..1000 {
+            words.extend(record(PONG, n, b"x"));
+        }
+        words.extend(record(END, 1, b"x"));
+        worker.write_all(&words)?;
+        drop(worker);
+        server.join().unwrap()?;
+        // Now the connection is closed, but most of it didn't fit in here yet.
+        std::thread::sleep(Duration::from_millis(50));
+        let mut heard = vec![];
+        viewer.set_read_timeout(Some(Duration::from_secs(5)))?;
+        viewer.read_to_end(&mut heard)?;
+        assert!(heard == words, "{} of {} bytes", heard.len(), words.len());
         Ok(())
     }
 

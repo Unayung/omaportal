@@ -57,8 +57,10 @@ static inline AdaptiveRate initialRate(int ceiling) {
     return (AdaptiveRate){.ceiling = ceiling, .mbps = ceiling, .fps = 60};
 }
 
+// A capped encoder has a hard limit above its target, and a video fills that.
+// Lowering the target for it would go on until there is nothing left of it.
 static inline void observeFrame(AdaptiveRate *r, double now, double ackUs, double decodeUs,
-                                double queuedUs, double bytes) {
+                                double queuedUs, double bytes, bool capped) {
     FeedbackWindow *w = &r->window;
     if (!w->samples || now - r->last > 2.0) {
         if (now - r->last > 2.0) {
@@ -125,7 +127,7 @@ static inline void observeFrame(AdaptiveRate *r, double now, double ackUs, doubl
     if (period < 1. / r->fps)
         period = 1. / r->fps;
     double budget = r->mbps * 125000. * period;
-    bool excessive = meanBytes > budget * 1.25;
+    bool excessive = !capped && meanBytes > budget * 1.25;
     // A saturated connection can be slow from the first ACK, leaving no
     // faster baseline. Look for large bursts even at the cadence floor.
     bool bursts = ack >= 200000 && meanBytes > 2. * r->ceiling * 125000. / r->fps;
@@ -153,7 +155,7 @@ static inline void observeFrame(AdaptiveRate *r, double now, double ackUs, doubl
         if (r->mbps < floor)
             r->mbps = floor;
         r->clear = 0;
-    } else if (w->delayed * 5 < w->samples && meanBytes <= budget * 1.1) {
+    } else if (w->delayed * 5 < w->samples && (capped || meanBytes <= budget * 1.1)) {
         if (++r->clear >= 2) {
             r->mbps += 1 + r->ceiling / 12;
             if (r->mbps > r->ceiling)

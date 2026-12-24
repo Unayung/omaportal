@@ -3,6 +3,7 @@ use anyhow::{Context, Result, ensure};
 use sdl3_sys::everything::{SDL_COLORSPACE_YUV_DEFAULT, SDL_Colorspace, SDL_Renderer, SDL_Texture};
 use std::{
     ffi::c_void,
+    io,
     ptr::{NonNull, null_mut},
     sync::atomic::{AtomicBool, Ordering},
 };
@@ -30,6 +31,7 @@ unsafe extern "C" {
         h: *mut i32,
         color: *mut SDL_Colorspace,
     ) -> i32;
+    fn frostlight_copied(frame: Ptr) -> bool;
     fn frostlight_upload(texture: *mut SDL_Texture, frame: Ptr) -> bool;
     fn frostlight_gpu(renderer: *mut SDL_Renderer) -> Ptr;
     fn frostlight_gpu_imports(gpu: Ptr) -> bool;
@@ -63,12 +65,15 @@ impl Gpu {
     }
     /// Into a texture of the same size. SDL has to do it if this fails.
     pub unsafe fn draw(&self, target: *mut SDL_Texture, frame: &Frame) -> bool {
-        let raw = if frame.shared.is_null() {
-            frame.raw
-        } else {
-            frame.shared
-        };
-        unsafe { frostlight_gpu_draw(self.0, target, raw) }
+        let draw = |raw| unsafe { frostlight_gpu_draw(self.0, target, raw) };
+        if !frame.shared.is_null() {
+            if draw(frame.shared) {
+                return true;
+            }
+            eprintln!("The GPU can't use pictures in video memory. Copying them");
+            SHARES.store(false, Ordering::Relaxed);
+        }
+        unsafe { frostlight_copied(frame.raw) && draw(frame.raw) }
     }
 }
 impl Drop for Gpu {
@@ -101,10 +106,12 @@ impl Frame {
         unsafe { frostlight_upload(texture, self.raw) }
     }
 }
-// Retain compressed references, never decoded pictures. The host repeats the
-// parameter sets with each IDR and sends at most 600 packets per closed GOP.
-const MAX_GOP: usize = 600;
+// If the hardware gives up, software starts over at the last IDR, where the host
+// repeats the parameter sets. Retain compressed references for that, never
+// decoded pictures. With more than this, a new connection is faster.
+const MAX_GOP: usize = 120;
 const MAX_HISTORY: usize = 32 * 1024 * 1024;
+static GAVE_UP: AtomicBool = AtomicBool::new(false);
 
 struct Packet(Ptr);
 impl Drop for Packet {
@@ -154,19 +161,24 @@ fn announced(data: &[u8]) -> Option<Codec> {
     }
 }
 
-// An IDR without parameter sets is not an independent replay point.
-fn restart_point(codec: Codec, data: &[u8]) -> bool {
-    let (mut sps, mut pps) = (false, false);
-    for unit in units(data) {
+// An IDR without parameter sets is not an independent replay point. Returns the
+// set that says what kind of pictures follow.
+fn restart_point(codec: Codec, data: &[u8]) -> Option<&[u8]> {
+    let (mut sps, mut pps) = (None, false);
+    let mut units = units(data).peekable();
+    while let Some(unit) = units.next() {
         match (codec, unit[0] & 31, unit[0] >> 1 & 63) {
-            (Codec::H264, 7, _) | (Codec::Hevc, _, 33) => sps = true,
+            (Codec::H264, 7, _) | (Codec::Hevc, _, 33) => {
+                let rest = units.peek().map_or(0, |next| next.len() + 3);
+                sps = Some(&unit[..unit.len() - rest]);
+            }
             (Codec::H264, 8, _) | (Codec::Hevc, _, 34) => pps = true,
-            (Codec::H264, 5, _) | (Codec::Hevc, _, 16..=21) => return sps && pps,
-            (Codec::H264, 1..=4, _) | (Codec::Hevc, _, 0..=9) => return false,
+            (Codec::H264, 5, _) | (Codec::Hevc, _, 16..=21) => return sps.filter(|_| pps),
+            (Codec::H264, 1..=4, _) | (Codec::Hevc, _, 0..=9) => return None,
             _ => {}
         }
     }
-    false
+    None
 }
 
 pub struct Decoder {
@@ -176,8 +188,10 @@ pub struct Decoder {
     vaapi: bool,
     // What to try again with the next stream, even if this one failed.
     hardware: bool,
+    stream: Vec<u8>,
     reported: Option<Size>,
-    history: Vec<Packet>,
+    // None if there was too much of it.
+    history: Option<Vec<Packet>>,
     bytes: usize,
 }
 impl Drop for Decoder {
@@ -192,7 +206,7 @@ impl Decoder {
             Ok("vaapi") => true,
             _ => avd_available(std::path::Path::new("/sys/class/video4linux")),
         };
-        Self::open(Codec::H264, vaapi)
+        Self::open(Codec::H264, vaapi && !GAVE_UP.load(Ordering::Relaxed))
     }
     fn open(codec: Codec, vaapi: bool) -> Result<Self> {
         ensure!(
@@ -214,8 +228,9 @@ impl Decoder {
             packet: Packet(unsafe { av_packet_alloc() }),
             vaapi,
             hardware: vaapi,
+            stream: Vec::new(),
             reported: None,
-            history: Vec::new(),
+            history: None,
             bytes: 0,
         };
         ensure!(!decoder.packet.0.is_null(), "allocating video packet");
@@ -231,27 +246,29 @@ impl Decoder {
         if let Some(codec) = announced(data).filter(|codec| *codec != self.codec) {
             *self = Self::open(codec, self.hardware)?;
         }
+        if let Some(stream) = restart_point(self.codec, data) {
+            if self.deserves_another_chance(stream) {
+                *self = Self::open(self.codec, true)?;
+            }
+            self.stream = stream.to_vec();
+            self.history = Some(Vec::new());
+            self.bytes = 0;
+        }
         let ptr = NonNull::new(unsafe { frostlight_packet(self.packet.0, len as i32) })
             .context("allocating video packet")?;
         // av_new_packet owns the payload and initializes the required padding.
         unsafe { ptr.as_ptr().copy_from_nonoverlapping(data.as_ptr(), len) };
         if self.vaapi {
-            if restart_point(self.codec, data) {
-                self.history.clear();
-                self.bytes = 0;
-            }
             match self.accelerated(len) {
                 Ok(frame) => return Ok(frame),
-                Err(err) => {
-                    eprintln!(
-                        "VAAPI: {err}. Restoring {} packets in software",
-                        self.history.len()
-                    );
-                    self.recover()?;
-                }
+                Err(err) => self.recover(err)?,
             }
         }
         self.picture(self.packet.0)
+    }
+    // Few decoders know 4:4:4, but it may be over.
+    fn deserves_another_chance(&self, stream: &[u8]) -> bool {
+        !self.vaapi && self.hardware && stream != self.stream
     }
     fn picture(&self, packet: Ptr) -> Result<Frame> {
         ensure!(
@@ -268,35 +285,41 @@ impl Decoder {
         Ok(frame)
     }
     fn accelerated(&mut self, len: usize) -> Result<Frame> {
-        // Switch proactively while every reference is still available.
-        ensure!(
-            self.history.len() < MAX_GOP && self.bytes + len <= MAX_HISTORY,
-            "replay limit reached"
-        );
         let frame = self.picture(self.packet.0)?;
-        let packet = Packet(unsafe { av_packet_clone(self.packet.0) });
-        ensure!(!packet.0.is_null(), "retaining compressed reference");
         if self.reported != Some(frame.size) {
             self.reported = Some(frame.size);
             let (Size(w, h), codec) = (frame.size, self.codec);
             eprintln!("{codec} VAAPI decoded {w}x{h}");
         }
-        self.history.push(packet);
         self.bytes += len;
+        let room = |history: &Vec<_>| history.len() < MAX_GOP && self.bytes <= MAX_HISTORY;
+        self.history = self.history.take().filter(room);
+        if let Some(history) = &mut self.history {
+            let packet = Packet(unsafe { av_packet_clone(self.packet.0) });
+            ensure!(!packet.0.is_null(), "retaining compressed reference");
+            history.push(packet);
+        }
         Ok(frame)
     }
-    fn recover(&mut self) -> Result<()> {
+    fn recover(&mut self, err: anyhow::Error) -> Result<()> {
+        let Some(history) = self.history.take() else {
+            // Reconnects, and then it is software from the start.
+            GAVE_UP.store(true, Ordering::Relaxed);
+            let err = format!("VAAPI: {err}");
+            return Err(io::Error::new(io::ErrorKind::ConnectionReset, err).into());
+        };
+        let count = history.len();
+        eprintln!("VAAPI: {err}. Restoring {count} packets in software");
         self.vaapi = false;
         unsafe {
             avcodec_free_context(&mut self.ctx);
             self.ctx = frostlight_decoder(self.codec == Codec::Hevc, false);
         }
         ensure!(!self.ctx.is_null(), "Software decoder unavailable");
-        for packet in std::mem::take(&mut self.history) {
+        for packet in history {
             self.picture(packet.0)
                 .context("Restoring reference picture")?;
         }
-        self.bytes = 0;
         Ok(())
     }
     fn receive(&self) -> Result<Option<Frame>> {
@@ -317,7 +340,10 @@ impl Decoder {
             frostlight_receive(self.ctx, f.raw, f.shared, w, h, &mut f.color)
         };
         ensure!(result >= 0, "{} decode error {result}", self.codec);
-        Ok((result == 1).then_some(f))
+        if result == 1 {
+            unsafe { av_frame_free(&mut f.shared) };
+        }
+        Ok((result > 0).then_some(f))
     }
 }
 
@@ -339,32 +365,76 @@ fn missing_or_unrelated_video_devices_use_software() -> Result<()> {
 #[test]
 fn software_replays_references_without_a_gpu() -> Result<()> {
     use base64::{Engine, engine::general_purpose::STANDARD};
-    // Two blue 16x16 frames (libx264, zerolatency). Exercise the replay
-    // boundary with a software context standing in for the first decoder.
+    // Two blue 16x16 frames (libx264, zerolatency), with a software context
+    // standing in for the first decoder.
     let idr = STANDARD.decode(
         "AAAAAQkQAAAAAWdkAAqssj2AiAAAAwAIAAADAYR4kTJAAAAAAWjrw8siwAAAAWWIhAS//ujJ/MsteeZ1GomWWg+d",
     )?;
     let predicted = STANDARD.decode("AAAAAQkwAAABQZo7EEv//uA=")?;
-    let mut decoder = Decoder::open(Codec::H264, false)?;
-    decoder.vaapi = true;
-    decoder.reported = Some(Size(16, 16)); // Suppress hardware diagnostics for this stand-in.
-    let first = decoder.decode(&idr)?;
-    assert_eq!(decoder.history.len(), 1);
-    decoder.bytes = MAX_HISTORY;
+    let start = || -> Result<_> {
+        let mut decoder = Decoder::open(Codec::H264, false)?;
+        decoder.vaapi = true;
+        decoder.reported = Some(Size(16, 16)); // Suppress hardware diagnostics for this stand-in.
+        let first = decoder.decode(&idr)?;
+        assert_eq!(decoder.kept(), Some(1));
+        Ok((decoder, first))
+    };
+    let (mut decoder, first) = start()?;
+    decoder.give_up();
     let second = decoder.decode(&predicted)?;
-    assert!(!decoder.vaapi && decoder.history.is_empty());
+    assert!(!decoder.vaapi && decoder.history.is_none());
     assert!(unsafe { frostlight_same_picture(first.raw, second.raw) });
+
+    // A long video keeps its decoder. There is only nothing to replay then,
+    // until the next keyframe.
+    for full in [
+        |d: &mut Decoder| d.bytes = MAX_HISTORY,
+        |d: &mut Decoder| {
+            let packet = || Packet(unsafe { av_packet_alloc() });
+            d.history = Some(std::iter::repeat_with(packet).take(MAX_GOP).collect());
+        },
+    ] {
+        let (mut decoder, _) = start()?;
+        full(&mut decoder);
+        decoder.decode(&predicted)?;
+        assert!(decoder.vaapi && decoder.kept().is_none());
+        decoder.decode(&predicted)?;
+        decoder.decode(&idr)?;
+        assert!(decoder.vaapi && decoder.kept() == Some(1));
+        full(&mut decoder);
+        decoder.decode(&predicted)?;
+        decoder.give_up();
+        let error = decoder.decode(&predicted).err().unwrap();
+        let cause = error.downcast_ref::<io::Error>().map(io::Error::kind);
+        assert_eq!(cause, Some(io::ErrorKind::ConnectionReset));
+        assert!(GAVE_UP.swap(false, Ordering::Relaxed));
+    }
     Ok(())
 }
 
-// Synthetic 16x16 Annex B IDR with a BT.709 matrix in its SPS. Exercise
-// real first-frame decode without SDL initialization or a remote session.
-pub fn verify() -> Result<()> {
+#[cfg(test)]
+impl Decoder {
+    /// It takes nothing more from now on.
+    fn give_up(&self) {
+        unsafe { avcodec_send_packet(self.ctx, null_mut()) };
+    }
+    fn kept(&self) -> Option<usize> {
+        self.history.as_ref().map(Vec::len)
+    }
+}
+
+// Synthetic 16x16 Annex B IDR with a BT.709 matrix in its SPS.
+pub fn tiny() -> Result<Frame> {
     use base64::{Engine, engine::general_purpose::STANDARD};
     let packet = STANDARD.decode(
         "AAAAAWdkAAqssj2AtQICAUAAAAMAQAAADKPEiZIAAAABaOvAQyyLAAABZYiEOv7mwPmWV/gbf5L/PRgSoQ==",
     )?;
-    let frame = Decoder::open(Codec::H264, false)?.decode(&packet)?;
+    Decoder::open(Codec::H264, false)?.decode(&packet)
+}
+
+// Exercise real first-frame decode without SDL initialization or a remote session.
+pub fn verify() -> Result<()> {
+    let frame = tiny()?;
     ensure!(
         frame.size == Size(16, 16)
             && frame.color.0 == sdl3_sys::everything::SDL_COLORSPACE_BT709_LIMITED.0,
@@ -449,13 +519,19 @@ fn the_mac_may_change_its_encoder() -> Result<()> {
     use Codec::*;
     for (i, codec) in [(1, Hevc), (0, H264), (2, Hevc), (1, Hevc), (3, H264)] {
         assert_eq!(announced(&packets[i]), Some(codec));
-        assert!(restart_point(codec, &packets[i]));
+        assert!(restart_point(codec, &packets[i]).is_some());
         let frame = decoder.decode(&packets[i])?;
         assert_eq!((decoder.codec, frame.size), (codec, Size(64, 64)));
         use sdl3_sys::everything::*;
         let full = [SDL_COLORSPACE_BT709_LIMITED, SDL_COLORSPACE_BT709_FULL];
         assert_eq!(frame.color.0, full[usize::from(i == 3)].0);
     }
+    // Hardware that gave up gets another chance with another kind of picture.
+    let [hevc, sharp] = [1, 2].map(|i| restart_point(Hevc, &packets[i]).unwrap());
+    decoder.decode(&packets[1])?;
+    assert!(!decoder.deserves_another_chance(sharp));
+    decoder.hardware = true;
+    assert!(decoder.deserves_another_chance(sharp) && !decoder.deserves_another_chance(hevc));
     // Pictures that build on others don't say what they are.
     assert_eq!(announced(&[0, 0, 0, 1, 0x02, 0x01, 0xd0]), None);
     assert_eq!(announced(&[0, 0, 0, 1, 0x21, 0xe0, 0x04]), None);
@@ -464,25 +540,19 @@ fn the_mac_may_change_its_encoder() -> Result<()> {
 
 #[test]
 fn replay_boundaries() {
-    assert!(restart_point(
-        Codec::H264,
-        &[0, 0, 0, 1, 0x67, 2, 0, 0, 1, 0x68, 3, 0, 0, 1, 0x65]
-    ));
-    assert!(!restart_point(Codec::H264, &[0, 0, 1, 0x65]));
-    assert!(!restart_point(
-        Codec::H264,
-        &[0, 0, 1, 0x67, 0, 0, 1, 0x68, 0, 0, 1, 0x41]
-    ));
-    assert!(!restart_point(
-        Codec::H264,
-        &[0, 0, 1, 0x67, 0, 0, 1, 0x68, 0, 0, 3, 1, 0x65]
-    ));
+    let h264 = |data| restart_point(Codec::H264, data);
+    let whole = [0, 0, 0, 1, 0x67, 2, 0, 0, 1, 0x68, 3, 0, 0, 1, 0x65];
+    assert_eq!(h264(&whole), Some(&whole[4..6]));
+    assert_eq!(h264(&[0, 0, 1, 0x65]), None);
+    assert_eq!(h264(&[0, 0, 1, 0x67, 0, 0, 1, 0x68, 0, 0, 1, 0x41]), None);
+    assert_eq!(
+        h264(&[0, 0, 1, 0x67, 0, 0, 1, 0x68, 0, 0, 3, 1, 0x65]),
+        None
+    );
     let hevc = |kinds: &[u8]| {
         let unit = |kind| [0, 0, 1, kind << 1, 1];
-        restart_point(
-            Codec::Hevc,
-            &kinds.iter().copied().flat_map(unit).collect::<Vec<_>>(),
-        )
+        let data = kinds.iter().copied().flat_map(unit).collect::<Vec<_>>();
+        restart_point(Codec::Hevc, &data).is_some_and(|sps| *sps == [33 << 1, 1])
     };
     assert!(hevc(&[32, 33, 34, 39, 19]) && hevc(&[32, 33, 34, 20]));
     assert!(!hevc(&[19]) && !hevc(&[32, 33, 34, 1]));
@@ -527,14 +597,14 @@ fn avd_equivalence() -> Result<()> {
             for (i, pair) in offsets.windows(2).enumerate() {
                 let input = &data[pair[0]..pair[1]];
                 if clip == 2 && i == 77 {
-                    assert_eq!(auto.history.len(), 77);
-                    auto.bytes = MAX_HISTORY; // trigger fallback partway through a reference chain
+                    assert_eq!(auto.kept(), Some(77));
+                    auto.give_up(); // fall back partway through a reference chain
                 }
                 let a = software.decode(input)?;
                 let b = auto.decode(input)?;
                 assert_eq!(auto.vaapi, clip < 2 || i < 77);
                 if clip == 0 && i == 60 {
-                    assert_eq!(auto.history.len(), 1);
+                    assert_eq!(auto.kept(), Some(1));
                 }
                 assert_eq!(a.color.0, b.color.0);
                 assert!(

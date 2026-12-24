@@ -1,6 +1,6 @@
 // Every command in the menu bar of a Mac app, a few letters away. The bar stays
 // on the Mac's screen, so a mirror of a window has nothing else to show it.
-use super::{overlay, typing::Draft};
+use super::{overlay, stream::legible, typing::Draft};
 use crate::protocol::{COMMAND, CONTROL, OPTION, SHIFT, wire::*};
 use anyhow::{Context, Result};
 use sdl3_sys::everything::*;
@@ -8,6 +8,8 @@ use std::cmp::Reverse;
 
 pub const VISIBLE: usize = 9;
 const REMEMBERED: usize = 5;
+/// The Mac stops before that.
+const MOST: i32 = 10_000;
 
 /// A row as the Mac sends it.
 #[derive(Debug, PartialEq, Eq)]
@@ -37,8 +39,8 @@ impl Part {
                 Ok(Row {
                     depth: depth.parse()?,
                     state: state.parse()?,
-                    keys: keys(modifiers.parse()?, key),
-                    title: (*title).into(),
+                    keys: keys(modifiers.parse()?, &legible(key)),
+                    title: legible(title),
                 })
             })
             .collect::<Result<_>>()?;
@@ -154,10 +156,13 @@ impl Menu {
             self.awaited = self.awaited.saturating_sub(1);
         }
         // The rest of a list for an earlier question.
-        if self.awaited > 0 || !self.open {
+        if self.awaited > 0 || !self.open || self.complete {
             return false;
         }
         for row in part.rows {
+            if self.received == MOST {
+                break;
+            }
             self.received += 1;
             self.above.truncate(row.depth);
             if row.state & MENU_LEADS != 0 {
@@ -405,6 +410,8 @@ mod tests {
                 rows: vec![]
             }
         );
+        let odd = &part(0, "1\t1\t8\ta\0\tx\0y\u{1b}z\n").rows[0];
+        assert_eq!((odd.keys.as_str(), odd.title.as_str()), ("⌘a ", "x y z"));
         for (modifiers, key, expected) in [
             (COMMAND, "N", "⌘N"),
             (COMMAND | SHIFT | OPTION | CONTROL, "E", "⌃⌥⇧⌘E"),
@@ -416,6 +423,21 @@ mod tests {
         ] {
             assert_eq!(keys(modifiers, key), expected);
         }
+    }
+
+    #[test]
+    fn a_list_has_an_end() {
+        let mut menu = opened();
+        let count = menu.items.len();
+        assert!(!menu.add(part(0, "1\t1\t0\t\tLate\n")));
+        assert_eq!(menu.items.len(), count);
+        menu.open();
+        assert!(menu.add(part(MENU_BEGIN, "")));
+        let many = "1\t1\t0\t\tx\n".repeat(1500);
+        for _ in 0..7 {
+            menu.add(part(0, &many));
+        }
+        assert_eq!(menu.items.len(), MOST as usize);
     }
 
     #[test]

@@ -29,6 +29,11 @@ from there with OpenGL ES or OpenGL 3 and later, which SDL picks by default.
 If the driver can’t share pictures that way, the viewer copies them. SDL’s
 other renderers work, too, with one more copy.
 
+If the graphics chip fails, your processor takes over. It needs every picture
+since the last complete one for that, so the viewer keeps up to 120 of them or
+32 MiB. The Mac may send more than that in one go, for example while a video
+plays. Then the viewer reconnects, which takes a moment longer.
+
 ## Checking your FFmpeg
 
 The installer runs the viewer’s `--test` check without a display, login or

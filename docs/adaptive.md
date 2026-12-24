@@ -15,7 +15,7 @@ FROST2 uses the same controller for screen, window and synthetic pattern streams
 
 [Video.m](../crates/frostlight-mac/mac/Video.m) applies bitrate on the encoder thread. Live capture keeps one replaceable pending surface with its geometry stamp. A timer submits the last change even if capture stops producing frames. Pacing adds at most one nominal period before scheduling, up to 100 ms, plus any scheduler or slot wait. Pattern motion follows wall time and skips missed ticks. No encoded reference frame is discarded. VideoToolbox controls average bitrate, so instantaneous bursts and actual frame rates outside the target range remain possible.
 
-HEVC uses VideoToolbox's ordinary rate control, since the one for low latency only knows H.264. On its own it exceeds the target several times over while a video plays. So it also gets a limit of one and a half times the target within any second. Large or lively pictures then lose detail before they lose frames.
+HEVC uses VideoToolbox's ordinary rate control, since the one for low latency only knows H.264. On its own it exceeds the target several times over while a video plays. So it also gets a limit of one and a half times the target within any second. Large or lively pictures then lose detail before they lose frames. With that limit, frames above the byte budget say nothing about the network. They don't cut the bitrate, and don't keep it from rising again.
 
 H.264 up to level 5.2 allows 36,864 blocks of 16 by 16 pixels in a picture, and 2,073,600 a second. VideoToolbox returns no pictures at all beyond that. `fitH264` announces a little less than 60 frames a second for large pictures and scales down what is still too large. HEVC needs neither.
 

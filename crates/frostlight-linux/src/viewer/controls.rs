@@ -1764,6 +1764,7 @@ mod tests {
         }
         let _sdl = Sdl::init(false)?;
         crate::viewer::display::colors_are_true()?;
+        crate::viewer::display::sizes_are_checked()?;
         let mut d = Display::new(Size(2880, 1864), true, true, false, false, None)?;
         let mut c = Controls::new(true, &Options::default(), false);
         let (socket, mut peer) = UnixStream::pair()?;

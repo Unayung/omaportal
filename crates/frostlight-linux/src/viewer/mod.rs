@@ -458,6 +458,10 @@ fn session(
             let socket = mirror.socket.try_clone()?;
             let result = view(mirror, o, display, clipboard, synthetic);
             let _ = socket.shutdown(Shutdown::Both);
+            // Saying goodbye takes a moment that nobody has to see.
+            if result.is_ok() {
+                *display = None;
+            }
             result.map(|()| None)
         }
         Ok(Answer::Choose) => {
@@ -827,6 +831,8 @@ mod tests {
         ] {
             assert_eq!(kind(wire, Some(255), ""), expected, "{wire}");
         }
+        let odd = stream::greeting(&mut "FAIL2 failed A\0B\n".as_bytes(), false).unwrap_err();
+        assert_eq!(explain(odd, (None, String::new()), "m5").hint(), "A B");
         // ssh knows more than that the line went dead, but not more than the Mac.
         let ssh = "ssh: connect to host m5 port 22: No route to host";
         assert_eq!(kind("", Some(255), ssh), Kind::Silent);

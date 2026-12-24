@@ -16,7 +16,7 @@ static int encodedWidth, encodedHeight;
 // What the viewer asked for, and what the encoder was made for.
 static _Atomic int wantedPicture;
 static int encodedPicture;
-static bool encodesHEVC;
+static _Atomic bool encodesHEVC;
 // Frames that a new encoder took without returning any, or -1 once it has.
 static int swallowed;
 static int currentMbps, ceilingMbps;
@@ -33,7 +33,7 @@ static _Atomic int targetMbps, targetFPS, spatialLevel;
 
 void acknowledgeFrame(uint64_t ackUs, uint64_t decodeUs, uint64_t queuedUs, uint32_t bytes) {
     if (outstanding > 0) {
-        observeFrame(&feedback, CACurrentMediaTime(), ackUs, decodeUs, queuedUs, bytes);
+        observeFrame(&feedback, CACurrentMediaTime(), ackUs, decodeUs, queuedUs, bytes, encodesHEVC);
         targetMbps = feedback.mbps;
         targetFPS = feedback.fps;
         spatialLevel = feedback.level;

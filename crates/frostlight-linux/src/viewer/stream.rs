@@ -36,6 +36,11 @@ impl std::fmt::Display for Reported {
 }
 impl std::error::Error for Reported {}
 
+/// Text from the Mac, fit for a line on the screen. Cairo gives up at a zero byte.
+pub(super) fn legible(text: &str) -> String {
+    text.replace(char::is_control, " ")
+}
+
 fn reported(message: &str) -> anyhow::Error {
     let (code, detail) = message
         .trim()
@@ -43,7 +48,7 @@ fn reported(message: &str) -> anyhow::Error {
         .unwrap_or(("failed", message));
     Reported {
         code: code.into(),
-        detail: detail.into(),
+        detail: legible(detail),
     }
     .into()
 }
@@ -416,7 +421,7 @@ impl Stream {
                     [0, why] => tx.no_files(why),
                     [count, ref name @ ..] if count > 0 => {
                         let label = match std::str::from_utf8(name)? {
-                            name if count == 1 && !name.is_empty() => name.to_owned(),
+                            name if count == 1 && !name.is_empty() => legible(name),
                             _ => format!("{count} file{}", if count == 1 { "" } else { "s" }),
                         };
                         self.publish(|p| p.files = Some(label));
