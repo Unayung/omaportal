@@ -376,6 +376,7 @@ fn merge_settings(base: &Settings, current: &Settings, desired: &Settings) -> Re
         capture_shortcuts,
         smart_shortcuts,
         shortcut_owners,
+        input_method,
         resize,
         windowed,
         view_only,

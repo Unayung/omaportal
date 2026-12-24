@@ -3,7 +3,7 @@ use super::{
     selection::{Newest, Selection},
 };
 use crate::protocol::{
-    Abilities, COMMAND, Command, IMAGE, MAX_TRANSFER, CONCEALED, TEXT, wire::CHUNK,
+    Abilities, COMMAND, CONCEALED, Command, IMAGE, MAX_TRANSFER, TEXT, Typed, wire::CHUNK,
 };
 use anyhow::{Result, ensure};
 use std::{
@@ -71,6 +71,7 @@ struct State {
     geometry: AtomicU64,
     max_ack_wait: AtomicU64,
     takes_offers: AtomicBool,
+    takes_text: AtomicBool,
 }
 pub struct Sender {
     state: Arc<State>,
@@ -265,6 +266,16 @@ impl Sender {
     }
     pub fn able(&self, host: &Abilities) {
         self.state.takes_offers.store(host.offer, Ordering::Relaxed);
+        self.state.takes_text.store(host.text, Ordering::Relaxed);
+    }
+    pub fn takes_text(&self) -> bool {
+        self.state.takes_text.load(Ordering::Relaxed)
+    }
+    pub fn text(&self, text: &str) -> Result<()> {
+        for part in Typed::split(text) {
+            self.send(Command::Text(part))?;
+        }
+        Ok(())
     }
     /// The Mac's clipboard changed and Linux isn't getting it.
     pub fn kept(&self, too_large: bool) {

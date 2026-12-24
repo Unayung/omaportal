@@ -429,6 +429,76 @@ CGRect inputBounds(CGDirectDisplayID display) {
     }
 }
 
+static CGRect textBounds(AXUIElementRef element, CFStringRef key, CFTypeRef range) {
+    CFTypeRef value = NULL;
+    CGRect rect = CGRectNull;
+    if (!range ||
+        AXUIElementCopyParameterizedAttributeValue(element, key, range, &value) != kAXErrorSuccess)
+        return rect;
+    if (CFGetTypeID(value) != AXValueGetTypeID() || !AXValueGetValue(value, kAXValueCGRectType, &rect))
+        rect = CGRectNull;
+    CFRelease(value);
+    return rect;
+}
+
+static CGRect characterBounds(AXUIElementRef element, CFIndex start, CFIndex length) {
+    CFRange range = CFRangeMake(start, length);
+    id value = CFBridgingRelease(AXValueCreate(kAXValueCFRangeType, &range));
+    return textBounds(element, kAXBoundsForRangeParameterizedAttribute, (__bridge CFTypeRef)value);
+}
+
+// Where the focused app types next, in screen points. Null if it doesn't say.
+static CGRect caretRect(AXUIElementRef app) {
+    id focus = attribute(app, kAXFocusedUIElementAttribute);
+    AXUIElementRef element = (__bridge AXUIElementRef)focus;
+    if (!element)
+        return CGRectNull;
+    AXUIElementSetMessagingTimeout(element, 0.2);
+    id selection = attribute(element, kAXSelectedTextRangeAttribute);
+    CFRange range;
+    if (selection && AXValueGetValue((__bridge AXValueRef)selection, kAXValueCFRangeType, &range)) {
+        CGRect caret = characterBounds(element, range.location, 0);
+        if (caret.size.height > 0) {
+            CGRect field;
+            if (!elementFrame(element, &field))
+                field = caret;
+            return caretBounds(caret, characterBounds(element, 0, 0), characterBounds(element, 0, 1),
+                               field);
+        }
+        // Others have no bounds for an empty range, just for characters.
+        caret = range.location > 0 ? characterBounds(element, range.location - 1, 1) : CGRectNull;
+        if (caret.size.height > 0)
+            return CGRectMake(CGRectGetMaxX(caret), caret.origin.y, 0, caret.size.height);
+    }
+    // Parts of web pages have a different kind of range.
+    id marker = attribute(element, CFSTR("AXSelectedTextMarkerRange"));
+    return textBounds(element, CFSTR("AXBoundsForTextMarkerRange"), (__bridge CFTypeRef)marker);
+}
+
+void reportCaret(CGDirectDisplayID screen, int waitMs) {
+    static dispatch_queue_t queue;
+    static dispatch_once_t once;
+    static atomic_uint newest;
+    dispatch_once(&once, ^{
+        queue = dispatch_queue_create("com.bgub.beam.caret", DISPATCH_QUEUE_SERIAL);
+    });
+    unsigned request = atomic_fetch_add(&newest, 1) + 1;
+    // A slow app must not hold up the input thread.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, waitMs * (int64_t)NSEC_PER_MSEC), queue, ^{
+        if (atomic_load(&newest) != request)
+            return;
+        AXUIElementRef app = mirror.selected ? mirror.app : NULL;
+        app = app ? (AXUIElementRef)CFRetain(app) : AXUIElementCreateSystemWide();
+        uint16_t units[4] = {0};
+        pointerRect(caretRect(app), inputBounds(screen), units);
+        CFRelease(app);
+        uint8_t record[sizeof units];
+        for (size_t i = 0; i < sizeof record; i++)
+            record[i] = i % 2 ? units[i / 2] & 0xff : units[i / 2] >> 8;
+        frostlightRecord(RECORD_CARET, record, sizeof record);
+    });
+}
+
 // Keys go directly to the verified process. Pointer clicks need macOS hit
 // testing, so verify the actual topmost AX window before posting a press.
 bool deliverInput(CGEventRef event, uint8_t kind, bool down) {

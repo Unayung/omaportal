@@ -2,7 +2,7 @@ use super::{
     codec::Frame,
     geometry::Geometry,
     keys::{Keyboard, Rect},
-    overlay::{self, Bar, BlockedBanner},
+    overlay::{self, Bar, BlockedBanner, DraftStyle},
     shortcuts::Desktop,
     stream::Shape,
 };
@@ -75,6 +75,13 @@ impl Sdl {
                 SDL_SetHint(SDL_HINT_APP_ID, c"frostlight-benchmark".as_ptr());
             }
             SDL_SetHint(SDL_HINT_MOUSE_DPI_SCALE_CURSORS, c"1".as_ptr());
+            // We draw what an input method composes, but not its candidates.
+            SDL_SetHint(SDL_HINT_IME_IMPLEMENTED_UI, c"composition".as_ptr());
+            // The numeric keypad types what Num Lock says, like on a laptop.
+            SDL_SetHint(
+                SDL_HINT_KEYCODE_OPTIONS,
+                c"french_numbers,latin_letters,hide_numpad".as_ptr(),
+            );
             ensure!(SDL_Init(SDL_INIT_VIDEO), error());
         }
         Ok(Self)
@@ -123,7 +130,7 @@ unsafe fn set_letterbox(r: *mut SDL_Renderer, Size(w, h): Size) -> Result<()> {
     Ok(())
 }
 
-impl<T: Copy + Eq> Layer<T> {
+impl<T: Clone + Eq> Layer<T> {
     fn new() -> Self {
         Self {
             state: None,
@@ -138,8 +145,8 @@ impl<T: Copy + Eq> Layer<T> {
         dest: SDL_FRect,
     ) -> Result<()> {
         unsafe {
-            if self.state != Some(state) {
-                let mut surface = paint(state)?;
+            if self.state.as_ref() != Some(&state) {
+                let mut surface = paint(state.clone())?;
                 if self.texture.is_null() {
                     self.texture = SDL_CreateTexture(
                         renderer,
@@ -179,6 +186,9 @@ pub struct Display {
     blocked: Layer<BlockedBanner>,
     grab_error: std::cell::Cell<Option<(std::time::Instant, &'static str)>>,
     notice: Layer<&'static str>,
+    composition: Layer<DraftStyle>,
+    // What the input method is composing, and where that is drawn.
+    pub(super) draft: std::cell::RefCell<Option<(DraftStyle, Rect)>>,
     cursor: *mut SDL_Cursor,
     pub changes: u32,
     pub geometry: Option<Geometry>,
@@ -255,6 +265,8 @@ impl Display {
                 keyboard: Layer::new(),
                 blocked: Layer::new(),
                 notice: Layer::new(),
+                composition: Layer::new(),
+                draft: Default::default(),
                 grab_error: Default::default(),
                 cursor: null_mut(),
                 changes: 0,
@@ -409,6 +421,14 @@ impl Display {
         }
         s
     }
+    /// Window coordinates of a point on the Mac, in pointer units.
+    pub fn place(&self, x: u16, y: u16) -> Option<(f32, f32)> {
+        let Size(w, h) = self.size;
+        let on = |v: u16, size: i32| f32::from(v) / 65535. * size as f32;
+        let (mut a, mut b) = (0., 0.);
+        unsafe { SDL_RenderCoordinatesToWindow(self.renderer, on(x, w), on(y, h), &mut a, &mut b) }
+            .then_some((a, b))
+    }
     pub fn pointer(&self, x: f32, y: f32, drag: bool) -> Option<(i32, i32)> {
         let (mut a, mut b) = (0., 0.);
         if !unsafe { SDL_RenderCoordinatesFromWindow(self.renderer, x, y, &mut a, &mut b) } {
@@ -474,6 +494,13 @@ impl Display {
                     w: (w * sx) as f32,
                     h: (h * sy) as f32,
                 };
+                if let Some((draft, at)) = self.draft.get_mut() {
+                    // The surface is always as large as the longest one.
+                    let canvas = overlay::DRAFT_SIZE;
+                    let at = Rect(at.0, at.1, canvas.0.into(), canvas.1.into());
+                    self.composition
+                        .draw(r, draft.clone(), overlay::draft, dst(at))?;
+                }
                 if let Some((_, message)) = self.grab_error.get() {
                     let (nw, nh) = (overlay::NOTICE_SIZE.0 as f64, overlay::NOTICE_SIZE.1 as f64);
                     self.notice.draw(

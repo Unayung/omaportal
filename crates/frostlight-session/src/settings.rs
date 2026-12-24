@@ -59,6 +59,7 @@ pub struct Settings {
     pub smart_shortcuts: bool,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub shortcut_owners: BTreeMap<String, ShortcutOwner>,
+    pub input_method: bool,
     pub resize: bool,
     pub windowed: bool,
     pub view_only: bool,
@@ -80,6 +81,7 @@ impl Default for Settings {
             capture_shortcuts: false,
             smart_shortcuts: true,
             shortcut_owners: BTreeMap::new(),
+            input_method: true,
             resize: true,
             windowed: false,
             view_only: false,
@@ -308,7 +310,7 @@ mod tests {
             );
         }
         let old: Settings = serde_json::from_str("{}")?;
-        assert!(old.smart_shortcuts && old.shortcut_owners.is_empty());
+        assert!(old.smart_shortcuts && old.shortcut_owners.is_empty() && old.input_method);
         assert!(!serde_json::to_string(&old)?.contains("shortcut_owners"));
         let own = r#"{"smart_shortcuts":false,"shortcut_owners":{"super+j":"linux","super+return":"mac"}}"#;
         let own: Settings = serde_json::from_str(own)?;

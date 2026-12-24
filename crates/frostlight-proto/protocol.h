@@ -25,4 +25,5 @@ enum {
     RECORD_CHILD_WINDOW = FROST_TAG('w', 'i', 'n', '2'),
     RECORD_KEPT = FROST_TAG('k', 'p', 't', '2'),
     RECORD_WANTED = FROST_TAG('a', 's', 'k', '2'),
+    RECORD_CARET = FROST_TAG('c', 'a', 'r', '2'),
 };

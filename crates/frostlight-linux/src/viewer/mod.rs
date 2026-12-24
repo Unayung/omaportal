@@ -5,6 +5,7 @@ mod clipboard;
 mod codec;
 mod controls;
 mod display;
+mod fonts;
 mod geometry;
 mod keys;
 mod metrics;
@@ -15,6 +16,7 @@ mod picker;
 mod selection;
 mod shortcuts;
 mod stream;
+mod typing;
 
 use crate::protocol::{Command, Size};
 use anyhow::{Result, ensure};
@@ -505,6 +507,9 @@ fn render(
         let now = Instant::now();
         if let Some(blocked) = update.blocked {
             change.repaint |= c.set_blocked(blocked);
+        }
+        if let Some(caret) = update.caret {
+            change.repaint |= c.set_caret(d, caret);
         }
         d.update_cursor(update.cursor, c.local_cursor, o.machine.settings.cursor);
         let new_frame = update.frame.is_some();

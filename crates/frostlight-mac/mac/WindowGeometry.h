@@ -62,6 +62,30 @@ static inline CGRect groupCaptureRect(CGRect group, CGRect display) {
     return CGRectIsEmpty(clipped) ? group : clipped;
 }
 
+// AppKit reports an empty range one line too high, WebKit doesn't. The start of
+// the text gives it away, next to its first character. In a field without text,
+// the caret can't be outside.
+static inline CGRect caretBounds(CGRect caret, CGRect start, CGRect first, CGRect field) {
+    bool high = first.size.height > 0 ? CGRectGetMaxY(start) <= CGRectGetMinY(first) + 1
+                                      : CGRectGetMidY(caret) < CGRectGetMinY(field);
+    return high ? CGRectOffset(caret, 0, caret.size.height) : caret;
+}
+
+// A rectangle on screen as x, y, width and height in the units of a pointer
+// move, which span the area a viewer shows. False if it starts outside.
+static inline bool pointerRect(CGRect rect, CGRect area, uint16_t units[4]) {
+    CGFloat x = rect.origin.x - area.origin.x, y = rect.origin.y - area.origin.y;
+    if (!(rect.size.height > 0 && x >= 0 && y >= 0 && x < area.size.width && y < area.size.height))
+        return false;
+    CGFloat across = 65535 / fmax(1, area.size.width - 1);
+    CGFloat down = 65535 / fmax(1, area.size.height - 1);
+    units[0] = (uint16_t)fmin(65535, x * across);
+    units[1] = (uint16_t)fmin(65535, y * down);
+    units[2] = (uint16_t)fmin(65535, fmax(0, rect.size.width) * across);
+    units[3] = (uint16_t)fmin(65535, fmax(1, rect.size.height * down));
+    return true;
+}
+
 // Floating and modal panel layers (e.g. QuickLook previews, inspectors, HUDs)
 // sit above normal layer-0 document windows and below popup menus.
 static inline bool companionIsFloatingLayer(int layer) {

@@ -67,6 +67,32 @@ bool postInput(CGDirectDisplayID screen, uint8_t kind, int a, int b, int c, int 
     }
 }
 
+bool postText(CGDirectDisplayID screen __unused, const uint8_t *text, size_t length) {
+    @autoreleasepool {
+        NSString *string = [[NSString alloc] initWithBytes:text
+                                                    length:length
+                                                  encoding:NSUTF8StringEncoding];
+        UniChar units[20];
+        if (!string.length || string.length > sizeof units / sizeof *units)
+            return false;
+        [string getCharacters:units range:NSMakeRange(0, string.length)];
+        bool posted = false;
+        for (int down = 1; down >= 0; down--) {
+            CGEventRef e = CGEventCreateKeyboardEvent(NULL, 0, down);
+            if (!e)
+                return false;
+            // The text already has what Shift or Option made of it.
+            CGEventSetFlags(e, 0);
+            CGEventKeyboardSetUnicodeString(e, string.length, units);
+            posted = deliverInput(e, 'K', down);
+            CFRelease(e);
+            if (!posted)
+                break;
+        }
+        return posted;
+    }
+}
+
 bool testInput(void) {
     CGEventRef e = CGEventCreateKeyboardEvent(NULL, 8, true);
     CGEventSetFlags(e, modifiers(8));

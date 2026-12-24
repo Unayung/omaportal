@@ -41,13 +41,15 @@ pub const IMAGE: i32 = 2;
 pub const CONCEALED: i32 = 4;
 
 /// What a host can do beyond FROST2 itself. Older hosts don't say.
-pub const ABILITIES: &str = concat!(env!("CARGO_PKG_VERSION"), " offer");
+pub const ABILITIES: &str = concat!(env!("CARGO_PKG_VERSION"), " offer text");
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Abilities {
     pub version: String,
     /// Takes Command::Offer and concealed text.
     pub offer: bool,
+    /// Takes Command::Text and Command::Caret.
+    pub text: bool,
 }
 impl Abilities {
     pub fn parse(text: &str) -> Self {
@@ -57,7 +59,47 @@ impl Abilities {
         Self {
             version,
             offer: has("offer"),
+            text: has("text"),
         }
+    }
+}
+
+/// Text for one key event on the Mac, which carries up to 20 UTF-16 units.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Typed {
+    bytes: [u8; 3 * Self::UNITS],
+    len: usize,
+}
+impl Typed {
+    const UNITS: usize = 20;
+    fn new(text: &str) -> Result<Self> {
+        ensure!(
+            (1..=Self::UNITS).contains(&text.encode_utf16().count())
+                && !text.contains(char::is_control),
+            "invalid text"
+        );
+        let mut bytes = [0; 3 * Self::UNITS];
+        bytes[..text.len()].copy_from_slice(text.as_bytes());
+        Ok(Self {
+            bytes,
+            len: text.len(),
+        })
+    }
+    /// Leaves out control characters, which would press keys.
+    pub fn split(text: &str) -> Vec<Self> {
+        let mut parts = vec![String::new()];
+        for c in text.chars().filter(|c| !c.is_control()) {
+            let part = parts.last_mut().unwrap();
+            if part.encode_utf16().count() + c.len_utf16() > Self::UNITS {
+                parts.push(c.into());
+            } else {
+                part.push(c);
+            }
+        }
+        parts.iter().filter_map(|part| Self::new(part).ok()).collect()
+    }
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes[..self.len]
     }
 }
 
@@ -74,6 +116,11 @@ pub enum Command {
     Resize(Size),
     Reset,
     Key(i32, bool, bool, i32),
+    /// What an input method on Linux composed. Only for a host with that
+    /// ability, like Caret.
+    Text(Typed),
+    /// Ask where the Mac will type next.
+    Caret,
     Move(i32, i32, i32),
     Button(i32, bool, i32, i32),
     Wheel(i32, i32, i32),
@@ -92,6 +139,11 @@ impl fmt::Display for Command {
             Resize(Size(w, h)) => write!(f, "S {w} {h}"),
             Reset => write!(f, "R 0 0 0 0"),
             Key(k, d, r, m) => write!(f, "K {k} {} {} {m}", d as u8, r as u8),
+            Text(text) => {
+                write!(f, "T ")?;
+                text.bytes().iter().try_for_each(|b| write!(f, "{b:02x}"))
+            }
+            Caret => write!(f, "L"),
             Move(x, y, m) => write!(f, "M {x} {y} 0 {m}"),
             Button(b, d, n, m) => write!(f, "B {b} {} {n} {m}", d as u8),
             Wheel(x, y, m) => write!(f, "W {x} {y} 0 {m}"),
@@ -116,6 +168,16 @@ impl std::str::FromStr for Command {
                 ensure!(kinds & (TEXT | IMAGE) != 0 && kinds & !(TEXT | IMAGE | CONCEALED) == 0);
                 Offer(kinds)
             }
+            Some("T") => {
+                let hex = fields.next().unwrap_or_default().as_bytes();
+                let digit = |b: &u8| (*b as char).to_digit(16);
+                let byte = |pair: &[u8]| Some((digit(&pair[0])? << 4 | digit(pair.get(1)?)?) as u8);
+                let bytes: Option<Vec<_>> = hex.chunks(2).map(byte).collect();
+                Text(Typed::new(std::str::from_utf8(
+                    &bytes.unwrap_or_default(),
+                )?)?)
+            }
+            Some("L") => Caret,
             Some("D") => DragOut,
             Some("F") => Focus,
             Some("G") => Group,
@@ -183,9 +245,29 @@ mod tests {
     #[test]
     fn abilities() {
         let able = Abilities::parse(ABILITIES);
-        assert!(able.offer && able.version == env!("CARGO_PKG_VERSION"));
+        assert!(able.offer && able.text && able.version == env!("CARGO_PKG_VERSION"));
         assert_eq!(Abilities::parse(""), Abilities::default());
-        assert!(!Abilities::parse("9.1.0 something-new").offer);
+        let other = Abilities::parse("9.1.0 something-new text");
+        assert!(!other.offer && other.text);
+    }
+    #[test]
+    fn text_fits_key_events() {
+        let split = |text| -> Vec<String> {
+            Typed::split(text)
+                .iter()
+                .map(|t| String::from_utf8(t.bytes().to_vec()).unwrap())
+                .collect()
+        };
+        assert_eq!(split("嘸蝦米"), ["嘸蝦米"]);
+        assert_eq!(split("a\u{7}\nb\t"), ["ab"]);
+        assert!(split("\n").is_empty() && split("").is_empty());
+        let long = "字".repeat(19) + "👩‍💻" + "字";
+        assert_eq!(split(&long), ["字".repeat(19), "👩‍💻字".to_owned()]);
+        assert_eq!(split(&long).concat(), long);
+        for text in Typed::split(&"字".repeat(41)) {
+            let line = format!("I {} {}\n", u64::MAX, Text(text));
+            assert!(line.len() < 512 && line.ends_with("e5ad97\n"));
+        }
     }
     #[test]
     fn commands() {
@@ -200,6 +282,8 @@ mod tests {
             Resize(Size(640, 400)),
             Reset,
             Key(8, true, false, COMMAND),
+            Text(Typed::new("中 文").unwrap()),
+            Caret,
             Move(0, 65535, SHIFT),
             Button(2, false, 1, CONTROL),
             Wheel(-2, 5, OPTION),
@@ -218,6 +302,12 @@ mod tests {
             "P 67108865",
             "P 3 extra",
             "U 2",
+            "T",
+            "T e",
+            "T e4b8",
+            "T +1",
+            "T 0a",
+            "T 61 61",
             "A A",
             "S 641 400",
         ] {

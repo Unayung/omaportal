@@ -1,4 +1,8 @@
-use super::keys::{self, Keyboard, Rect};
+use super::{
+    fonts::family,
+    keys::{self, Keyboard, Rect},
+    typing::Draft,
+};
 use crate::protocol::Size;
 use anyhow::Result;
 use cairo::{Context, FontSlant, FontWeight, Format, ImageSurface, LineCap, LineJoin};
@@ -226,6 +230,90 @@ fn legend(c: &Context, s: &str, x: f64, y: f64, size: f64) -> Result<()> {
     c.show_text(s)?;
     Ok(())
 }
+/// A composition as it is drawn, next to text of the given height.
+#[derive(Clone, PartialEq, Eq)]
+pub struct DraftStyle {
+    draft: Draft,
+    size: i32,
+    // Of the whole text.
+    width: i32,
+}
+pub const DRAFT_SIZE: (i32, i32) = (480, 48);
+const DRAFT_PAD: i32 = 6;
+impl DraftStyle {
+    pub fn new(draft: Draft, line: f64) -> Self {
+        let size = (line * 0.8).clamp(13., 28.) as i32;
+        let width = canvas(1, 1).and_then(|(_, c)| {
+            draft_font(&c, &draft.text, size);
+            Ok(c.text_extents(&draft.text)?.x_advance())
+        });
+        Self {
+            draft,
+            size,
+            width: width.unwrap_or_default().ceil() as i32,
+        }
+    }
+    fn height(&self) -> i32 {
+        self.size + 12
+    }
+    /// Over the caret, but never outside the window.
+    pub fn bounds(&self, Rect(x, y, _, line): Rect, Size(w, h): Size) -> Rect {
+        let width = (self.width + 2 * DRAFT_PAD).min(DRAFT_SIZE.0);
+        let inside = |v: f64, size: i32, limit: i32| v.min(f64::from(limit - size)).max(0.);
+        Rect(
+            inside(x - f64::from(DRAFT_PAD), width, w).round(),
+            inside(y + (line - f64::from(self.height())) / 2., self.height(), h).round(),
+            width.into(),
+            self.height().into(),
+        )
+    }
+}
+fn draft_font(c: &Context, text: &str, size: i32) {
+    c.select_font_face(&family(text), FontSlant::Normal, FontWeight::Normal);
+    c.set_font_size(size.into());
+}
+pub fn draft(style: DraftStyle) -> Result<ImageSurface> {
+    let (surface, c) = canvas(DRAFT_SIZE.0, DRAFT_SIZE.1)?;
+    let DraftStyle { draft, size, width } = &style;
+    let (height, pad) = (f64::from(style.height()), f64::from(DRAFT_PAD));
+    let shown = f64::from((width + 2 * DRAFT_PAD).min(DRAFT_SIZE.0));
+    rounded(&c, Rect(0.5, 0.5, shown - 1., height - 1.), 5.);
+    c.set_source_rgba(0.075, 0.085, 0.115, 0.96);
+    c.fill_preserve()?;
+    c.set_line_width(1.);
+    c.set_source_rgba(1., 1., 1., 0.25);
+    c.stroke_preserve()?;
+    c.clip();
+    draft_font(&c, &draft.text, *size);
+    let font = c.font_extents()?;
+    // The end is where typing goes on.
+    let left = pad.min(shown - pad - f64::from(*width));
+    let baseline = (height + font.ascent() - font.descent()) / 2.;
+    let after = |chars: usize| -> Result<f64> {
+        let part: String = draft.text.chars().take(chars).collect();
+        Ok(left + c.text_extents(&part)?.x_advance())
+    };
+    // fcitx5 keeps the cursor in front to align its candidates.
+    if let Some((start, length)) = draft.chosen.filter(|chosen| *chosen != (0, 0)) {
+        let (from, to) = (after(start)?, after(start + length)?);
+        if length > 0 {
+            c.set_source_rgba(0.35, 0.6, 1., 0.45);
+        } else {
+            c.set_source_rgb(0.58, 0.79, 0.99);
+        }
+        c.rectangle(from, 4., (to - from).max(1.5), height - 8.);
+        c.fill()?;
+    }
+    c.set_source_rgb(1., 1., 1.);
+    c.move_to(left, baseline);
+    c.show_text(&draft.text)?;
+    c.new_path();
+    c.set_source_rgba(1., 1., 1., 0.6);
+    c.rectangle(left, height - 4.5, f64::from(*width), 1.);
+    c.fill()?;
+    Ok(surface)
+}
+
 pub const NOTICE_SIZE: (i32, i32) = (308, 84);
 
 pub fn reconnecting(notice: &'static str) -> Result<ImageSurface> {

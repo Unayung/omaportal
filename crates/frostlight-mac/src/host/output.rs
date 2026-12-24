@@ -62,7 +62,7 @@ impl Queue {
             .iter()
             .enumerate()
             .min_by_key(|(_, p)| match p.h.kind {
-                AUDIO | PONG | NAK | BLOCKED | CHILD_WINDOW | KEPT | WANTED => 0,
+                AUDIO | PONG | NAK | BLOCKED | CHILD_WINDOW | KEPT | WANTED | CARET => 0,
                 CLIP | DRAG if self.media_chunks >= 8 => 1,
                 CLIP | DRAG => 3,
                 _ => 2,

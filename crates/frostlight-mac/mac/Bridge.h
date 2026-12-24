@@ -52,6 +52,10 @@ bool importClipboard(const uint8_t *data, size_t length);
 void offerClipboard(uint32_t kinds);
 void provideClipboard(const uint8_t *data, size_t length);
 bool postInput(uint32_t screen, uint8_t kind, int32_t a, int32_t b, int32_t c, int32_t modifiers);
+// Type text that no key stands for, up to 20 UTF-16 units. reportCaret gives
+// the app waitMs to catch up, then sends a RECORD_CARET from its own thread.
+bool postText(uint32_t screen, const uint8_t *text, size_t length);
+void reportCaret(uint32_t screen, int32_t waitMs);
 // FROST2 pairs a validated FIFO ACK with the
 // host's first-chunk send time and complete encoded access unit size.
 void acknowledgeFrame(uint64_t ackUs, uint64_t decodeUs, uint64_t queuedUs, uint32_t bytes);

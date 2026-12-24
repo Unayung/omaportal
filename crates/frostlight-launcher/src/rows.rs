@@ -246,6 +246,12 @@ fn settings_rows(settings: &Settings) -> Vec<Row> {
             |s| s.keyboard = !s.keyboard,
         ),
         setting(
+            "Linux input method",
+            toggle(settings.input_method),
+            "Compose Chinese, Japanese or Korean here and type the result on the Mac.",
+            |s| s.input_method = !s.input_method,
+        ),
+        setting(
             "Share Super with Mac apps",
             toggle(settings.smart_shortcuts),
             "Super+letters go to the Mac app. Workspaces, launchers and longer shortcuts stay with Linux.",
@@ -301,7 +307,7 @@ fn settings_actions_follow_the_row() {
     assert_eq!((settings.mbps, settings.cursor), (32, 100));
     assert!(settings.muted && settings.windowed && settings.keyboard && settings.view_only);
     assert!(settings.omarchy_shortcuts && settings.capture_shortcuts);
-    assert!(!settings.smart_shortcuts);
+    assert!(!settings.smart_shortcuts && !settings.input_method);
     assert!(!settings.resize && !settings.previews && !settings.clipboard);
 }
 

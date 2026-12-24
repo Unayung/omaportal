@@ -4,6 +4,7 @@ use super::{
     codec::{Decoder, Frame},
     display,
     overlay::BlockedKind,
+    typing::Caret,
 };
 use crate::protocol::{Abilities, LIMIT, Size, line, wire::*};
 use anyhow::{Result, bail, ensure};
@@ -200,6 +201,7 @@ pub struct Update {
     pub cursor: Option<Shape>,
     pub blocked: Option<Option<BlockedKind>>,
     pub children: Vec<ChildWindow>,
+    pub caret: Option<Caret>,
     pub error: Option<anyhow::Error>,
 }
 #[derive(Default)]
@@ -263,6 +265,7 @@ impl Stream {
         let wake = pending.frame.is_none()
             && pending.cursor.is_none()
             && pending.blocked.is_none()
+            && pending.caret.is_none()
             && pending.children.is_empty();
         set(&mut pending);
         drop(pending);
@@ -379,6 +382,12 @@ impl Stream {
                 WANTED if tx.transfers() => {
                     read_inline(r, h, 1)?;
                     tx.give()?;
+                }
+                CARET => {
+                    let data = read_inline(r, h, 8)?;
+                    ensure!(data.len() == 8, "Invalid caret");
+                    let part = |i: usize| u16::from_be_bytes([data[2 * i], data[2 * i + 1]]);
+                    self.publish(|p| p.caret = Some([0, 1, 2, 3].map(part)));
                 }
                 CURSOR => {
                     if cursor.push(h, r)? {

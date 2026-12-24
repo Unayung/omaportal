@@ -60,6 +60,8 @@ See [how to reproduce the checks](../CONTRIBUTING.md#linux).
   the compositor has the `wlr-data-control` protocol. Hyprland, Sway and
   Plasma do. On GNOME use **Super+V** or **Ctrl+V**. Files always need the
   shortcut. Copying from a Mac's menu needs a host with the `offer` ability.
+- **Typing.** Input methods and layouts [depend on the compositor and the
+  host](typing.md#limits).
 - **Login.** Unlock the Mac locally or opt in to remote unlock via
   `frostlight unlock` (clean-room Apple Screen Sharing over SSH).
 

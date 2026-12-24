@@ -49,6 +49,8 @@ unsafe extern "C" {
     fn offerClipboard(kinds: u32);
     fn provideClipboard(data: *const u8, len: usize);
     fn postInput(screen: u32, kind: u8, a: i32, b: i32, c: i32, m: i32) -> bool;
+    fn postText(screen: u32, text: *const u8, len: usize) -> bool;
+    fn reportCaret(screen: u32, wait_ms: i32);
     fn acknowledgeFrame(ack_us: u64, decode_us: u64, queued_us: u64, bytes: u32);
     fn muteAudio(mute: bool);
     fn requestResize(width: i32, height: i32);
@@ -339,6 +341,12 @@ extern "C" fn frostlightRead(screen: u32, allowed: bool) {
                     unsafe { beginCopy(matches!(cmd, Command::Button(0, true, ..))) };
                     input.apply(cmd, emit);
                 }
+                Command::Text(text) if allowed => unsafe {
+                    let text = text.bytes();
+                    postText(screen, text.as_ptr(), text.len());
+                    reportCaret(screen, 40);
+                },
+                Command::Caret if allowed => unsafe { reportCaret(screen, 0) },
                 Command::Focus if allowed => unsafe { focusWindow() },
                 Command::Group if allowed => unsafe { admitBlockedWindow() },
                 Command::Close if allowed => unsafe { closeWindow() },

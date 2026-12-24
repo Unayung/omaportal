@@ -5,6 +5,7 @@ use super::{
     overlay::{Action, Action::*, Bar, BlockedAction, BlockedBanner, BlockedKind},
     shortcuts::{Shortcuts, Trigger, Verdict, modifier},
     stream::Sender,
+    typing::{Caret, Stroke, Typing, string, stroke},
 };
 use crate::protocol::{COMMAND, CONTROL, Command, SHIFT};
 use anyhow::Result;
@@ -223,6 +224,8 @@ pub struct Controls {
     super_press: Option<SDL_MouseButtonEvent>,
     grab: Option<bool>,
     unlock_pointer: Option<UnlockPointer>,
+    // None if the desktop's input method stays out of it.
+    typing: Option<Typing>,
 }
 #[derive(Default)]
 pub struct Change {
@@ -354,7 +357,15 @@ impl Controls {
             super_press: None,
             grab: None,
             unlock_pointer: UnlockPointer::new(options, allowed),
+            typing: (allowed && !options.bench && settings.input_method).then(Typing::default),
         }
+    }
+    pub fn set_caret(&mut self, d: &Display, caret: Caret) -> bool {
+        self.typing.as_mut().is_some_and(|t| {
+            t.found(caret);
+            d.compose(&t.draft, t.place(d));
+            !t.draft.text.is_empty()
+        })
     }
     pub fn set_blocked(&mut self, kind: Option<BlockedKind>) -> bool {
         let next = kind.map(|kind| BlockedBanner {
@@ -440,6 +451,14 @@ impl Controls {
         if self.shortcuts.is_some() && !d.shares_shortcuts() {
             self.shortcuts = None;
         }
+        // An older host has no use for text, so keep the keys coming.
+        let listen = self.typing.is_some() && tx.takes_text();
+        if d.listening() != listen {
+            d.listen(listen);
+            if listen {
+                self.send(tx, Command::Caret)?;
+            }
+        }
         let mut change = if let Some(event) = event {
             self.handle(d, tx, event)?
         } else {
@@ -507,6 +526,13 @@ impl Controls {
         change: &mut Change,
     ) -> Result<()> {
         let flags = self.key_modifiers(&k);
+        let stroke = match &self.typing {
+            Some(t) if k.down && d.listening() => {
+                let composing = d.sees_used_keys() && !t.draft.text.is_empty();
+                stroke(k.key, flags, d.typed(), composing)
+            }
+            _ => Stroke::Key,
+        };
         if self.bar.app && k.down && k.key == SDLK_Q && flags & COMMAND != 0 {
             change.action = Some(Disconnect);
         } else if self.shortcut == Some(k.key) {
@@ -543,12 +569,32 @@ impl Controls {
             if !k.repeat {
                 tx.paste(None)?;
             }
+        } else if let Stroke::Text(text) = stroke {
+            tx.text(&text)?;
+        } else if stroke == Stroke::Taken {
+            // It comes back as text, if at all.
         } else if let Some(code) = mac_key(k.key) {
             if k.down && k.key == SDLK_V && flags & COMMAND != 0 {
                 // Paste and match style, among others.
                 tx.offer()?;
             }
             self.send(tx, Command::Key(code, k.down, k.repeat, flags))?;
+        }
+        Ok(())
+    }
+    fn compose(
+        &mut self,
+        d: &Display,
+        tx: &Sender,
+        text: String,
+        start: i32,
+        length: i32,
+    ) -> Result<()> {
+        if let Some(t) = &mut self.typing {
+            if t.compose(text, start, length) {
+                tx.send(Command::Caret)?;
+            }
+            d.compose(&t.draft, t.place(d));
         }
         Ok(())
     }
@@ -681,6 +727,10 @@ impl Controls {
         {
             if b.button == 1 {
                 self.dragging = b.down;
+                if let Some(t) = &mut self.typing {
+                    t.clicked(b.x, b.y);
+                    d.compose(&t.draft, t.place(d));
+                }
             }
             if !self.unlock_button(b.button, b.down, nx, ny) && self.allowed {
                 let m = self.modifiers();
@@ -745,6 +795,9 @@ impl Controls {
                     // Switching workspaces back and forth keeps Super down.
                     self.held_modifiers = unsafe { SDL_GetModState() };
                 }
+                if d.listening() {
+                    self.send(tx, Command::Caret)?;
+                }
                 change.repaint = true;
             }
             SDL_EVENT_WINDOW_MOUSE_LEAVE => {
@@ -766,6 +819,7 @@ impl Controls {
                     s.reset();
                 }
                 self.dragging = false;
+                self.compose(d, tx, String::new(), -1, 0)?;
                 self.local_buttons = 0;
                 if let Some(p) = &mut self.unlock_pointer {
                     p.release_all();
@@ -800,7 +854,25 @@ impl Controls {
                 tx.paste(Some(std::mem::take(&mut self.drops)))?;
             }
             SDL_EVENT_KEY_DOWN | SDL_EVENT_KEY_UP => {
-                self.on_key(d, tx, unsafe { e.key }, &mut change)?;
+                let mut k = unsafe { e.key };
+                let counts = match &mut self.typing {
+                    Some(t) if d.listening() => t.repeats(&mut k, d.next_press()),
+                    _ => true,
+                };
+                if counts {
+                    self.on_key(d, tx, k, &mut change)?;
+                } else if k.down {
+                    d.typed();
+                }
+            }
+            SDL_EVENT_TEXT_INPUT if self.typing.is_some() => {
+                tx.text(&unsafe { string(e.text.text) })?;
+            }
+            SDL_EVENT_TEXT_EDITING if self.typing.is_some() => {
+                let (text, start, length) =
+                    unsafe { (string(e.edit.text), e.edit.start, e.edit.length) };
+                self.compose(d, tx, text, start, length)?;
+                change.repaint = true;
             }
             SDL_EVENT_MOUSE_MOTION if !self.bench => {
                 self.on_motion(d, tx, unsafe { e.motion })?;
@@ -1070,6 +1142,80 @@ mod tests {
         expect("I 1 K 9 1 0 8\nI 1 K 9 0 0 8\nI 1 K 9 1 0 8")
     }
 
+    // SDL queues these the way it does with fcitx5 and with other layouts.
+    fn typing_becomes_keys_or_text(
+        d: &Display,
+        tx: &Sender,
+        expect: &mut impl FnMut(&str) -> Result<()>,
+    ) -> Result<()> {
+        let mut c = Controls::new(true, &Options::default(), false);
+        let key = |key, down| SDL_Event {
+            key: SDL_KeyboardEvent {
+                r#type: if down {
+                    SDL_EVENT_KEY_DOWN
+                } else {
+                    SDL_EVENT_KEY_UP
+                },
+                key,
+                down,
+                ..Default::default()
+            },
+        };
+        let text = |text: &'static std::ffi::CStr| SDL_Event {
+            text: SDL_TextInputEvent {
+                r#type: SDL_EVENT_TEXT_INPUT,
+                text: text.as_ptr(),
+                ..Default::default()
+            },
+        };
+        let editing = |text: &'static std::ffi::CStr, start| SDL_Event {
+            edit: SDL_TextEditingEvent {
+                r#type: SDL_EVENT_TEXT_EDITING,
+                text: text.as_ptr(),
+                start,
+                ..Default::default()
+            },
+        };
+        let queue = |mut e: SDL_Event| assert!(unsafe { SDL_PushEvent(&mut e) });
+        // An older host only knows keys.
+        c.dispatch(d, tx, None)?;
+        assert!(!d.listening());
+        tx.able(&crate::protocol::Abilities::parse("9.0.0 text"));
+        c.dispatch(d, tx, None)?;
+        assert!(d.listening());
+        expect("I 1 L")?;
+        for (pressed, typed) in [(SDLK_A, c"a"), (SDL_Keycode(0xfc), c"ü"), (SDLK_E, c"é")] {
+            queue(text(typed));
+            c.dispatch(d, tx, Some(key(pressed, true)))?;
+        }
+        expect("I 1 K 0 1 0 0\nI 1 T c3bc\nI 1 T c3a9")?;
+        // The first half of a compose sequence, then something composed.
+        c.dispatch(d, tx, Some(key(SDLK_APOSTROPHE, true)))?;
+        assert!(c.dispatch(d, tx, Some(editing(c"ab", 2)))?.repaint);
+        c.dispatch(d, tx, Some(editing(c"abc", 0)))?;
+        assert!(d.composing());
+        expect("I 1 L")?;
+        c.dispatch(d, tx, Some(text(c"對")))?;
+        c.dispatch(d, tx, Some(editing(c"", 0)))?;
+        assert!(!d.composing());
+        expect("I 1 T e5b08d")?;
+        // Leaving the window drops the rest.
+        c.dispatch(d, tx, Some(editing(c"ab", 2)))?;
+        c.handle(
+            d,
+            tx,
+            SDL_Event {
+                r#type: SDL_EVENT_WINDOW_FOCUS_LOST.0,
+            },
+        )?;
+        assert!(!d.composing());
+        expect("I 1 L\nI 1 R 0 0 0 0")?;
+        tx.able(&crate::protocol::Abilities::default());
+        c.dispatch(d, tx, None)?;
+        assert!(!d.listening());
+        Ok(())
+    }
+
     #[test]
     fn offscreen_session() -> Result<()> {
         // Never open a visible window or connect to a real user session in tests.
@@ -1166,6 +1312,7 @@ mod tests {
         };
         assert!(matches!(c.handle(&d, &tx, quit)?.action, Some(Disconnect)));
         super_is_shared(&d, &tx, &mut expect)?;
+        typing_becomes_keys_or_text(&d, &tx, &mut expect)?;
         // Exercise the whole SDL-to-wire path with compositor-only Ctrl.
         // Transfers are disabled here so V is a key, never a clipboard read.
         assert!(!tx.transfers());

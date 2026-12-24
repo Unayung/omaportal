@@ -47,6 +47,34 @@ int main(void) {
     assert(CGRectEqualToRect(groupCaptureRect(CGRectMake(38, 38, 912, 889), display),
                              CGRectMake(38, 38, 912, 889)));
 
+    // Carets as macOS 27 reports them. In a text view, first on its second line,
+    // then in an empty one. In a text area on a web page, with and without text.
+    CGRect none = CGRectMake(200, 1010, 0, 0);
+    CGRect lines = CGRectMake(200, 760, 640, 200), box = CGRectMake(208, 1040, 222, 45);
+    CGRect caret = caretBounds(CGRectMake(205, 760, 0, 17), CGRectMake(205, 743, 0, 17),
+                               CGRectMake(205, 760, 13.9, 17), lines);
+    assert(CGRectEqualToRect(caret, CGRectMake(205, 777, 0, 17)));
+    caret = caretBounds(CGRectMake(205, 743, 0, 17), CGRectMake(205, 743, 0, 17), CGRectNull, lines);
+    assert(CGRectEqualToRect(caret, CGRectMake(205, 760, 0, 17)));
+    CGRect web = CGRectMake(214, 1043, 2, 13);
+    assert(CGRectEqualToRect(caretBounds(web, web, none, box), web));
+    web = CGRectMake(235, 1043, 2, 12);
+    assert(CGRectEqualToRect(
+        caretBounds(web, CGRectMake(214, 1043, 2, 12), CGRectMake(214, 1043, 13, 12), box), web));
+
+    // Where the Mac types next, for a viewer that shows only this window.
+    CGRect shown = CGRectMake(100, 50, 1001, 501);
+    uint16_t at[4] = {0};
+    assert(pointerRect(CGRectMake(600, 300, 0, 20), shown, at));
+    assert(at[0] == 32767 && at[1] == 32767 && at[2] == 0 && at[3] == 2621);
+    assert(pointerRect(CGRectMake(1100, 550, 900, 900), shown, at));
+    assert(at[0] == 65535 && at[1] == 65535 && at[2] == 58981 && at[3] == 65535);
+    assert(pointerRect(CGRectMake(100, 50, 2, 0.001), shown, at) && at[3] == 1);
+    assert(!pointerRect(CGRectMake(99, 300, 2, 20), shown, at));
+    assert(!pointerRect(CGRectMake(600, 551, 2, 20), shown, at));
+    assert(!pointerRect(CGRectMake(600, 300, 2, 0), shown, at));
+    assert(!pointerRect(CGRectNull, shown, at));
+
     // Floating / modal-panel layer classification.
     assert(!companionIsFloatingLayer(kCGNormalWindowLevel));
     assert(companionIsFloatingLayer(kCGFloatingWindowLevel));

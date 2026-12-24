@@ -98,7 +98,8 @@ app open.
 In an app mirror, **Super** is the Mac's Command key: **Super+C**, **Super+T**
 or **Super+W** go to the app. Workspaces, launchers and media keys stay with
 Linux. [Shortcuts](docs/shortcuts.md) explains who gets what and how to
-change it.
+change it. Your Linux input method and keyboard layout
+[work too](docs/typing.md).
 
 | To do this | Use |
 | --- | --- |

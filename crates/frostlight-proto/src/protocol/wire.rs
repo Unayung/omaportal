@@ -26,6 +26,9 @@ pub const KEPT: [u8; 4] = *b"kpt2";
 pub const KEPT_TOO_LARGE: u8 = 1;
 /// Something on the Mac pastes the clipboard Linux offered.
 pub const WANTED: [u8; 4] = *b"ask2";
+/// Where the Mac types next: x, y, width and height as big-endian u16 in the
+/// units of a pointer move. All zero if the app doesn't say.
+pub const CARET: [u8; 4] = *b"car2";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Header {

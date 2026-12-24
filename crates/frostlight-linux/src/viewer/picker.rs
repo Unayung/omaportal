@@ -1,6 +1,7 @@
 use super::{
     apps::Window,
     display::{Sdl, error},
+    fonts::family,
     keys::Rect,
     overlay::{canvas, rounded},
 };
@@ -31,7 +32,7 @@ fn matches(windows: &[Window], query: &str) -> Vec<usize> {
 
 fn label(c: &Context, x: f64, y: f64, size: f64, text: &str, bold: bool) -> Result<()> {
     c.select_font_face(
-        "sans",
+        &family(text),
         FontSlant::Normal,
         if bold {
             FontWeight::Bold
