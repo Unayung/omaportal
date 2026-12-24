@@ -21,6 +21,8 @@ static bool encodesHEVC;
 static int swallowed;
 static int currentMbps, ceilingMbps;
 static _Atomic int outstanding;
+// How many of the last pictures in a row were tiny.
+static _Atomic int tiny;
 static _Atomic int64_t sentPTS, burstStartPTS;
 static _Atomic size_t burstBytes;
 
@@ -128,6 +130,7 @@ static void encoded(void *ctx __unused, void *ref __unused, OSStatus status,
         CMTime pts = CMSampleBufferGetPresentationTimeStamp(sample);
         int64_t us = CMTimeConvertScale(pts, 1000000, 0).value;
         frostlightMedia(packet.bytes, packet.length, us, (uintptr_t)ref, false);
+        tiny = packet.length < 512 + (size_t)encodedWidth * encodedHeight / 1024 ? tiny + 1 : 0;
         sentPTS = us;
         if (us >= burstStartPTS && packet.length > burstBytes)
             burstBytes = packet.length;
@@ -336,6 +339,12 @@ static void encodeImage(CVPixelBufferRef image, CMTime pts, uint64_t geometry) {
         fail([NSString stringWithFormat:@"The video encoder refuses a picture with error %d", err]);
 }
 
+// A picture in HEVC gets better every time it comes again, until there is
+// hardly anything to add. A new encoder sometimes takes a break before.
+static bool perfect(void) {
+    return encodesHEVC && tiny > 1 && sentPTS >= CMTimeConvertScale(lastPTS, 1000000, 0).value;
+}
+
 static void refine(uint64_t version, int remaining, int64_t originalPTS) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), encodeQueue, ^{
         if (version != generation)
@@ -345,11 +354,13 @@ static void refine(uint64_t version, int remaining, int64_t originalPTS) {
         @synchronized(encodeQueue) {
             busy = pending != NULL;
         }
-        bool ready = !busy && !outstanding && !dispatch_semaphore_wait(slots, DISPATCH_TIME_NOW);
         // Zero requests the first native submission. A positive timestamp
         // waits for actual encoder output, since VT can drop a submission.
         bool filtered = originalPTS == 0 || (originalPTS > 0 && sentPTS < originalPTS);
-        Refinement action = refineAction(busy, ready, filtered);
+        if (!filtered && perfect())
+            busy = true;
+        bool ready = !busy && !outstanding && !dispatch_semaphore_wait(slots, DISPATCH_TIME_NOW);
+        Refinement action = refineAction(busy, ready, filtered || encodesHEVC);
         if (action == RetryOriginal) {
             refine(version, remaining, originalPTS);
             return;
@@ -371,6 +382,14 @@ static void refine(uint64_t version, int remaining, int64_t originalPTS) {
         CVPixelBufferRelease(still);
         still = NULL;
     });
+}
+
+// Holds on to a picture, to send it again while no other one follows.
+static void refineLater(CVPixelBufferRef image, uint64_t geometry, bool filtered) {
+    CVPixelBufferRelease(still);
+    still = CVPixelBufferRetain(image);
+    stillGeometry = geometry;
+    refine(++generation, encodesHEVC ? 10 : filtered ? 3 : 4, filtered ? 0 : -1);
 }
 
 // ScreenCaptureKit has the first picture sooner than the viewer can say which
@@ -404,6 +423,7 @@ static void resendOpening(void) {
         dispatch_semaphore_wait(slots, DISPATCH_TIME_FOREVER);
         setupEncoder(encodedWidth, encodedHeight);
         encodeImage(opening, CMClockGetTime(CMClockGetHostTimeClock()), openingGeometry);
+        refineLater(opening, openingGeometry, false);
     }
     settle();
 }
@@ -496,11 +516,9 @@ static void submit(SCStream *source, CMSampleBufferRef sample) {
         CVPixelBufferRef filtered = filteredImage(copy ?: image, filterLevel);
         encodeImage(filtered ?: copy ?: image, pts, geometry);
         keepOpening(copy ?: image, geometry);
-        if (moving) {
-            still = CVPixelBufferRetain(copy ?: image);
-            stillGeometry = geometry;
-            refine(generation, filtered ? 3 : 4, filtered ? 0 : -1);
-        }
+        // The low-latency H.264 encoder has plenty of bits for a single change.
+        if (moving || encodesHEVC)
+            refineLater(copy ?: image, geometry, filtered != NULL);
         CVPixelBufferRelease(filtered);
         CVPixelBufferRelease(copy);
         CFRelease(next);

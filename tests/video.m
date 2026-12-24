@@ -23,7 +23,7 @@ void fail(NSString *message) {
 
 void frostlightExit(int32_t code) { exit(code ?: 1); }
 
-uint64_t frostlightGeometry(void) { return 0; }
+uint64_t frostlightGeometry(void) { return 7; }
 
 void mainFrameAcknowledged(void) {}
 
@@ -50,8 +50,33 @@ bool prepareAudio(void) { return false; }
 void captureAudio(CMSampleBufferRef sample) { (void)sample; }
 
 // Red rises to the right and falls again, and blue does so downwards. Noise
-// is as hard to compress as a video.
+// is as hard to compress as a video. Print is about as hard as text.
 static uint8_t wave(int n) { return n % 64 < 32 ? 40 + n % 64 * 5 : 40 + (63 - n % 64) * 5; }
+
+static void print(uint8_t *row, int w, int y, unsigned seed) {
+    memset(row, 255, 4 * w);
+    for (int x = 8; y % 18 < 11 && x + 8 < w; x += 9) {
+        unsigned letter = (x * 31 + y / 18 * 131 + seed) * 2654435761u;
+        unsigned dots = (letter >> 9 | 1) * 1664525u >> (y % 18 + 3);
+        for (int i = 0; letter % 7 && i < 7; i++)
+            if (dots >> i & 1)
+                memset(row + 4 * (x + i), 30, 3);
+    }
+}
+
+static CVPixelBufferRef page(int w, int h, unsigned seed) {
+    CVPixelBufferPoolRef pool = NULL;
+    CVPixelBufferRef image = NULL;
+    assert(!createPixelPool(w, h, kCVPixelFormatType_32BGRA, &pool));
+    assert(!CVPixelBufferPoolCreatePixelBuffer(NULL, pool, &image));
+    assert(!CVPixelBufferLockBaseAddress(image, 0));
+    for (int y = 0; y < h; y++)
+        print((uint8_t *)CVPixelBufferGetBaseAddress(image) + y * CVPixelBufferGetBytesPerRow(image), w,
+              y, seed);
+    CVPixelBufferUnlockBaseAddress(image, 0);
+    CVPixelBufferPoolRelease(pool);
+    return image;
+}
 
 static CVPixelBufferRef paint(int w, int h, bool noise) {
     CVPixelBufferPoolRef pool = NULL;
@@ -145,9 +170,104 @@ static void check(int picture, int w, int h, int outW, int outH) {
     }
 }
 
+// Shows the packets like a viewer. Only what follows a keyframe makes sense.
+static CVPixelBufferRef shown;
+
+static void show(void *ctx, void *ref, OSStatus status, VTDecodeInfoFlags flags, CVImageBufferRef image,
+                 CMTime pts, CMTime duration) {
+    (void)ctx, (void)ref, (void)flags, (void)pts, (void)duration;
+    assert(!status && image);
+    CVPixelBufferRelease(shown);
+    shown = (CVPixelBufferRef)CVPixelBufferRetain(image);
+}
+
+static void decode(NSData *data, bool hevc) {
+    static VTDecompressionSessionRef decoder;
+    static CMFormatDescriptionRef format;
+    NSMutableData *units = [data mutableCopy];
+    uint8_t *p = units.mutableBytes;
+    size_t length = units.length, picture = 0;
+    bool key = hevc ? (p[4] >> 1 & 63) == 32 : (p[4] & 31) == 7;
+    // Sizes instead of start codes, and no parameter sets.
+    for (size_t at = 0, next; at < length; at = next) {
+        for (next = at + 4; next < length && (next + 4 > length || memcmp(p + next, "\0\0\0\1", 4));
+             next++)
+            ;
+        int type = hevc ? p[at + 4] >> 1 & 63 : p[at + 4] & 31;
+        if (hevc ? type >= 32 && type <= 34 : type == 7 || type == 8)
+            picture = next;
+        uint32_t size = htonl(next - at - 4);
+        memcpy(p + at, &size, 4);
+    }
+    if (key) {
+        if (decoder) {
+            VTDecompressionSessionInvalidate(decoder);
+            CFRelease(decoder);
+            CFRelease(format);
+        }
+        format = describe(data, hevc);
+        NSDictionary *output =
+            @{(__bridge id)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA)};
+        VTDecompressionOutputCallbackRecord callback = {show, NULL};
+        assert(!VTDecompressionSessionCreate(NULL, format, NULL, (__bridge CFDictionaryRef)output,
+                                             &callback, &decoder));
+    }
+    CMBlockBufferRef block = NULL;
+    CMSampleBufferRef sample = NULL;
+    size_t size = length - picture;
+    assert(!CMBlockBufferCreateWithMemoryBlock(NULL, NULL, size, NULL, NULL, 0, size,
+                                               kCMBlockBufferAssureMemoryNowFlag, &block));
+    assert(!CMBlockBufferReplaceDataBytes(p + picture, block, 0, size));
+    assert(!CMSampleBufferCreateReady(NULL, block, format, 1, 0, NULL, 1, &size, &sample));
+    assert(!VTDecompressionSessionDecodeFrame(decoder, sample, 0, NULL, NULL));
+    CFRelease(sample);
+    CFRelease(block);
+}
+
+// How close the brightness comes to the original, in decibels.
+static double likeness(CVPixelBufferRef image) {
+    double sum = 0;
+    size_t w = CVPixelBufferGetWidth(image), h = CVPixelBufferGetHeight(image);
+    CVPixelBufferLockBaseAddress(image, kCVPixelBufferLock_ReadOnly);
+    CVPixelBufferLockBaseAddress(shown, kCVPixelBufferLock_ReadOnly);
+    const uint8_t *a = CVPixelBufferGetBaseAddress(image), *b = CVPixelBufferGetBaseAddress(shown);
+    for (size_t y = 0; y < h; y++)
+        for (size_t x = 0; x < w; x++) {
+            double d = a[y * CVPixelBufferGetBytesPerRow(image) + 4 * x + 1] -
+                       b[y * CVPixelBufferGetBytesPerRow(shown) + 4 * x + 1];
+            sum += d * d;
+        }
+    CVPixelBufferUnlockBaseAddress(image, kCVPixelBufferLock_ReadOnly);
+    CVPixelBufferUnlockBaseAddress(shown, kCVPixelBufferLock_ReadOnly);
+    return 10 * log10(255. * 255. * w * h / MAX(sum, 1));
+}
+
+// How many pictures come after one change, until there are no more.
+static int arrivals(void) {
+    int count = 0;
+    while (!dispatch_semaphore_wait(arrived, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 4))) {
+        count++;
+        decode(packet, encodesHEVC);
+        acknowledgeFrame(1000, 1000, 0, 1000);
+    }
+    return count;
+}
+
+static int change(CVPixelBufferRef image) {
+    CMSampleTimingInfo timing = {kCMTimeInvalid, CMClockGetTime(CMClockGetHostTimeClock()),
+                                 kCMTimeInvalid};
+    CMVideoFormatDescriptionRef format = NULL;
+    CMSampleBufferRef sample = NULL;
+    assert(!CMVideoFormatDescriptionCreateForImageBuffer(NULL, image, &format));
+    assert(!CMSampleBufferCreateReadyWithImageBuffer(NULL, image, format, &timing, &sample));
+    submit(nil, sample);
+    CFRelease(sample);
+    CFRelease(format);
+    return arrivals();
+}
+
 // The viewer's request comes after the first picture of a still window.
 static void checkOpening(void) {
-    encodeQueue = dispatch_queue_create("encoder", DISPATCH_QUEUE_SERIAL);
     CMTime now = CMClockGetTime(CMClockGetHostTimeClock());
     CFRelease(describe(encode(PICTURE_H264, 640, 400, false, now), false));
     CVPixelBufferRef image = paint(640, 400, false);
@@ -156,15 +276,34 @@ static void checkOpening(void) {
     });
     CVPixelBufferRelease(image);
     selectPicture(PICTURE_HEVC);
-    assert(!dispatch_semaphore_wait(arrived, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)));
-    CFRelease(describe(packet, true));
-    acknowledgeFrame(1000, 1000, 0, 1000);
+    assert(arrivals() > 1 && shown);
     // Only then, and only once.
     selectPicture(PICTURE_H264);
     dispatch_sync(encodeQueue, ^{
         assert(settled && !opening);
     });
     assert(dispatch_semaphore_wait(arrived, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 5)));
+}
+
+// ScreenCaptureKit has nothing to say about a window that keeps still. Its text
+// must be as clear as can be anyway, and then it is quiet.
+static void checkStill(void) {
+    for (int picture = PICTURE_H264; picture <= PICTURE_HEVC_444; picture++)
+        for (int w = 320; w <= 1280; w *= 2)
+            for (int i = 0; i < 2; i++)
+                @autoreleasepool {
+                    wantedPicture = picture;
+                    publishMapping(nil, w, w / 8 * 5);
+                    CVPixelBufferRef image = page(w, w / 8 * 5, i);
+                    int count = change(image);
+                    double like = likeness(image);
+                    CVPixelBufferRelease(image);
+                    if (picture == PICTURE_H264 ? count != 1 : count > 11 || like < 39) {
+                        printf("%d pictures of kind %d, %d wide, with %.1f dB\n", count, picture, w,
+                               like);
+                        exit(1);
+                    }
+                }
 }
 
 // Two seconds of a video for a fast network, and two for a slow one.
@@ -214,8 +353,10 @@ int main(void) {
             bool scaled = picture == PICTURE_H264;
             check(picture, 3840, 2560, scaled ? 3760 : 3840, scaled ? 2496 : 2560);
         }
-        checkRate();
+        encodeQueue = dispatch_queue_create("encoder", DISPATCH_QUEUE_SERIAL);
         checkOpening();
+        checkStill();
+        checkRate();
         // To save bits it may skip pictures, but never the first one.
         for (int i = 0; i < 100; i++)
             encoded(NULL, NULL, 0, 0, NULL);

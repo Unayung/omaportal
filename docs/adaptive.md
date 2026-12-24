@@ -38,6 +38,10 @@ The host compares frame sizes with 80 ms of the requested bitrate, with a 48 kB 
 
 VideoToolbox scales moving images to half or quarter size on each axis, then back to the original dimensions before encoding. This trades fine motion detail for smaller bursts. It keeps the same stream, keyframe policy, aspect, logical and encoded dimensions, geometry stamps and pointer mapping. The workspace uses an intermediate surface and a pool of full-size outputs. A transfer failure falls back to the original. Six consecutive healthy windows restore one step when mean ACK is under 80 ms, typical payload below half threshold and there is no congestion or excess byte pressure.
 
-Live capture checks for adjacent source timestamps under 50 ms apart before coalescing. Sparse changes bypass the filter. After filtered motion the host retains one original and retries on a 50 ms timer until encoder output reaches the first native refresh timestamp. This also covers a dropped submission. It never waits for a slot on that timer. A pending sample cancels the retry and a newer generation invalidates old timers. Three further opportunistic refinements may follow. The synthetic pattern keeps moving and uses wall-clock ticks throughout.
+Live capture checks for adjacent source timestamps under 50 ms apart before coalescing. Sparse changes bypass the filter. After filtered motion the host retains one original and retries on a 50 ms timer until encoder output reaches the first native refresh timestamp. This also covers a dropped submission. It never waits for a slot on that timer. A pending sample cancels the retry and a newer generation invalidates old timers. Three further opportunistic refinements may follow.
+
+HEVC spends few bits on the first picture after a change, and no other one comes from a window that keeps still. So the host sends each last picture again, every 50 ms at most and only once the viewer has shown the previous one. It stops when two pictures in a row take less than 512 bytes each and one more for every 1024 pixels, or after ten. A page of text gets as clear as with H.264 or clearer after three to six pictures. A letter that is typed on it mostly takes a single one.
+
+The synthetic pattern keeps moving and uses wall-clock ticks throughout.
 
 See the [transport decision](protocol-assessment.md) for startup and audio limitations.
