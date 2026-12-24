@@ -1,4 +1,5 @@
 #import "Host.h"
+#import "Silence.h"
 #import "WindowGeometry.h"
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #include <libproc.h>
@@ -47,6 +48,7 @@ static NSMutableDictionary<NSNumber *, NSNumber *> *appearedAt;
 static NSMutableSet<NSNumber *> *spawnedChildren;
 static NSMutableSet<NSNumber *> *unshareable;
 static atomic_uint_least64_t lastPressNs, lastReleaseNs;
+static Silence silence;
 
 static uint64_t monotonicNs(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
 static double monotonicSeconds(void) { return (double)monotonicNs() * 1e-9; }
@@ -137,9 +139,28 @@ static void refreshWindowsAsync(void) {
     });
 }
 
+// Seconds for one answer of an app: usually, while a click waits, and in passing.
+static const float Patience = 1, ClickPatience = 0.5, GlancePatience = 0.05;
+
+// For all elements that have no limit of their own. macOS would allow six
+// seconds, but a stream ends after five without acknowledgments.
+static void limitAnswers(float seconds) {
+    AXUIElementRef system = AXUIElementCreateSystemWide();
+    AXUIElementSetMessagingTimeout(system, seconds);
+    CFRelease(system);
+}
+
+static AXError heed(AXError error) {
+    if (error == kAXErrorCannotComplete)
+        unanswered(&silence, monotonicSeconds());
+    return error;
+}
+
+static bool isQuiet(void) { return quiet(&silence, monotonicSeconds()); }
+
 static id attribute(AXUIElementRef element, CFStringRef key) {
     CFTypeRef value = NULL;
-    if (!element || AXUIElementCopyAttributeValue(element, key, &value) != kAXErrorSuccess)
+    if (!element || heed(AXUIElementCopyAttributeValue(element, key, &value)) != kAXErrorSuccess)
         return nil;
     return CFBridgingRelease(value);
 }
@@ -152,31 +173,52 @@ static bool unpack(id value, AXValueType type, void *data) {
 
 static CGWindowID identifier(AXUIElementRef element) {
     CGWindowID wid = 0;
-    if (!element || !_AXUIElementGetWindow || _AXUIElementGetWindow(element, &wid) != kAXErrorSuccess)
+    if (!element || !_AXUIElementGetWindow ||
+        heed(_AXUIElementGetWindow(element, &wid)) != kAXErrorSuccess)
         return 0;
     return wid;
 }
 
-static void attachInput(void) {
-    mirror.app = AXUIElementCreateApplication(owner.processIdentifier);
-    AXUIElementSetMessagingTimeout(mirror.app, 0.2);
+static AXUIElementRef findWindow(void) {
     for (id candidate in attribute(mirror.app, kAXWindowsAttribute)) {
         AXUIElementRef element = (__bridge AXUIElementRef)candidate;
-        if (identifier(element) == mirror.selected) {
-            mirror.window = (AXUIElementRef)CFRetain(element);
-            return;
-        }
+        if (identifier(element) == mirror.selected)
+            return CFRetain(element);
     }
     // Floating panels (e.g. QLPreviewPanel) can be omitted from AXWindows.
     for (id key in @[ (__bridge id)kAXFocusedWindowAttribute,
                       (__bridge id)kAXMainWindowAttribute ]) {
         id candidate = attribute(mirror.app, (__bridge CFStringRef)key);
         AXUIElementRef element = (__bridge AXUIElementRef)candidate;
-        if (identifier(element) == mirror.selected) {
-            mirror.window = (AXUIElementRef)CFRetain(element);
-            return;
-        }
+        if (identifier(element) == mirror.selected)
+            return CFRetain(element);
     }
+    return NULL;
+}
+
+static void attachInput(void) {
+    mirror.app = AXUIElementCreateApplication(owner.processIdentifier);
+    AXUIElementSetMessagingTimeout(mirror.app, 0.2);
+    // Without the window, the whole session has no input. So give a busy app
+    // two seconds. Those that never answer say so at once.
+    double start = monotonicSeconds(), now = start, asked;
+    do {
+        asked = now;
+        answered(&silence);
+        mirror.window = findWindow();
+        now = monotonicSeconds();
+    } while (!mirror.window && quiet(&silence, now) && now - asked > 0.1 && now - start < 2);
+}
+
+// The window with the keyboard, or nil. False if the app doesn't say.
+static bool askKeyWindow(id *window) {
+    CFTypeRef value = NULL;
+    if (isQuiet() || heed(AXUIElementCopyAttributeValue(mirror.app, kAXFocusedWindowAttribute,
+                                                        &value)) == kAXErrorCannotComplete)
+        return false;
+    answered(&silence);
+    *window = CFBridgingRelease(value);
+    return true;
 }
 
 static bool included(AXUIElementRef element) {
@@ -194,14 +236,18 @@ static bool included(AXUIElementRef element) {
 }
 
 static bool acceptsKeys(void) {
-    // An app that waits for the Linux clipboard can't say, but it can't change
-    // that either.
+    // A busy app can't say, but it can't change that either. One that waits for
+    // the Linux clipboard isn't even asked.
     static _Atomic(bool) before;
     if (!mirror.window || owner.terminated)
         return false;
-    if (linuxWanted())
-        return before;
-    return before = included((__bridge AXUIElementRef)attribute(mirror.app, kAXFocusedWindowAttribute));
+    id window = nil;
+    if (!linuxWanted() && askKeyWindow(&window)) {
+        bool now = included((__bridge AXUIElementRef)window);
+        if (now || !isQuiet())
+            before = now;
+    }
+    return before;
 }
 
 static bool focused(void) { return owner.active && acceptsKeys(); }
@@ -225,22 +271,20 @@ bool openedByMirror(int32_t pid) {
     return app && proc_pidpath(pid, path, sizeof path) > 0 && [@(path) hasPrefix:app];
 }
 
-// Seconds for an app to say what is at a point: while a click waits, and in
-// passing.
-static const float ClickPatience = 0.5, GlancePatience = 0.05;
-
 static AXUIElementRef elementAtPoint(CGPoint point, float patience) {
-    // On this element, a limit goes for all others, too. So take turns, and
-    // leave the usual one behind.
+    // This question has no other limit than the one for all of them. So take
+    // turns, and leave the usual one behind.
     static os_unfair_lock turn = OS_UNFAIR_LOCK_INIT;
     os_unfair_lock_lock(&turn);
-    AXUIElementRef system = AXUIElementCreateSystemWide();
-    AXUIElementSetMessagingTimeout(system, patience);
-    AXUIElementRef hit = NULL;
+    limitAnswers(patience);
+    AXUIElementRef system = AXUIElementCreateSystemWide(), hit = NULL;
     AXError err = AXUIElementCopyElementAtPosition(system, point.x, point.y, &hit);
-    AXUIElementSetMessagingTimeout(system, 0);
     CFRelease(system);
+    limitAnswers(Patience);
     os_unfair_lock_unlock(&turn);
+    // Many need longer than a glance.
+    if (patience >= ClickPatience)
+        heed(err);
     return err == kAXErrorSuccess ? hit : NULL;
 }
 
@@ -259,10 +303,9 @@ static bool candidateAdmittable(CGWindowID wid, int *layerOut, NSString **titleO
 static void reportFocusBlocked(void) {
     if (!owner || owner.terminated)
         return;
-    if (owner.active && mirror.app) {
-        AXUIElementRef key =
-            (__bridge AXUIElementRef)attribute(mirror.app, kAXFocusedWindowAttribute);
-        CGWindowID wid = identifier(key);
+    id key = nil;
+    if (owner.active && mirror.app && askKeyWindow(&key)) {
+        CGWindowID wid = identifier((__bridge AXUIElementRef)key);
         if (candidateAdmittable(wid, NULL, NULL)) {
             publishBlocked(1, wid, false);
             return;
@@ -296,15 +339,18 @@ static void reportHitBlocked(AXUIElementRef element) {
 }
 
 // The AppKit thread may be waiting for the Linux clipboard, which only this
-// thread can bring. Then it does the work later, and nobody waits for that.
-static bool onMain(dispatch_block_t work) {
+// thread can bring. Then it does the work later, and nobody waits for that. The
+// last work of a session has no later, so there the clipboard has to give way.
+static bool onMain(bool last, dispatch_block_t work) {
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     dispatch_async(dispatch_get_main_queue(), ^{
         work();
         dispatch_semaphore_signal(done);
     });
     while (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_MSEC)))
-        if (linuxWanted())
+        if (last)
+            refuseClipboard();
+        else if (linuxWanted())
             return false;
     return true;
 }
@@ -312,7 +358,11 @@ static bool onMain(dispatch_block_t work) {
 void focusWindow(void) {
     if (!mirror.window)
         return;
-    bool raised = onMain(^{
+    // An app that hangs doesn't come forward. Trying would only hold up the rest.
+    id key = nil;
+    if (hangs(&silence, monotonicSeconds()) && !askKeyWindow(&key))
+        return publishBlocked(2, 0, false);
+    bool raised = onMain(false, ^{
         if (owner.terminated || identifier(mirror.window) != mirror.selected)
             return;
         [owner activateWithOptions:0];
@@ -358,7 +408,7 @@ void admitBlockedWindow(void) {
 void closeWindow(void) {
     if (!mirror.window || mirror.layer <= 0)
         return;
-    onMain(^{
+    onMain(true, ^{
         if (owner.terminated || identifier(mirror.window) != mirror.selected)
             return;
         id closeBtn = attribute(mirror.window, kAXCloseButtonAttribute);
@@ -490,7 +540,7 @@ static bool bringHome(void) {
     AXUIElementSetMessagingTimeout(mirror.window, 0.5);
     if (!windowFrame(&current) || [attribute(mirror.window, CFSTR("AXFullScreen")) boolValue]) {
         // The next session may have more luck.
-        leaveNote(place.placed.size);
+        leaveNote(server.size);
         return false;
     }
     bool staged = place.stage && CGRectIntersectsRect(server, CGDisplayBounds(place.stage));
@@ -681,8 +731,14 @@ bool deliverInput(CGEventRef event, uint8_t kind, bool down) {
             return false;
         }
     }
+    // A wheel turns on and on. There is no point in asking a busy app each time.
+    if (kind == 'W' && isQuiet())
+        return false;
     if ((kind == 'B' && down) || kind == 'W') {
-        AXUIElementRef element = elementAtPoint(CGEventGetLocation(event), ClickPatience);
+        float patience = hangs(&silence, monotonicSeconds()) ? GlancePatience : ClickPatience;
+        AXUIElementRef element = elementAtPoint(CGEventGetLocation(event), patience);
+        if (element)
+            AXUIElementSetMessagingTimeout(element, ClickPatience);
         bool hit = included(element) ||
                    included((__bridge AXUIElementRef)attribute(element, kAXWindowAttribute)) ||
                    included((__bridge AXUIElementRef)attribute(element, kAXTopLevelUIElementAttribute));
@@ -773,28 +829,34 @@ static NSArray<NSDictionary *> *scanOwnerWindowsAbove(BOOL recordAppeared, doubl
 // viewer windows for floating panels (layer 3..100) and remote-triggered child
 // windows (layer 0) via the pure `classifyCompanion` policy.
 static NSDictionary<NSNumber *, NSValue *> *companions(CGRect parent) {
+    static NSDictionary *latest;
     if (!mirror.window || owner.terminated) {
         mirror.wasFocused = false;
         mirror.modal = 0;
-        return @{};
+        return latest = @{};
     }
     double now = monotonicSeconds();
     NSArray<NSDictionary *> *above = scanOwnerWindowsAbove(owner.active, now);
     if (!owner.active) {
         mirror.wasFocused = false;
         mirror.modal = 0;
-        return @{};
+        return latest = @{};
     }
-    AXUIElementRef key = (__bridge AXUIElementRef)attribute(mirror.app, kAXFocusedWindowAttribute);
+    id window = nil;
+    bool said = askKeyWindow(&window);
+    AXUIElementRef key = (__bridge AXUIElementRef)window;
     CGWindowID focusedWid = identifier(key);
-    if (focusedWid == mirror.selected) {
+    bool modal = focusedWid && focusedWid != mirror.selected && mirror.wasFocused &&
+                 ([attribute(key, kAXModalAttribute) boolValue] ||
+                  [attribute(key, kAXRoleAttribute) isEqual:@"AXSheet"] ||
+                  [attribute(key, kAXSubroleAttribute) isEqual:@"AXDialog"]);
+    // Many apps are busy when they open a dialog. It must not get lost.
+    if (!said || isQuiet())
+        return latest ?: @{};
+    if (focusedWid == mirror.selected)
         mirror.modal = 0;
-    } else if (focusedWid && mirror.wasFocused &&
-               ([attribute(key, kAXModalAttribute) boolValue] ||
-                [attribute(key, kAXRoleAttribute) isEqual:@"AXSheet"] ||
-                [attribute(key, kAXSubroleAttribute) isEqual:@"AXDialog"])) {
+    else if (modal)
         mirror.modal = focusedWid;
-    }
 
     double lastPress = (double)atomic_load(&lastPressNs) * 1e-9;
     double lastRelease = (double)atomic_load(&lastReleaseNs) * 1e-9;
@@ -833,7 +895,7 @@ static NSDictionary<NSNumber *, NSValue *> *companions(CGRect parent) {
     }
     mirror.wasFocused = (focusedWid == mirror.selected) ||
                         (mirror.modal != 0 && focusedWid == mirror.modal);
-    return mirror.wasFocused ? result : @{};
+    return latest = mirror.wasFocused ? result : @{};
 }
 
 static void setGeometry(CGRect rect, SCContentFilter *filter) {
@@ -1030,6 +1092,7 @@ void startWindow(SCWindow *target, int rate, bool allowed) {
     spawnedChildren = [NSMutableSet set];
     unshareable = [NSMutableSet set];
     scanOwnerWindowsAbove(NO, monotonicSeconds());
+    limitAnswers(Patience);
     if (allowed) {
         attachInput();
         stageWindowIfEligible();

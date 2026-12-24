@@ -14,7 +14,10 @@ use std::{
     net::Shutdown,
     os::unix::net::{UnixListener, UnixStream},
     process,
-    sync::{Mutex, OnceLock, TryLockError},
+    sync::{
+        Mutex, OnceLock, TryLockError,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -264,16 +267,21 @@ struct Input {
 struct Hands {
     post: Box<dyn Fn(u8, i32, i32, i32, i32) -> bool + Send + Sync>,
     input: Mutex<Option<Input>>,
+    // What the reader still has to do must not hold up the end.
+    over: AtomicBool,
 }
 static HANDS: OnceLock<Hands> = OnceLock::new();
 impl Hands {
     fn apply(&self, cmd: Command) {
-        if let Some(input) = &mut *self.input.lock().unwrap() {
+        if !self.over.load(Ordering::Acquire)
+            && let Some(input) = &mut *self.input.lock().unwrap()
+        {
             input.apply(cmd, &self.post);
         }
     }
     /// Lets go of everything, for good. An app that hangs may keep the reader.
     fn release(&self, patience: Duration) {
+        self.over.store(true, Ordering::Release);
         let until = Instant::now() + patience;
         loop {
             match self.input.try_lock() {
@@ -363,6 +371,7 @@ extern "C" fn frostlightRead(screen: u32, allowed: bool) {
             window: screen == 0,
             ..Input::default()
         })),
+        over: AtomicBool::new(false),
     });
     let mut clipboard = false;
     let mut buf = String::new();
@@ -757,6 +766,7 @@ mod tests {
                 true
             }),
             input: Mutex::new(Some(Input::default())),
+            over: AtomicBool::new(false),
         };
         let press = Command::Key(55, true, false, 0);
         hands.apply(press);
@@ -773,6 +783,35 @@ mod tests {
             events.lock().unwrap()[1..],
             [(b'K', 55, 0, 0), (b'W', 0, 0, Phase::Rests as i32)]
         );
+    }
+
+    #[test]
+    fn what_waits_does_not_hold_up_the_end() {
+        let released = std::sync::Arc::new(AtomicBool::new(false));
+        let last = released.clone();
+        let hands = Hands {
+            post: Box::new(move |_, _, down, _, _| {
+                last.store(down == 0, Ordering::Relaxed);
+                // Every key takes its time in an app that hangs.
+                thread::sleep(Duration::from_millis(20));
+                true
+            }),
+            input: Mutex::new(Some(Input::default())),
+            over: AtomicBool::new(false),
+        };
+        let (began, begins) = std::sync::mpsc::channel();
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                for _ in 0..50 {
+                    hands.apply(Command::Key(55, true, false, 0));
+                    let _ = began.send(());
+                }
+            });
+            begins.recv().unwrap();
+            hands.release(Duration::from_millis(200));
+            assert!(released.load(Ordering::Relaxed));
+        });
+        assert!(released.load(Ordering::Relaxed));
     }
 
     #[test]

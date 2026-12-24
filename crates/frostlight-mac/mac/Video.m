@@ -23,6 +23,8 @@ static int currentMbps, ceilingMbps;
 static _Atomic int outstanding;
 // How many of the last pictures in a row were tiny.
 static _Atomic int tiny;
+// The bytes of about one second. They count less the older they are.
+static _Atomic double spent;
 static _Atomic int64_t sentPTS, burstStartPTS;
 static _Atomic size_t burstBytes;
 
@@ -63,6 +65,9 @@ static void updateRate(void) {
     if (!VTSessionSetProperties(encoder, (__bridge CFDictionaryRef)bitrate(mbps)))
         currentMbps = mbps;
 }
+
+// A picture without anything new takes about a third of that.
+static size_t tinySize(void) { return 512 + (size_t)encodedWidth * encodedHeight / 1024; }
 
 static NSData *annexB(CMSampleBufferRef sample) {
     NSMutableData *packet = [NSMutableData data];
@@ -130,7 +135,9 @@ static void encoded(void *ctx __unused, void *ref __unused, OSStatus status,
         CMTime pts = CMSampleBufferGetPresentationTimeStamp(sample);
         int64_t us = CMTimeConvertScale(pts, 1000000, 0).value;
         frostlightMedia(packet.bytes, packet.length, us, (uintptr_t)ref, false);
-        tiny = packet.length < 512 + (size_t)encodedWidth * encodedHeight / 1024 ? tiny + 1 : 0;
+        // Pictures can take longer than the encoder expects. It keeps to its time.
+        spent = spent * exp((sentPTS - us) * 1e-6) + packet.length;
+        tiny = packet.length < tinySize() ? tiny + 1 : 0;
         sentPTS = us;
         if (us >= burstStartPTS && packet.length > burstBytes)
             burstBytes = packet.length;
@@ -340,10 +347,19 @@ static void encodeImage(CVPixelBufferRef image, CMTime pts, uint64_t geometry) {
 }
 
 // A picture in HEVC gets better every time it comes again, until there is
-// hardly anything to add. A new encoder sometimes takes a break before.
-static bool perfect(void) {
-    return encodesHEVC && tiny > 1 && sentPTS >= CMTimeConvertScale(lastPTS, 1000000, 0).value;
+// hardly anything to add. But the encoder also takes a break after more than it
+// has for one picture, and then text may be far from clear. So go on as long as
+// it uses much of the bandwidth. For a photo that never ends, but takes less.
+static bool perfect(int times) {
+    double second = currentMbps * 125000., share = MIN(0.35, 0.1 + times / 200.);
+    bool complete = tiny > 1 && spent < MAX(second / 60, 5. * tinySize());
+    bool enough = times >= 10 && spent < MAX(second * share, MAX(50000, 10. * tinySize()));
+    return encodesHEVC && (complete || enough) &&
+           sentPTS >= CMTimeConvertScale(lastPTS, 1000000, 0).value;
 }
+
+// On a slow network, a page of text can take many seconds until it is clear.
+enum { REPEATS = 600 };
 
 static void refine(uint64_t version, int remaining, int64_t originalPTS) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), encodeQueue, ^{
@@ -357,7 +373,7 @@ static void refine(uint64_t version, int remaining, int64_t originalPTS) {
         // Zero requests the first native submission. A positive timestamp
         // waits for actual encoder output, since VT can drop a submission.
         bool filtered = originalPTS == 0 || (originalPTS > 0 && sentPTS < originalPTS);
-        if (!filtered && perfect())
+        if (!filtered && perfect(REPEATS - remaining))
             busy = true;
         bool ready = !busy && !outstanding && !dispatch_semaphore_wait(slots, DISPATCH_TIME_NOW);
         Refinement action = refineAction(busy, ready, filtered || encodesHEVC);
@@ -369,6 +385,7 @@ static void refine(uint64_t version, int remaining, int64_t originalPTS) {
             CMTime pts = CMTimeAdd(lastPTS, CMTimeMake(1, 20));
             if (filtered)
                 pts = CMTimeMaximum(pts, CMClockGetTime(CMClockGetHostTimeClock()));
+            updateRate();
             encodeImage(still, pts, stillGeometry);
             if (filtered) {
                 refine(version, remaining, originalPTS ?: CMTimeConvertScale(lastPTS, 1000000, 0).value);
@@ -389,7 +406,7 @@ static void refineLater(CVPixelBufferRef image, uint64_t geometry, bool filtered
     CVPixelBufferRelease(still);
     still = CVPixelBufferRetain(image);
     stillGeometry = geometry;
-    refine(++generation, encodesHEVC ? 10 : filtered ? 3 : 4, filtered ? 0 : -1);
+    refine(++generation, encodesHEVC ? REPEATS : filtered ? 3 : 4, filtered ? 0 : -1);
 }
 
 // ScreenCaptureKit has the first picture sooner than the viewer can say which

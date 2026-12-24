@@ -41,8 +41,10 @@ bool deliverInput(CGEventRef event, uint8_t kind, bool down);
 bool scroll(CGPoint point, int up, int left, int phase, CGEventFlags flags);
 void stopCoasting(void);
 bool sessionLocked(void);
-// The AppKit thread is busy until the reader hands over the Linux clipboard.
+// The AppKit thread is busy until the reader hands over the Linux clipboard, or
+// refuses to.
 bool linuxWanted(void);
+void refuseClipboard(void);
 // Nothing may stay behind that only this process can keep.
 void withdrawClipboard(void);
 // The app of the mirrored window, or the one in front on a desktop.

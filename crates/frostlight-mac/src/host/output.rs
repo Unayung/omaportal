@@ -42,6 +42,8 @@ pub(super) struct Feedback {
 struct Packet {
     h: Header,
     data: Vec<u8>,
+    // One of the transfers, which take turns.
+    bulk: bool,
     created: Instant,
 }
 #[derive(Default)]
@@ -63,13 +65,13 @@ impl Queue {
             .enumerate()
             .min_by_key(|(_, p)| match p.h.kind {
                 AUDIO | PONG | NAK | BLOCKED | CHILD_WINDOW | KEPT | WANTED | CARET | AWAKE => 0,
-                CLIP | DRAG if self.media_chunks >= 8 => 1,
-                CLIP | DRAG => 3,
+                _ if p.bulk && self.media_chunks >= 8 => 1,
+                _ if p.bulk => 3,
                 _ => 2,
             })?
             .0;
         let p = self.items.remove(index)?;
-        if matches!(p.h.kind, CLIP | DRAG) {
+        if p.bulk {
             self.media_chunks = 0;
         } else {
             self.media_chunks += 1;
@@ -78,7 +80,8 @@ impl Queue {
     }
     fn push(&mut self, mut h: Header, data: Vec<u8>) -> bool {
         // Bulk has its own single-transfer budget and cannot evict media.
-        if matches!(h.kind, CLIP | DRAG) {
+        let bulk = takes_turns(h.kind, &data);
+        if bulk {
             if self.bulk || data.len() > MAX_TRANSFER {
                 return false;
             }
@@ -108,6 +111,7 @@ impl Queue {
         self.items.push_back(Packet {
             h,
             data,
+            bulk,
             created: Instant::now(),
         });
         true
@@ -177,7 +181,7 @@ impl Output {
             let mut q = self.queue.lock().unwrap();
             if h.offset < h.total {
                 q.items.push_front(p);
-            } else if matches!(h.kind, CLIP | DRAG) {
+            } else if p.bulk {
                 q.bulk = false;
                 self.idle.notify_all();
             } else {
@@ -222,7 +226,7 @@ impl Output {
             let _ = WIRE.get().unwrap().shutdown(Shutdown::Both);
         }
     }
-    /// A copy or the files of a drag, after the one that is on its way.
+    /// A copy or the answer to a drag, after the one that is on its way.
     pub(super) fn transfer(&self, h: Header, data: &[u8]) {
         let bytes = data.to_vec();
         let q = self.queue.lock().unwrap();
@@ -263,13 +267,15 @@ impl Output {
             self.immediate(&packet);
             return;
         }
-        self.enqueue(
-            Header {
-                kind,
-                ..Default::default()
-            },
-            data,
-        );
+        let h = Header {
+            kind,
+            ..Default::default()
+        };
+        if takes_turns(kind, data) {
+            self.transfer(h, data);
+        } else {
+            self.enqueue(h, data);
+        }
     }
     pub fn send(&self, data: &[u8]) {
         if let Some(rest) = data.strip_prefix(b"READY ") {
@@ -366,13 +372,25 @@ mod tests {
             kind,
             ..Default::default()
         };
-        out.transfer(packet(CLIP), &vec![1; 2 * CHUNK]);
+        out.transfer(packet(DRAG), &vec![1; 2 * CHUNK]);
+        // The next drag has no files, and the one after that has some. Only what
+        // announces them doesn't wait.
         let next = out.clone();
-        let drag = thread::spawn(move || next.transfer(packet(DRAG), &[2]));
+        let drag = thread::spawn(move || {
+            next.record(FILES, &[0, KEPT_FOLDER]);
+            next.transfer(packet(DRAG), &[2]);
+        });
         thread::sleep(Duration::from_millis(50));
         assert!(!drag.is_finished());
+        out.record(FILES, b"\x01a.txt");
         thread::spawn(move || out.write_loop(&socket));
-        for (kind, len) in [(CLIP, CHUNK), (CLIP, CHUNK), (DRAG, 1)] {
+        for (kind, len) in [
+            (FILES, 6),
+            (DRAG, CHUNK),
+            (DRAG, CHUNK),
+            (FILES, 2),
+            (DRAG, 1),
+        ] {
             let mut head = Header::default().bytes();
             peer.read_exact(&mut head).unwrap();
             assert_eq!(head[..4], kind);

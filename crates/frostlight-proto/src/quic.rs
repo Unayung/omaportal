@@ -15,7 +15,7 @@
 use crate::protocol::wire::ABLE;
 use crate::protocol::wire::{AUDIO, CHUNK, HEADER, Header};
 #[cfg(any(target_os = "macos", test))]
-use crate::protocol::wire::{CLIP, DRAG, VIDEO};
+use crate::protocol::wire::{VIDEO, takes_turns};
 #[cfg(any(target_os = "linux", test))]
 use anyhow::Context;
 use anyhow::{Result, anyhow, ensure};
@@ -544,7 +544,7 @@ where
         loop {
             let mut line = String::new();
             let n = tokio::select! {
-                res = reader.read_line(&mut line) => res?,
+                res = reader.read_line(&mut line) => res.unwrap_or(0),
                 _ = conn.closed() => 0,
             };
             if n == 0 || write_frame(&mut ctrl_send, TAG_LINE, line.as_bytes()).await.is_err() {
@@ -567,7 +567,9 @@ where
                 };
                 let ok = match h.kind {
                     VIDEO => video_send.write_all(&chunk).await.is_ok(),
-                    CLIP | DRAG => bulk_send.write_all(&chunk).await.is_ok(),
+                    kind if takes_turns(kind, &chunk[HEADER..]) => {
+                        bulk_send.write_all(&chunk).await.is_ok()
+                    }
                     // One that doesn't fit is lost like others on their way.
                     AUDIO => matches!(
                         conn.send_datagram(chunk.into()),
@@ -847,7 +849,9 @@ async fn run_client_bridge(
     loop {
         let mut line = String::new();
         let n = tokio::select! {
-            res = reader.read_line(&mut line) => res?,
+            // To close with pictures unread is an error, but no reason to
+            // skip the goodbye.
+            res = reader.read_line(&mut line) => res.unwrap_or(0),
             _ = conn.closed() => 0,
         };
         if n == 0 {
@@ -902,7 +906,7 @@ async fn run_client_bridge(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::wire::{Assembly, CURSOR, END, PONG};
+    use crate::protocol::wire::{Assembly, CLIP, CURSOR, DRAG, END, FILES, PONG};
     use anyhow::bail;
     use std::{
         net::{Ipv4Addr, Shutdown, UdpSocket},
@@ -1303,6 +1307,35 @@ mod tests {
     }
 
     #[test]
+    fn drags_are_answered_in_order() -> Result<()> {
+        let (mut worker, mut host, _server) = host()?;
+        worker.write_all(b"FROST2 1280 800 1 640 400 0\n")?;
+        worker.write_all(&record(ABLE, 1, b"0.3.0"))?;
+        let (mut viewer, _ssh, _) = poorly(&mut host)?;
+        viewer.set_read_timeout(Some(Duration::from_secs(10)))?;
+        read_line_unbuffered(&mut viewer)?;
+        // The second drag had no files. That is a short answer.
+        let words = [
+            record(DRAG, 2, &vec![7; 1024 * 1024]),
+            record(FILES, 3, &[0, 2]),
+            record(DRAG, 4, b"F"),
+        ]
+        .concat();
+        let writing = std::thread::spawn(move || worker.write_all(&words).map(|()| worker));
+        let mut answers = vec![];
+        while answers.len() < 3 {
+            let h = Header::read(&mut viewer)?;
+            viewer.read_exact(&mut vec![0; h.len])?;
+            if h.offset + h.len == h.total && matches!(h.kind, DRAG | FILES) {
+                answers.push(h.id);
+            }
+        }
+        assert_eq!(answers, [2, 3, 4]);
+        writing.join().unwrap()?;
+        Ok(())
+    }
+
+    #[test]
     fn the_end_of_ssh_only_matters_if_the_mac_is_gone() -> Result<()> {
         for dead in [false, true] {
             let (mut worker, mut host, _server) = host()?;
@@ -1376,6 +1409,9 @@ mod tests {
             } else {
                 worker.write_all(&introduction)?;
                 viewer.read_exact(&mut vec![0; introduction.len()])?;
+                // Nobody wants the pictures anymore that arrive meanwhile.
+                worker.write_all(&record(VIDEO, 1, &[1; CHUNK]))?;
+                std::thread::sleep(Duration::from_millis(50));
                 viewer.write_all(last.as_bytes())?;
                 drop(viewer);
             }

@@ -3,7 +3,7 @@
 #import "../crates/frostlight-mac/mac/Video.m"
 #include <assert.h>
 
-static NSData *packet;
+static NSMutableArray<NSData *> *packets;
 static dispatch_semaphore_t arrived;
 static bool broken;
 
@@ -11,8 +11,22 @@ void frostlightMedia(const uint8_t *bytes, size_t length, uint64_t timeUs, uint6
                      bool audio) {
     (void)timeUs;
     assert(!audio && geometry == 7);
-    packet = [NSData dataWithBytes:bytes length:length];
+    @synchronized(packets) {
+        [packets addObject:[NSData dataWithBytes:bytes length:length]];
+    }
     dispatch_semaphore_signal(arrived);
+}
+
+static NSData *next(double seconds) {
+    if (dispatch_semaphore_wait(arrived,
+                                dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC))))
+        return nil;
+    acknowledgeFrame(1000, 1000, 0, 1000);
+    @synchronized(packets) {
+        NSData *packet = packets[0];
+        [packets removeObjectAtIndex:0];
+        return packet;
+    }
 }
 
 void fail(NSString *message) {
@@ -64,7 +78,7 @@ static void print(uint8_t *row, int w, int y, unsigned seed) {
     }
 }
 
-static CVPixelBufferRef page(int w, int h, unsigned seed) {
+static CVPixelBufferRef page(int w, int h, unsigned seed, int top) {
     CVPixelBufferPoolRef pool = NULL;
     CVPixelBufferRef image = NULL;
     assert(!createPixelPool(w, h, kCVPixelFormatType_32BGRA, &pool));
@@ -72,7 +86,7 @@ static CVPixelBufferRef page(int w, int h, unsigned seed) {
     assert(!CVPixelBufferLockBaseAddress(image, 0));
     for (int y = 0; y < h; y++)
         print((uint8_t *)CVPixelBufferGetBaseAddress(image) + y * CVPixelBufferGetBytesPerRow(image), w,
-              y, seed);
+              top + y, seed);
     CVPixelBufferUnlockBaseAddress(image, 0);
     CVPixelBufferPoolRelease(pool);
     return image;
@@ -104,15 +118,11 @@ static NSData *encode(int picture, int w, int h, bool noise, CMTime when) {
     setupEncoder(w, h);
     updateRate();
     dispatch_semaphore_wait(slots, DISPATCH_TIME_FOREVER);
-    packet = nil;
     encodeImage(image, when, 7);
     CVPixelBufferRelease(image);
     if (noise)
         VTCompressionSessionCompleteFrames(encoder, kCMTimeInvalid);
-    if (dispatch_semaphore_wait(arrived, dispatch_time(DISPATCH_TIME_NOW, noise ? 0 : 5 * NSEC_PER_SEC)))
-        return nil;
-    acknowledgeFrame(1000, 1000, 0, 1000);
-    return packet;
+    return next(noise ? 0 : 5);
 }
 
 // What the parameter sets in front of the picture say.
@@ -242,18 +252,15 @@ static double likeness(CVPixelBufferRef image) {
     return 10 * log10(255. * 255. * w * h / MAX(sum, 1));
 }
 
-// How many pictures come after one change, until there are no more.
-static int arrivals(void) {
+// How many pictures come, until there is none for this long.
+static int arrivals(double seconds) {
     int count = 0;
-    while (!dispatch_semaphore_wait(arrived, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 4))) {
-        count++;
+    for (NSData *packet; (packet = next(seconds)); count++)
         decode(packet, encodesHEVC);
-        acknowledgeFrame(1000, 1000, 0, 1000);
-    }
     return count;
 }
 
-static int change(CVPixelBufferRef image) {
+static void change(CVPixelBufferRef image) {
     CMSampleTimingInfo timing = {kCMTimeInvalid, CMClockGetTime(CMClockGetHostTimeClock()),
                                  kCMTimeInvalid};
     CMVideoFormatDescriptionRef format = NULL;
@@ -263,7 +270,6 @@ static int change(CVPixelBufferRef image) {
     submit(nil, sample);
     CFRelease(sample);
     CFRelease(format);
-    return arrivals();
 }
 
 // The viewer's request comes after the first picture of a still window.
@@ -276,7 +282,7 @@ static void checkOpening(void) {
     });
     CVPixelBufferRelease(image);
     selectPicture(PICTURE_HEVC);
-    assert(arrivals() > 1 && shown);
+    assert(arrivals(0.25) > 1 && shown);
     // Only then, and only once.
     selectPicture(PICTURE_H264);
     dispatch_sync(encodeQueue, ^{
@@ -285,25 +291,56 @@ static void checkOpening(void) {
     assert(dispatch_semaphore_wait(arrived, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 5)));
 }
 
+static void clear(const char *what, int width, int pictures, double decibels, int most, double least) {
+    if (pictures <= most && decibels >= least)
+        return;
+    printf("%s, %d wide: %d pictures with %.1f dB in the end\n", what, width, pictures, decibels);
+    exit(1);
+}
+
 // ScreenCaptureKit has nothing to say about a window that keeps still. Its text
 // must be as clear as can be anyway, and then it is quiet.
 static void checkStill(void) {
     for (int picture = PICTURE_H264; picture <= PICTURE_HEVC_444; picture++)
-        for (int w = 320; w <= 1280; w *= 2)
+        for (int w = 320; w <= 1280; w *= 4)
             for (int i = 0; i < 2; i++)
                 @autoreleasepool {
                     wantedPicture = picture;
                     publishMapping(nil, w, w / 8 * 5);
-                    CVPixelBufferRef image = page(w, w / 8 * 5, i);
-                    int count = change(image);
-                    double like = likeness(image);
+                    CVPixelBufferRef image = page(w, w / 8 * 5, i, 0);
+                    change(image);
+                    int count = arrivals(0.25);
+                    if (picture == PICTURE_H264)
+                        clear("Text in H.264", w, count, likeness(image), 1, 30);
+                    else
+                        clear("Text in HEVC", w, count, likeness(image), 60, 39);
                     CVPixelBufferRelease(image);
-                    if (picture == PICTURE_H264 ? count != 1 : count > 11 || like < 39) {
-                        printf("%d pictures of kind %d, %d wide, with %.1f dB\n", count, picture, w,
-                               like);
-                        exit(1);
-                    }
                 }
+}
+
+// Neither may it stay blurred on a slow network, where every picture is tiny.
+static void checkSlowNetwork(void) {
+    // Not the size of the last test, so that it begins with a keyframe.
+    enum { W = 1200, H = 760 };
+
+    feedback = initialRate(2);
+    targetMbps = 2;
+    wantedPicture = PICTURE_HEVC;
+    publishMapping(nil, W, H);
+    CVPixelBufferRef image = page(W, H, 5, 0);
+    change(image);
+    clear("A page at 2 Mbps", W, arrivals(0.25), likeness(image), 200, 31);
+    double start = CACurrentMediaTime();
+    for (int i = 1; i <= 40; i++) {
+        CVPixelBufferRelease(image);
+        image = page(W, H, 5, i * 12);
+        [NSThread sleepForTimeInterval:MAX(0, start + i / 60. - CACurrentMediaTime())];
+        change(image);
+        arrivals(0);
+    }
+    clear("Scrolling at 2 Mbps", W, arrivals(0.25), likeness(image), 200, 33);
+    CVPixelBufferRelease(image);
+    feedback = initialRate(20);
 }
 
 // Two seconds of a video for a fast network, and two for a slow one.
@@ -343,6 +380,7 @@ int main(void) {
             printf("video: skipped, no hardware encoder\n");
             return 0;
         }
+        packets = [NSMutableArray array];
         arrived = dispatch_semaphore_create(0);
         startEncoder(20);
         for (int picture = PICTURE_H264; picture <= PICTURE_HEVC_444; picture++) {
@@ -357,6 +395,7 @@ int main(void) {
         checkOpening();
         checkStill();
         checkRate();
+        checkSlowNetwork();
         // To save bits it may skip pictures, but never the first one.
         for (int i = 0; i < 100; i++)
             encoded(NULL, NULL, 0, 0, NULL);

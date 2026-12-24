@@ -1,4 +1,5 @@
-// Where a window goes at the end of a session, on displays that aren't there.
+// The windows of an app that isn't there, on displays that aren't there: where
+// one goes at the end of a session, and what happens while the app is busy.
 #import "../crates/frostlight-mac/mac/Host.h"
 #import "../crates/frostlight-mac/mac/WindowGeometry.h"
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
@@ -13,8 +14,47 @@ static const CGRect displays[] = {{{0, 0}, {0, 0}},
                                   {{4000, 0}, {1920, 1280}}};
 static bool plugged[DISPLAYS];
 static CGRect frame;
-static int moves;
-static bool hangs, closed, staysInside;
+static int moves, posted, pressed, blocked;
+static bool closed, staysInside, mute, waits, tires, covered;
+
+// This clock only runs while someone waits. The app is busy until it is back,
+// and it can have a dialog in front of the window.
+static double clockNow = 100, back;
+static float usual, limit[2000];
+
+enum { MIRRORED = 7, DIALOG };
+
+static CGWindowID focus, above;
+
+static uint64_t readClock(clockid_t kind __unused) { return (uint64_t)(clockNow * 1e9); }
+
+static AXError answers(float patience) {
+    if (mute)
+        return kAXErrorCannotComplete;
+    if (tires) {
+        tires = false;
+        back = clockNow + 5;
+        return kAXErrorSuccess;
+    }
+    bool late = clockNow + patience < back;
+    clockNow = late ? clockNow + patience : MAX(clockNow, back);
+    return late ? kAXErrorCannotComplete : kAXErrorSuccess;
+}
+
+// An app has its process ID, and a window its number after 1000.
+static pid_t whose(AXUIElementRef element) {
+    pid_t pid = 0;
+    AXUIElementGetPid(element, &pid);
+    return pid;
+}
+
+static float patience(AXUIElementRef element) {
+    pid_t pid = whose(element);
+    float own = pid == getpid() ? limit[0] : limit[pid % 2000];
+    return own ?: usual;
+}
+
+static AXUIElementRef elementOf(CGWindowID wid) { return AXUIElementCreateApplication(1000 + wid); }
 
 @interface Notes : NSObject
 @property(class, readonly) Notes *standardUserDefaults;
@@ -46,12 +86,41 @@ static NSMutableDictionary *notes;
 
 @interface App : NSObject
 @property(getter=isTerminated) BOOL terminated;
+@property(getter=isActive) BOOL active;
 @property(readonly) pid_t processIdentifier;
 @end
 @implementation App
 
 - (pid_t)processIdentifier {
     return getpid();
+}
+
+- (BOOL)activateWithOptions:(NSUInteger)options {
+    return self.active = !options;
+}
+
+@end
+
+@interface Sleeper : NSObject
+@end
+@implementation Sleeper
+
++ (void)sleepForTimeInterval:(NSTimeInterval)seconds {
+    clockNow += seconds;
+}
+
+@end
+
+// Never ask for the real windows of this Mac.
+@interface Content : NSObject
+@property NSArray *windows, *displays;
+@end
+@implementation Content
+
++ (void)getShareableContentExcludingDesktopWindows:(BOOL)desktop
+                               onScreenWindowsOnly:(BOOL)visible
+                                 completionHandler:(void (^)(Content *, NSError *))done {
+    (void)desktop, (void)visible, (void)done;
 }
 
 @end
@@ -74,28 +143,75 @@ CGDirectDisplayID createWindowStage(int w __unused, int h __unused) { return 0; 
 
 NSScreen *screenForDisplay(CGDirectDisplayID id __unused) { return nil; }
 
-static CFArrayRef windowList(CGWindowListOption option __unused, CGWindowID wid) {
-    return CFBridgingRetain(closed ? @[] : @[ @{
-        (__bridge id)kCGWindowNumber : @(wid),
-        (__bridge id)kCGWindowOwnerPID : @(getpid()),
-        (__bridge id)kCGWindowBounds : CFBridgingRelease(CGRectCreateDictionaryRepresentation(frame))
-    } ]);
+static CFArrayRef windowList(CGWindowListOption option, CGWindowID wid) {
+    NSMutableArray *rows = [NSMutableArray array];
+    for (NSNumber *number in option &kCGWindowListOptionIncludingWindow ? @[ @(wid) ]
+                                                                        : @[ @(above), @(MIRRORED) ])
+        if (!closed && number.intValue)
+            [rows addObject:@{
+                (__bridge id)kCGWindowNumber : number,
+                (__bridge id)kCGWindowOwnerPID : @(getpid()),
+                (__bridge id)kCGWindowAlpha : @1,
+                (__bridge id)
+                kCGWindowBounds : CFBridgingRelease(CGRectCreateDictionaryRepresentation(frame))
+            }];
+    return CFBridgingRetain(rows);
 }
 
-static AXError copyValue(AXUIElementRef element __unused, CFStringRef key, CFTypeRef *value) {
-    if (hangs)
-        return kAXErrorCannotComplete;
+static AXError copyValue(AXUIElementRef element, CFStringRef key, CFTypeRef *value) {
+    AXError error = answers(patience(element));
+    if (error)
+        return error;
     if (CFEqual(key, kAXPositionAttribute))
         *value = AXValueCreate(kAXValueCGPointType, &frame.origin);
     else if (CFEqual(key, kAXSizeAttribute))
         *value = AXValueCreate(kAXValueCGSizeType, &frame.size);
+    else if (CFEqual(key, kAXFocusedWindowAttribute) && focus)
+        *value = elementOf(focus);
+    else if (CFEqual(key, kAXWindowsAttribute))
+        *value = CFBridgingRetain(@[ CFBridgingRelease(elementOf(MIRRORED)) ]);
+    else if (CFEqual(key, kAXSubroleAttribute) && whose(element) == 1000 + DIALOG)
+        *value = CFSTR("AXDialog");
     else
         return kAXErrorNoValue;
     return kAXErrorSuccess;
 }
 
+static AXError copyElement(AXUIElementRef system __unused, float x __unused, float y __unused,
+                           AXUIElementRef *element) {
+    if (covered) {
+        clockNow += usual;
+        return kAXErrorCannotComplete;
+    }
+    AXError error = answers(usual);
+    if (!error)
+        *element = elementOf(MIRRORED);
+    return error;
+}
+
+static AXError perform(AXUIElementRef element, CFStringRef action) {
+    pressed += CFEqual(action, kAXPressAction) || CFEqual(action, CFSTR("AXCancel"));
+    return answers(patience(element));
+}
+
+static void post(CGEventRef event) { posted += event != NULL; }
+
+// One thing after the other, so that nothing depends on the threads. Only one
+// test is about them.
+static bool threads;
+
+static void hand(dispatch_queue_t queue, dispatch_block_t work) {
+    if (threads)
+        dispatch_async(queue, work);
+    else
+        work();
+}
+
 // Like macOS, which makes no window larger than the display it is on.
-static AXError setValue(AXUIElementRef element __unused, CFStringRef key, CFTypeRef value) {
+static AXError setValue(AXUIElementRef element, CFStringRef key, CFTypeRef value) {
+    AXError error = answers(patience(element));
+    if (error || CFGetTypeID(value) != AXValueGetTypeID())
+        return error;
     moves++;
     if (CFEqual(key, kAXPositionAttribute)) {
         AXValueGetValue(value, kAXValueCGPointType, &frame.origin);
@@ -112,16 +228,39 @@ static AXError setValue(AXUIElementRef element __unused, CFStringRef key, CFType
     return kAXErrorSuccess;
 }
 
-static AXError allowTime(AXUIElementRef element __unused, float seconds __unused) { return 0; }
+static AXError allowTime(AXUIElementRef element, float seconds) {
+    pid_t pid = whose(element);
+    if (pid)
+        limit[pid == getpid() ? 0 : pid % 2000] = seconds;
+    else
+        usual = seconds ?: 6;
+    return kAXErrorSuccess;
+}
 
 #define NSUserDefaults Notes
+#define NSThread Sleeper
+#define SCShareableContent Content
+#define clock_gettime_nsec_np readClock
+#define CGEventPost(tap, event) post(event)
+#define CGEventPostToPid(pid, event) post(event)
+#define AXUIElementCopyElementAtPosition copyElement
+#define AXUIElementPerformAction perform
+#define _AXUIElementGetWindow windowNumber
 #define CGGetDisplaysWithRect displaysWithRect
 #define CGDisplayBounds displayBounds
 #define CGWindowListCopyWindowInfo windowList
 #define AXUIElementCopyAttributeValue copyValue
 #define AXUIElementSetAttributeValue setValue
 #define AXUIElementSetMessagingTimeout allowTime
+#define dispatch_async hand
 #include "../crates/frostlight-mac/mac/Windows.m"
+#undef dispatch_async
+
+AXError windowNumber(AXUIElementRef element, CGWindowID *wid) {
+    pid_t pid = whose(element);
+    *wid = pid > 1000 && pid < 2000 ? pid - 1000 : 0;
+    return answers(patience(element));
+}
 
 // The rest of the host has no part in this.
 _Noreturn void frostlightExit(int32_t code) { exit(code); }
@@ -132,7 +271,10 @@ void frostlightGeometryChanged(void) {}
 
 void frostlightReconnect(void) {}
 
-void frostlightRecord(uint32_t kind __unused, const uint8_t *data __unused, size_t len __unused) {}
+void frostlightRecord(uint32_t kind, const uint8_t *data, size_t len __unused) {
+    if (kind == RECORD_BLOCKED)
+        blocked = *data;
+}
 
 NSString *cleanTextField(NSString *value) { return value; }
 
@@ -142,7 +284,9 @@ void startReader(CGDirectDisplayID id __unused, bool allowed __unused) {}
 
 bool sessionLocked(void) { return false; }
 
-bool linuxWanted(void) { return false; }
+bool linuxWanted(void) { return waits; }
+
+void refuseClipboard(void) { waits = false; }
 
 void resizeCapture(int w __unused, int h __unused) {}
 
@@ -158,8 +302,8 @@ void watchAwake(pid_t app __unused) {}
 static void begin(CGRect at, CGDirectDisplayID stage) {
     for (int i = MAIN; i < DISPLAYS; i++)
         plugged[i] = i != OWN_STAGE;
-    hangs = closed = staysInside = false;
-    moves = 0;
+    closed = staysInside = false;
+    back = moves = 0;
     [notes removeAllObjects];
     frame = at;
     place.stage = 0;
@@ -174,12 +318,142 @@ static void begin(CGRect at, CGDirectDisplayID stage) {
 
 static bool home(CGRect rect) { return bringHome() && CGRectEqualToRect(frame, rect); }
 
+static CGEventRef event;
+
+// How late the input is in the end if it comes that often.
+static double delay(uint8_t kind, double interval, int count) {
+    double start = clockNow;
+    posted = 0;
+    for (int i = 0; i < count; i++) {
+        clockNow = MAX(clockNow, start + i * interval);
+        deliverInput(event, kind, true);
+    }
+    return clockNow - start - count * interval;
+}
+
+// In front of the app, nothing keeps the input waiting for long.
+static void testBusyApp(App *app) {
+    app.active = true;
+    focus = MIRRORED;
+    assert(deliverInput(event, 'K', true) && posted == 1);
+    // What is typed into a busy app arrives later.
+    back = INFINITY;
+    assert(delay('K', 0.1, 100) < 0.5 && posted == 100);
+    assert(delay('M', 0.01, 1000) < 0.5 && posted == 1000);
+    assert(delay('W', 0.01, 1000) < 0.5 && !posted);
+    assert(delay('B', 0.2, 100) < 1 && !posted && blocked == 2);
+    clockNow += 0.4;
+    back = 0;
+    assert(deliverInput(event, 'B', true) && posted == 1 && !blocked && usual == Patience);
+    assert(deliverInput(event, 'W', true) && posted == 2);
+    // A click waits for one that is busy for a moment.
+    back = clockNow + 0.6;
+    assert(deliverInput(event, 'B', true) && posted == 3);
+    // Neither does it matter if it becomes busy between two answers.
+    tires = true;
+    assert(deliverInput(event, 'K', true) && posted == 4 && clockNow < back);
+    back = 0;
+    clockNow += 0.4;
+    // Something else is in front that gives no answer.
+    covered = true;
+    assert(delay('W', 0.01, 1000) < 0.5 && !posted);
+    covered = false;
+    clockNow += 0.4;
+    // Keys belong to another window now.
+    focus = DIALOG;
+    assert(!deliverInput(event, 'K', true) && !posted);
+    focus = MIRRORED;
+
+    // It isn't in front, and it can't come forward either.
+    app.active = false;
+    back = INFINITY;
+    assert(delay('B', 0.3, 50) < 1.5 && !posted && !app.active);
+    clockNow += 0.4;
+    back = 0;
+    assert(deliverInput(event, 'B', true) && app.active);
+}
+
+static void testDialogs(void) {
+    assert(!companions(frame).count);
+    // It opens one, and only then has time to say so.
+    above = focus = DIALOG;
+    back = clockNow + 1;
+    for (double last = clockNow; clockNow < back; last = clockNow) {
+        assert(!companions(frame).count);
+        clockNow = MAX(clockNow, last + 0.1);
+    }
+    clockNow += 0.4;
+    assert(companions(frame)[@(DIALOG)]);
+    // It stays there when the app is busy again.
+    back = INFINITY;
+    for (int i = 0; i < 10; i++) {
+        clockNow += 0.1;
+        assert(companions(frame)[@(DIALOG)]);
+    }
+    clockNow += 0.4;
+    back = above = 0;
+    focus = MIRRORED;
+    assert(!companions(frame).count);
+}
+
+static void testAttach(void) {
+    mirror.window = NULL;
+    back = clockNow + 1.5;
+    attachInput();
+    assert(mirror.window && whose(mirror.window) == 1000 + MIRRORED && clockNow < back + 0.5);
+    double start = clockNow;
+    back = INFINITY;
+    attachInput();
+    assert(!mirror.window && clockNow - start < 3);
+    // Some have no Accessibility at all.
+    start = clockNow;
+    mute = true;
+    attachInput();
+    assert(!mirror.window && clockNow == start);
+    mute = false;
+    back = 0;
+    attachInput();
+    assert(mirror.window);
+}
+
+// AppKit waits for the reader to bring the Linux clipboard, and that for AppKit
+// to close the window. After that, the session is over.
+static void testClose(void) {
+    __block int before = -1;
+    mirror.layer = 3;
+    pressed = 0;
+    threads = waits = true;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        closeWindow();
+        before = pressed;
+    });
+    for (int i = 0; waits && i < 3000; i++)
+        usleep(1000);
+    assert(!waits);
+    for (int i = 0; before < 0 && i < 300; i++)
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, true);
+    assert(before == 1);
+    threads = false;
+    mirror.layer = 0;
+}
+
 int main(void) {
     @autoreleasepool {
         notes = [NSMutableDictionary new];
         owner = (id)[App new];
-        mirror.selected = 7;
-        mirror.window = AXUIElementCreateApplication(getpid());
+        mirror.selected = MIRRORED;
+        seenOnScreen = [NSMutableSet set];
+        appearedAt = [NSMutableDictionary dictionary];
+        spawnedChildren = [NSMutableSet set];
+        unshareable = [NSMutableSet set];
+        event = CGEventCreateMouseEvent(NULL, kCGEventMouseMoved, CGPointMake(10, 10), 0);
+        limitAnswers(Patience);
+        begin(CGRectMake(100, 100, 800, 600), 0);
+        testAttach();
+        testBusyApp((App *)owner);
+        testDialogs();
+        testClose();
+
         // Larger than the stage, and on another display than the main one.
         const CGRect wide = {{1500, 100}, {2400, 1200}}, small = {{-100, 40}, {500, 300}};
         begin(wide, OWN_STAGE);
@@ -222,8 +496,7 @@ int main(void) {
         // Its app gives no answer. The next session knows it by the size it
         // was left with, and nobody has given it another one.
         begin(small, OWN_STAGE);
-        place.placed = frame;
-        hangs = true;
+        back = INFINITY;
         assert(!bringHome() && !moves && notes.count == 1);
         frame.origin = CGPointMake(30, 30);
         rememberHome(frame);

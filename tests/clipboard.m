@@ -252,6 +252,19 @@ static void offers(NSPasteboard *pb, NSData *text, NSData *png) {
     change = pb.changeCount;
     withdraw(pb);
     assert(pb.changeCount == change);
+    // Another mirror brings something from Linux, so it doesn't matter anymore
+    // that this one's viewer hasn't heard of the copy.
+    known = change;
+    told = (uint32_t)change;
+    assert(writePasteboard(pb, text));
+    change = pb.changeCount;
+    for (int seen = 0; seen < 2; seen++) {
+        offer(pb, CLIP_TEXT, 9 + seen, told - 1, fetch);
+        assert(pb.changeCount != change);
+        change = pb.changeCount;
+    }
+    withdraw(pb);
+    known = pb.changeCount;
 
     // A password must not come back later, when its manager has cleared it.
     NSPasteboardItem *password = [NSPasteboardItem new];
@@ -284,6 +297,17 @@ static void offers(NSPasteboard *pb, NSData *text, NSData *png) {
     assert(![pb stringForType:NSPasteboardTypeString].length && fetched == 2);
     withdraw(pb);
     assert([[NSImage alloc] initWithPasteboard:pb].isValid);
+    // The session ends right after a paste.
+    offer(pb, CLIP_IMAGE, 13, told, fetch);
+    assert([pb dataForType:Before].length);
+    assert([pb dataForType:NSPasteboardTypePNG].length && fetched == 3);
+    change = pb.changeCount;
+    withdraw(pb);
+    assert(pb.changeCount == change && ![pb dataForType:Before].length);
+    assert([[pb dataForType:NSPasteboardTypeTIFF]
+        isEqual:[NSBitmapImageRep imageRepWithData:image].TIFFRepresentation]);
+    settle();
+    assert([[pb dataForType:NSPasteboardTypePNG] isEqual:image]);
     told = 0;
 }
 

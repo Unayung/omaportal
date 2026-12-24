@@ -353,15 +353,18 @@ static void putBack(NSPasteboard *pb, NSData *before) {
 
 @implementation LinuxClipboard {
     NSData * (^_source)(void);
-    NSArray *_types;
+    NSMutableArray *_types;
+    // What an app got. The other types are still to come.
+    NSPasteboardItem *_item;
+    NSInteger _pasted;
 }
 
 - (instancetype)initWithChange:(uint32_t)change kinds:(uint32_t)kinds source:(NSData * (^)(void))source {
     if ((self = [super init])) {
         _change = change;
         _source = source;
-        _types = kinds & CLIP_TEXT ? @[ NSPasteboardTypeString ]
-                                   : @[ NSPasteboardTypePNG, NSPasteboardTypeTIFF ];
+        _types = kinds & CLIP_TEXT ? [@[ NSPasteboardTypeString ] mutableCopy]
+                                   : [@[ NSPasteboardTypePNG, NSPasteboardTypeTIFF ] mutableCopy];
     }
     return self;
 }
@@ -393,21 +396,31 @@ static void putBack(NSPasteboard *pb, NSData *before) {
         return;
     }
     [item setData:data forType:type];
-    if (self.given)
-        return;
-    self.given = true;
-    // Now it is what this Mac has, even without this process. The app needn't
-    // wait for the rest.
-    NSInteger change = pb.changeCount;
+    @synchronized(self) {
+        if (self.given)
+            return;
+        self.given = true;
+        _item = item;
+        _pasted = pb.changeCount;
+        [_types removeObject:type];
+    }
+    // The app needn't wait for the rest.
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (pb.changeCount == change) {
-            for (NSPasteboardType other in self->_types)
-                if (![other isEqual:type])
-                    [item setData:[self dataForType:other] ?: NSData.data forType:other];
-            [item setData:NSData.data forType:Before];
-        }
-        self.packet = nil;
+        [self leaveTo:pb];
     });
+}
+
+// Now it is what this Mac has, even without this process.
+- (void)leaveTo:(NSPasteboard *)pb {
+    @synchronized(self) {
+        if (_item && pb.changeCount == _pasted) {
+            for (NSPasteboardType type in _types)
+                [_item setData:[self dataForType:type] ?: NSData.data forType:type];
+            [_item setData:NSData.data forType:Before];
+        }
+        _item = nil;
+        self.packet = nil;
+    }
 }
 
 - (void)promise:(NSPasteboard *)pb concealed:(bool)concealed {
@@ -434,9 +447,9 @@ static void offer(NSPasteboard *pb, uint32_t kinds, uint32_t change, uint32_t he
     os_unfair_lock_lock(&promising);
     NSInteger now = pb.changeCount;
     bool ours = offered && now == promised;
-    // Linux may not have heard yet that something was copied here.
-    bool newer =
-        heard != told || (now != known && pb.types.count && ![pb.types containsObject:FromLinux]);
+    // Linux may not have heard yet of what was copied here.
+    bool newer = now == known ? (uint32_t)now == told && heard != told
+                              : pb.types.count && ![pb.types containsObject:FromLinux];
     if (!newer && !(ours && offered.change == change && !offered.failed)) {
         offered = [[LinuxClipboard alloc] initWithChange:change kinds:kinds source:source];
         [offered promise:pb concealed:kinds & CLIP_CONCEALED];
@@ -461,7 +474,9 @@ static void deliverLate(NSPasteboard *pb, uint32_t change, NSData *packet) {
 // At the end of the session.
 static void withdraw(NSPasteboard *pb) {
     os_unfair_lock_lock(&promising);
-    if (offered && !offered.given && pb.changeCount == promised)
+    if (offered.given)
+        [offered leaveTo:pb];
+    else if (offered && pb.changeCount == promised)
         putBack(pb, [pb dataForType:Before]);
     offered = nil;
     os_unfair_lock_unlock(&promising);
@@ -678,6 +693,13 @@ static NSData *askLinux(uint32_t change) {
 }
 
 bool linuxWanted(void) { return waiting; }
+
+void refuseClipboard(void) {
+    [question lock];
+    answered = true;
+    [question signal];
+    [question unlock];
+}
 
 void clipboardArrives(void) { newsAt = uptime(); }
 

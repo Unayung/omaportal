@@ -90,6 +90,7 @@ crates/frostlight-mac/mac/Notifications.m
 crates/frostlight-mac/mac/Rate.h
 crates/frostlight-mac/mac/Scroll.m
 crates/frostlight-mac/mac/Setup.m
+crates/frostlight-mac/mac/Silence.h
 crates/frostlight-mac/mac/Unlock.m
 crates/frostlight-mac/mac/UnlockSession.h
 crates/frostlight-mac/mac/Video.m

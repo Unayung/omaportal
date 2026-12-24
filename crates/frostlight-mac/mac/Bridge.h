@@ -104,8 +104,9 @@ uint64_t frostlightGeometry(void);
 void frostlightSend(const uint8_t *bytes, size_t length);
 void frostlightRecord(uint32_t kind, const uint8_t *bytes, size_t length);
 void frostlightMedia(const uint8_t *bytes, size_t length, uint64_t timeUs, uint64_t geometry, bool audio);
-// The clipboard waits for its turn, so never call it on the main thread. The
-// change is its number, and zero for a drag.
+// The clipboard waits for its turn, and so does RECORD_FILES without files. So
+// never send them on the main thread. The change is the clipboard's number, and
+// zero for a drag.
 void frostlightClipboard(const uint8_t *bytes, size_t length, uint32_t change, bool drag);
 
 // Only frostlightQuery's serial worker may use out. Rust exclusively owns

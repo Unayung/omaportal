@@ -54,6 +54,13 @@ pub const LINK: [u8; 4] = *b"lnk2";
 /// aren't coming, as in KEPT.
 pub const FILES: [u8; 4] = *b"fil2";
 
+/// Whether a record waits for the transfers before it instead of overtaking
+/// them. Every Command::DragOut gets one that does, so the answers keep their
+/// order.
+pub fn takes_turns(kind: [u8; 4], data: &[u8]) -> bool {
+    matches!(kind, CLIP | DRAG) || kind == FILES && data.first() == Some(&0)
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Header {
     pub kind: [u8; 4],
