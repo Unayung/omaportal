@@ -173,20 +173,22 @@ def commit(layout, files, links):
         rollback.pop_all()
 
 
-def reload_systemd(layout):
-    # Never enable/start a service. A missing systemd session is normal.
+def systemd(layout, *commands):
+    # Never enable or start a service. A missing systemd session is normal.
     runtime = Path(os.getenv("XDG_RUNTIME_DIR", ""))
     if (runtime.is_absolute() and (runtime / "systemd/private").is_socket()
             and layout.home == Path(pwd.getpwuid(os.getuid()).pw_dir) and shutil.which("systemctl")):
-        try:
-            subprocess.run(["systemctl", "--user", "daemon-reload"], check=True, timeout=15)
-        except (OSError, subprocess.SubprocessError):
-            print("Could not reload user units. Run systemctl --user daemon-reload.", file=sys.stderr)
+        for command in commands:
+            try:
+                subprocess.run(["systemctl", "--user", *command], check=True, timeout=15)
+            except (OSError, subprocess.SubprocessError):
+                print(f"This failed: systemctl --user {' '.join(command)}", file=sys.stderr)
 
 
 def uninstall(layout, owned):
     if not owned:
         sys.exit("No install receipt. No files removed.")
+    systemd(layout, ["stop", layout.unit.name])
     # The receipt proves ownership only within a fixed set of local paths.
     for path in sorted(layout.managed | layout.extras(owned)):
         if key(path) in owned and os.path.lexists(path):
@@ -200,7 +202,7 @@ def uninstall(layout, owned):
     if not any(layout.lib.iterdir()):
         layout.lib.rmdir()
     print("Removed installed files. Kept settings, pins, SSH configuration and session state.")
-    reload_systemd(layout)
+    systemd(layout, ["daemon-reload"])
 
 
 def contents(programs):
@@ -245,6 +247,10 @@ def stage(root, programs):
             (lib / name).rename(licenses / name)
 
 
+def same(path, content):
+    return path.read_bytes() == (content.read_bytes() if isinstance(content, Path) else content.encode())
+
+
 def install_files(layout, owned, programs, checkout=None):
     files = {layout.lib / name: path for name, path in contents(programs).items()}
     files.update(entries(layout.menu, layout.palette, desktop_exec(layout.cli)))
@@ -256,30 +262,27 @@ def install_files(layout, owned, programs, checkout=None):
         layout.shortcut: str(layout.lib / LAUNCHER),
     }
 
+    taken = []
     for path, content in files.items():
         if isinstance(content, Path) and not regular(content):
             sys.exit(f"Missing or invalid artifact: {content}")
-        if not os.path.lexists(path):
-            continue
-        if regular(path) and (
-            owned.get(key(path)) == fingerprint(path)
-            or (not owned and path.parent != layout.lib and path.read_bytes() == content.encode())
-        ):
-            continue
-        sys.exit(f"Refusing to replace {path}. Back up local changes first.")
+        if os.path.lexists(path) and not (
+                regular(path) and (owned.get(key(path)) == fingerprint(path) or same(path, content))):
+            taken.append(path)
     for path, target in links.items():
-        if not os.path.lexists(path):
-            continue
-        if owned.get(key(path)) == fingerprint(path) or fingerprint(path) == "link:" + target:
-            continue
-        sys.exit(f"Refusing to replace {path}. Back up local changes first.")
+        if os.path.lexists(path) and fingerprint(path) not in (owned.get(key(path), ""), "link:" + target):
+            taken.append(path)
+    if taken:
+        sys.exit("These files aren't from the installed version, or have changed since. Move them away first:\n"
+                 + "\n".join(f"  {path}" for path in taken))
     if not owned and layout.lib.exists() and not layout.cli.exists() and any(layout.lib.iterdir()):
         sys.exit(f"Refusing to replace {layout.lib}")
     commit(layout, files, links)
     for path in layout.retired | (layout.extras(owned) - files.keys()):
         if key(path) in owned and fingerprint(path) == owned[key(path)]:
             path.unlink()
-    reload_systemd(layout)
+    # A manager that runs already is still the old one. Open mirrors reconnect by themselves.
+    systemd(layout, ["daemon-reload"], ["--no-block", "try-restart", layout.unit.name])
 
 
 def build(package, ffmpeg=None):

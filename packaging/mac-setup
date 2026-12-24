@@ -34,6 +34,7 @@ probe() {
     # Asking the tools themselves would open an installer on the Mac's screen.
     if [[ -d $(xcode-select -p 2>/dev/null) ]]; then echo "clang=yes"; fi
     if command -v cargo >/dev/null; then echo "cargo=$(cargo --version | cut -d' ' -f2)"; fi
+    if command -v rustup >/dev/null; then echo "rustup=yes"; fi
     if command -v brew >/dev/null; then echo "brew=yes"; fi
     if [[ $(socketfilterfw --getglobalstate 2>/dev/null) == *enabled* ]]; then echo "firewall=yes"; fi
     # The same place where build.sh looks.
@@ -85,10 +86,11 @@ CNF
     security unlock-keychain -p "$(<"$dir/signing.password")" "$keychain" >&2
     hash=$(security find-identity -p codesigning "$keychain" | awk '$2 ~ /^[0-9A-F]+$/ && length($2) == 40 {print $2; exit}')
     [[ -n $hash ]] || fail "Cannot read $keychain"
-    printf '%s %s\n' "$hash" "$keychain"
+    printf '%s\n' "$hash" "$keychain"
 }
 
 # Whose signature the next build gets: the one of the installed app if possible.
+# The name of an identity has spaces, so its keychain comes on the next line.
 signer() {
     local needed='' apple
     case ${FROSTLIGHT_SIGN:-} in
@@ -105,7 +107,7 @@ signer() {
 sign() {
     local chosen identity keychain bundle quietly=()
     chosen=$(set -e; signer)
-    read -r identity keychain <<<"$chosen"
+    { read -r identity; read -r keychain || true; } <<<"$chosen"
     # Older versions of codesign use one of Apple's developer tools. Where those
     # are missing, macOS would offer on its screen to install them.
     if [[ ! -d $(xcode-select -p 2>/dev/null) ]]; then
@@ -118,11 +120,11 @@ sign() {
     done
 }
 
-# Installs an app that was built elsewhere, from an archive on standard input.
+# Signs and installs an app that nobody has signed yet, from an archive on
+# standard input. Unless this Mac built it, its earlier builds are of no use now.
 adopt() {
-    local identity code new="$work/app/frostlight.app"
-    # Nothing that was built here earlier is of use after that.
-    rm -rf "$work"
+    local identity code reason='' new="$work/app/frostlight.app"
+    if [[ ${2:-} != built ]]; then rm -rf "$work"; fi
     mkdir -p "$work"
     cat > "$work/app.tar.gz"
     # A signature that fails halfway leaves a broken app. The last try goes
@@ -132,27 +134,34 @@ adopt() {
         mkdir "$work/app"
         tar -xzf "$work/app.tar.gz" -C "$work/app"
         codesign --verify --deep --strict "$new"
-        if [[ $identity == none ]]; then echo "signature=adhoc"; break; fi
+        if [[ $identity == none ]]; then
+            printf 'signature=adhoc\nreason=%s\n' "${reason##*$'\n'}"
+            break
+        fi
         # As a condition, it would go on after an error.
         set +e
-        (set -e; FROSTLIGHT_SIGN=$identity; sign "$new")
+        reason=$(set -e; FROSTLIGHT_SIGN=$identity; sign "$new" 2>&1)
         code=$?
         set -e
         if [[ $code == 0 ]]; then break; fi
     done
     install "$new"
-    rm -rf "$work"
+    if [[ ${2:-} == built ]]; then rm -rf "$work"/app*; else rm -rf "$work"; fi
 }
 
-# Takes the source archive on standard input.
+# Takes the source archive on standard input and notes its name.
 unpack() {
-    local file
     mkdir -p "$work"
-    rm -rf "$work/new"
+    rm -rf "$work/new" "$work/unpacked"
     mkdir "$work/new"
     tar -xzmf - -C "$work/new"
-    if [[ ! -d $work/src ]]; then mv "$work/new" "$work/src"; return; fi
-    # Cargo goes by modification times, so touch only what has changed.
+    if [[ -d $work/src ]]; then renew; else mv "$work/new" "$work/src"; fi
+    echo "$1" > "$work/unpacked"
+}
+
+# Cargo goes by modification times, so touch only what has changed.
+renew() {
+    local file
     (cd "$work/new" && find . -type f) | while IFS= read -r file; do
         if ! cmp -s "$work/new/$file" "$work/src/$file"; then
             mkdir -p "$work/src/${file%/*}"
@@ -166,12 +175,22 @@ unpack() {
     rm -rf "$work/new"
 }
 
-# Builds what unpack left behind, for this Mac or another one.
+# Another computer may bring its own source while this one builds.
+unmixed() {
+    [[ $(cat "$work/unpacked" 2>/dev/null) == "$1" ]] || fail "Another computer is updating this Mac. Try again later."
+}
+
+# Builds what unpack left behind, for this Mac or another one. Who gets the app
+# signs it.
 build() {
-    export FROSTLIGHT_SOURCE=$1 FROSTLIGHT_SIGN=$2 FROSTLIGHT_TESTS=0
+    local code=0
+    export FROSTLIGHT_SOURCE=$1 FROSTLIGHT_SIGN=- FROSTLIGHT_TESTS=0
     export CARGO_TARGET_DIR="$work/target" FROSTLIGHT_APP_DIR="$work/app"
+    unmixed "$1"
     rm -rf "$work/app" "$work/frostlight.tar.gz"
-    (cd "$work/src" && ./build.sh </dev/null)
+    (cd "$work/src" && ./build.sh </dev/null) || code=$?
+    unmixed "$1"
+    if [[ $code != 0 ]]; then exit "$code"; fi
     tar -czf "$work/frostlight.tar.gz" -C "$work/app" frostlight.app
     rm -rf "$work/app"
 }
@@ -205,13 +224,19 @@ install() {
         if [[ -d $stage/previous.app ]]; then mv "$stage/previous.app" "$app"; fi
         exit 1
     fi
+    # System Settings would go on to show the old app's permissions as given,
+    # but the new one doesn't have them until they are switched off and on.
+    if [[ $permissions == new && -d $stage/previous.app ]]; then
+        tccutil reset ScreenCapture com.bgub.beam >/dev/null 2>&1 || true
+        tccutil reset Accessibility com.bgub.beam >/dev/null 2>&1 || true
+    fi
     echo "permissions=$permissions"
 }
 
 case ${1:-} in
-    probe | signer | unpack) "$1" ;;
-    sign | adopt) "$1" "$2" ;;
-    build) build "$2" "$3" ;;
+    probe | signer) "$1" ;;
+    sign | unpack | build) "$1" "$2" ;;
+    adopt) adopt "$2" "${3:-}" ;;
     install) install "${2:-}" ;;
     fetch) cat "$work/frostlight.tar.gz" ;;
     tools) brew install rust opus </dev/null ;;

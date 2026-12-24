@@ -29,8 +29,10 @@ if [[ -n ${MACOSX_DEPLOYMENT_TARGET:-} ]]; then
         plutil -replace LSMinimumSystemVersion -string "$MACOSX_DEPLOYMENT_TARGET" "$plist"
     done
 fi
-if [[ -n ${FROSTLIGHT_SOURCE:-} ]]; then
-    plutil -insert FrostlightSource -string "$FROSTLIGHT_SOURCE" "$app/Contents/Info.plist"
+# Tells the computers that connect whether this app belongs to their version.
+source=${FROSTLIGHT_SOURCE:-$(linux/frostlight-setup identify || true)}
+if [[ -n $source ]]; then
+    plutil -insert FrostlightSource -string "$source" "$app/Contents/Info.plist"
 fi
 if [[ ${FROSTLIGHT_TESTS:-1} == 1 ]]; then
     tests/run-mac

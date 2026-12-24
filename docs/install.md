@@ -117,7 +117,8 @@ done already, so you can stop it at any time and run it again.
 2. At the first connection it has you compare the Mac's fingerprint. Stop on a
    mismatch. It never accepts a changed key.
 3. If the Mac doesn't know this computer yet, it uses your SSH key or creates
-   one, and hands the public half to the Mac with `ssh-copy-id`.
+   one, and hands the public half to the Mac with `ssh-copy-id`. A key with a
+   passphrase needs an SSH agent that keeps it unlocked.
 4. It sends the app to the Mac. A package has one for Apple silicon, which the
    Mac only needs to [sign](#who-signs-the-app). For an Intel Mac, or if you
    built Frostlight yourself, the Mac gets the source instead and builds the app
@@ -149,8 +150,8 @@ frostlight update
 ```
 
 This gets the latest release and installs it on this computer, then on every
-saved Mac. `frostlight update --machine studio` takes only that Mac along. Open
-mirrors reconnect by themselves. If a package manager installed Frostlight here,
+saved Mac. `frostlight update --machine studio` takes only that Mac along. A Mac
+with a newer version keeps it. Open mirrors reconnect by themselves. If a package manager installed Frostlight here,
 update it with that one first. `frostlight update` then takes care of the Macs.
 
 If you built it in a Git checkout, the newest source comes from there instead.
@@ -286,17 +287,23 @@ desktop that shows notifications.
 ## Upgrade, roll back or uninstall
 
 `frostlight update` upgrades [both ends](#update). To roll back, install an
-older package or source the same way as the first time, then run `frostlight
-update --macs`. Settings stay as they are. Back up the Frostlight config and
-data directories first if they matter to you.
+older package or source the same way as the first time. `frostlight update
+--macs` then takes the Macs back, too. Settings stay as they are. Back up the
+Frostlight config and data directories first if they matter to you.
+
+Version 0.2 knows neither that command nor all files of a newer version. To go
+back to it, uninstall the newer one, install 0.2 and [build its
+app](#build-the-mac-app) on the Mac.
 
 - On Linux run `~/.local/lib/frostlight/install-linux --uninstall` with the
   same HOME and XDG paths, or `sudo pacman -R frostlight-bin` for the Arch
-  package. The installer checks its `~/.local/lib/frostlight/.install.json`
-  receipt. It skips changed files, leaves settings, icons, pins, SSH keys and
-  aliases in SSH config intact, and never recursively removes user directories.
-  Unpin apps before removal if desired. If an upgrade reports a collision,
-  inspect and move your edited file to a safe backup, then retry.
+  package. For version 0.2, run `./install-linux --uninstall` from its source or
+  from a newer package. The installer checks its
+  `~/.local/lib/frostlight/.install.json` receipt. It skips changed files,
+  leaves settings, icons, pins, SSH keys and aliases in SSH config intact, and
+  never recursively removes user directories. Unpin apps before removal if
+  desired. If an upgrade names files that it won't replace, inspect them and
+  move them to a safe place, then retry.
 - On the Mac close setup, disconnect clients and let any idle host exit.
   Move only the installed `~/Applications/frostlight.app` to Trash. Review
   privacy grants and Remote Login manually. Keep any access still needed for
@@ -498,7 +505,9 @@ repository and shell history. After `ditto -x -k dist/*.zip check`, run
 
 ```sh
 app=check/frostlight.app
-codesign --force --sign "${DEVELOPER_ID:?}" --options runtime --timestamp "$app"
+for bundle in "$app/Contents/Helpers/Frostlight Links.app" "$app"; do
+    codesign --force --sign "${DEVELOPER_ID:?}" --options runtime --timestamp "$bundle"
+done
 codesign --verify --deep --strict --verbose=2 "$app"
 codesign -dv --verbose=4 "$app"
 ditto -c -k --keepParent "$app" submission.zip

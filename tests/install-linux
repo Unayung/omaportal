@@ -160,13 +160,14 @@ cmp "$package/source.tar.gz" "$system/lib/frostlight/source.tar.gz"
 if grep -rIlF -e "$root" -e "$HOME" "$system"; then exit 1; fi
 
 echo unrelated > "$unit"
-if "$installer"; then exit 1; fi
-grep -Fx unrelated "$unit"
-cp linux/frostlight-manager.service "$unit"
 rm "$bin/frostlight"
 echo unrelated > "$bin/frostlight"
-if "$installer"; then exit 1; fi
+if "$installer" 2>"$root/error"; then exit 1; fi
+grep -Fx "  $unit" "$root/error"
+grep -Fx "  $bin/frostlight" "$root/error"
+grep -Fx unrelated "$unit"
 grep -Fx unrelated "$bin/frostlight"
+cp linux/frostlight-manager.service "$unit"
 # Keep edited templates, unrelated entries and links, even if a receipt
 # also names an external file with its actual hash.
 echo '# customized' >> "$apps/frostlight.desktop"
@@ -202,6 +203,43 @@ mkdir "$HOME"
 "$HOME/.local/lib/frostlight/install-linux" --uninstall
 test ! -e "$HOME/.local/lib/frostlight"
 "$installer"
+# An older version in between forgets the files that it doesn't know.
+python3 - "$HOME/.local/lib/frostlight/.install.json" <<'PYTEST'
+import json, sys
+from pathlib import Path
+receipt = Path(sys.argv[1])
+data = json.loads(receipt.read_text())
+del data[str(receipt.parent.resolve() / "doctor")]
+receipt.write_text(json.dumps(data))
+PYTEST
+"$installer"
+# A running manager becomes the new one. Nothing else starts.
+mkdir -p "$root/fake" "$XDG_RUNTIME_DIR/systemd"
+printf '#!/bin/sh\necho "$*" >> "%s"\n' "$root/systemctl" > "$root/fake/systemctl"
+chmod +x "$root/fake/systemctl"
+for option in '' --uninstall ''; do
+    PATH="$root/fake:$PATH" python3 - "$installer" $option <<'PYTEST'
+import os, pwd, runpy, socket, sys
+from types import SimpleNamespace
+place = os.path.join(os.environ["XDG_RUNTIME_DIR"], "systemd/private")
+if os.path.exists(place):
+    os.unlink(place)
+session = socket.socket(socket.AF_UNIX)
+session.bind(place)
+pwd.getpwuid = lambda uid: SimpleNamespace(pw_dir=os.environ["HOME"])
+del sys.argv[0]
+runpy.run_path(sys.argv[0], run_name="__main__")
+PYTEST
+done
+diff "$root/systemctl" - <<'LOG'
+--user daemon-reload
+--user --no-block try-restart frostlight-manager.service
+--user stop frostlight-manager.service
+--user daemon-reload
+--user daemon-reload
+--user --no-block try-restart frostlight-manager.service
+LOG
+rm -r "$XDG_RUNTIME_DIR/systemd"
 # As systemctl enable does.
 wanted="$XDG_CONFIG_HOME/systemd/user/graphical-session.target.wants/frostlight-manager.service"
 mkdir -p "$(dirname "$wanted")"

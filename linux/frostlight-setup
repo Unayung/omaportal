@@ -2,6 +2,7 @@
 """Connect a Mac to this computer, or bring both to the same version."""
 import argparse
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -20,7 +21,6 @@ import urllib.request
 
 LIB = Path(__file__).resolve().parent
 TREE = LIB.parent if (LIB.parent / "scripts/alpha-source").is_file() else None
-FROSTLIGHT = LIB / "frostlight"
 OPTIONS = ["-S", "none", *("-o" + option for option in (
     "ControlMaster=no", "ForwardAgent=no", "ForwardX11=no", "ClearAllForwardings=yes",
     "PermitLocalCommand=no", "ConnectTimeout=8", "ServerAliveInterval=15"))]
@@ -220,31 +220,56 @@ def confirm(host):
         raise Problem("Stopped, because you didn't confirm the Mac's key.")
 
 
+def public_half(key):
+    """The file with the public half of a key, if this computer has the key."""
+    if key.suffix == ".pub":
+        return key if key.is_file() else None
+    public = Path(f"{key}.pub")
+    if key.is_file() and not public.is_file():
+        # ssh does without this file, but the Mac needs what is in it.
+        made = subprocess.run(["ssh-keygen", "-y", "-f", key], stdout=subprocess.PIPE)
+        if made.returncode:
+            raise Problem(f"Could not read the key {key}.")
+        public.write_bytes(made.stdout)
+    return public if public.is_file() else None
+
+
 def authorize(host):
+    """Hands this computer's key to the Mac. A new one never takes the place of another."""
     config = subprocess.run(["ssh", "-G", "--", host], stdin=subprocess.DEVNULL, capture_output=True).stdout
     paths = [Path(line.split(" ", 1)[1]).expanduser() for line in config.decode(errors="replace").splitlines()
-             if line.startswith("identityfile ")]
-    key = next((path for path in paths if Path(f"{path}.pub").is_file()), None)
-    if not key:
-        key = paths[0] if len(paths) == 1 else Path.home() / ".ssh/id_ed25519"
+             if line.startswith("identityfile ") and line != "identityfile none"]
+    usual = Path.home() / ".ssh/id_ed25519"
+    public = next(filter(None, map(public_half, paths or [usual])), None)
+    if not public:
+        key = usual if usual in paths or not paths else paths[0]
+        if re.search("[%$]", str(key)):
+            raise Problem(f"Hand the Mac the key {key}, which your SSH configuration names, with ssh-copy-id. "
+                          "Then repeat this.")
         say(f"\nThis computer needs a key of its own. Creating {key}. A passphrase is optional.")
         key.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-f", key], check=True)
-    locked = subprocess.run(["ssh-keygen", "-y", "-P", "", "-f", key], stdin=subprocess.DEVNULL,
-                            capture_output=True).returncode
-    public = Path(f"{key}.pub").read_text().split()[1]
-    if locked and public not in subprocess.run(["ssh-add", "-L"], capture_output=True).stdout.decode():
-        say(f"\n{key} has a passphrase. Unlock it for this session:")
-        subprocess.run(["ssh-add", key])
-        if reach(host)[0] == "ready":
-            return
+        public = Path(f"{key}.pub")
+    key = public.with_suffix("")
+    if key.is_file() and subprocess.run(["ssh-keygen", "-y", "-P", "", "-f", key], stdin=subprocess.DEVNULL,
+                                        capture_output=True).returncode:
+        unlocked = subprocess.run(["ssh-add", "-L"], capture_output=True).stdout.decode()
+        if public.read_text().split()[1] not in unlocked:
+            say(f"\n{key} has a passphrase. Unlock it for this session:")
+            if subprocess.run(["ssh-add", key]).returncode:
+                raise Problem("Frostlight connects many times, so an SSH agent has to keep this key unlocked. "
+                              "Start one for your session,\nor create a key without a passphrase. Then repeat this.")
+            if reach(host)[0] == "ready":
+                return
     say("\nNow the Mac has to accept this computer. Type your password for the Mac once:")
-    subprocess.run(["ssh-copy-id", "-i", f"{key}.pub", host], stdout=subprocess.DEVNULL)
+    # Without the private half beside it, the key is in an agent.
+    force = [] if key.is_file() else ["-f"]
+    subprocess.run(["ssh-copy-id", *force, "-i", public, host], stdout=subprocess.DEVNULL)
 
 
 def connect(host):
     """Ends when this computer can sign in without a question."""
-    told, tries = None, 0
+    told, asked = None, False
     while True:
         state, error = reach(host)
         if state == "ready":
@@ -259,8 +284,8 @@ def connect(host):
             time.sleep(2)
         elif state == "unverified":
             confirm(host)
-        elif state == "rejected" and tries < 3:
-            tries += 1
+        elif state == "rejected" and not asked:
+            asked = True
             authorize(host)
         else:
             raise Problem(error.strip().splitlines()[-1] if error.strip() else "The connection failed.")
@@ -271,6 +296,9 @@ def get_tools(mac):
     if "clang" in missing:
         raise Problem(f"{mac.name} needs Apple's command line tools to build its app. On the Mac, run "
                       "xcode-select --install in Terminal, then repeat this.")
+    if "rust" in missing and mac.known.get("rustup"):
+        # It comes before any other one.
+        raise Problem(f"The Rust on {mac.name} is too old to build its app. Run rustup update there, then repeat this.")
     if missing:
         if not mac.known.get("brew"):
             raise Problem(f"{mac.name} needs Rust and Opus to build its app. Install Homebrew from brew.sh on the "
@@ -284,10 +312,10 @@ def get_tools(mac):
             raise Problem(f"Homebrew on {mac.name} has no recent enough Rust yet. Run brew update there.")
 
 
-def build(mac, sign):
+def build(mac):
     with Progress(f"{mac.name}: building its app") as progress:
-        mac.run("unpack", data=mac.source.archive, progress=progress)
-        mac.run("build", mac.source.id, sign, progress=progress)
+        mac.run("unpack", mac.source.id, data=mac.source.archive, progress=progress)
+        mac.run("build", mac.source.id, progress=progress)
     return mac.run("fetch")
 
 
@@ -302,21 +330,29 @@ def prebuilt(mac):
     return path.read_bytes() if fits and info.get("FrostlightSource") == mac.source.id else None
 
 
-def install(mac, others=()):
+def install(mac, others=(), older=False):
     """Puts the matching app on the Mac. If none came along, one gets built, there if possible."""
     if mac.current():
         say(f"{mac.name}: already has this version.")
-        return
-    apple = "anchor apple" in mac.known.get("signer", "")
+        return None
+    theirs = mac.known.get("version", "")
+    if numbers(theirs) > numbers(mac.source.version) and not older:
+        say(f"{mac.name}: keeps version {theirs}, which is newer than {mac.source.version} here. "
+            "To go back there, too, run frostlight update --macs.")
+        return None
     app = prebuilt(mac)
-    step = ["adopt", "" if apple else "local"] if app else ["install"]
+    builder = None
     if not app:
         # Another Mac's app only fits the same processor.
         builder = next((m for m in (mac, *others) if not m.missing() and m.known["arch"] == mac.known["arch"]), None)
         if not builder:
             get_tools(mac)
             builder = mac
-        app = build(builder, "" if apple and builder is mac else "local")
+        app = build(builder)
+    # It has no signature of anyone yet. This Mac's own is what macOS ties the permissions to.
+    step = ["adopt", "" if "anchor apple" in mac.known.get("signer", "") else "local"]
+    if builder is mac:
+        step.append("built")
     try:
         result = mac.facts(*step, data=app)
     except Problem as problem:
@@ -328,7 +364,8 @@ def install(mac, others=()):
     say(f"{mac.name}: installed version {mac.source.version}.")
     if result.get("signature") == "adhoc":
         say(f"{mac.name}: could not sign it, so macOS will ask for its permissions after every update.\n"
-            "Running xcode-select --install on the Mac changes that.")
+            + (f"It said: {result.get('reason')}" if mac.known.get("clang") else
+               "Running xcode-select --install on the Mac changes that."))
     return result
 
 
@@ -340,8 +377,10 @@ def allow(mac):
         return
     mac.run("permissions")
     names = " and ".join(name for key, name in wanted.items() if given.get(key) != "1")
-    say(f"\nOn the Mac, allow {names} in the window that just opened there.\n"
-        "Waiting for that. Ctrl+C stops waiting. You can allow it any time later.")
+    say(f"\nOn the Mac, allow {names} in the window that just opened there.")
+    if not sys.stdin.isatty():
+        return
+    say("Waiting for that. Ctrl+C stops waiting. You can allow it any time later.")
     try:
         while any(given.get(key) != "1" for key in wanted):
             time.sleep(3)
@@ -492,7 +531,7 @@ def newer_release(folder):
             return None
         say(f"This computer: getting version {version}")
         archive = fetch(f"{releases}/download/v{version}/{name}.tar.gz")
-    except OSError as error:
+    except (OSError, http.client.HTTPException) as error:
         say(f"This computer: could not get it. {error}")
         return None
     if hashlib.sha256(archive).hexdigest() != digest:
@@ -523,13 +562,11 @@ def update_here():
             if running.returncode:
                 raise Problem("\n".join(progress.lines[-12:]) + f"\n\nThis computer: not updated. See {progress.path}")
     say("This computer: updated.")
-    # Running mirrors reconnect by themselves. The next request starts the new manager.
-    subprocess.run([FROSTLIGHT, "manager", "stop"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    os.execv(sys.executable, [sys.executable, str(LIB / "frostlight-setup"), *sys.argv[1:], "--macs"])
+    os.execv(sys.executable, [sys.executable, str(LIB / "frostlight-setup"), *sys.argv[1:], "--updated"])
 
 
 def update(args):
-    if not args.macs:
+    if not (args.macs or args.updated):
         update_here()
     source = Source()
     saved = machines()
@@ -543,7 +580,9 @@ def update(args):
     failed = len(found) < len(hosts)
     for mac in found:
         try:
-            if install(mac, [other for other in found if other is not mac]):
+            result = install(mac, [other for other in found if other is not mac], older=args.macs)
+            # A Mac that kept them may lack one on purpose.
+            if result and result.get("permissions") == "new":
                 allow(mac)
         except Problem as problem:
             say(f"{mac.name}: {problem}")
@@ -559,7 +598,9 @@ def main():
     first.add_argument("host", nargs="?", metavar="USER@MAC")
     again = commands.add_parser("update", help="bring this computer and its Macs to the same version")
     again.add_argument("--machine", metavar="HOST", help="only this Mac")
-    again.add_argument("--macs", action="store_true", help="leave this computer as it is")
+    again.add_argument("--macs", action="store_true",
+                       help="leave this computer as it is and bring its version to the Macs, even if theirs is newer")
+    again.add_argument("--updated", action="store_true", help=argparse.SUPPRESS)
     commands.add_parser("identify")
     args = parser.parse_args()
     try:

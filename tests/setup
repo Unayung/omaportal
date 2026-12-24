@@ -25,8 +25,15 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-CERTIFICATE = "0123456789ABCDEF0123456789ABCDEF01234567"
 APPLE = "A" * 40
+
+
+def certificate(mac):
+    """Every Mac makes one of its own."""
+    return hashlib.sha1(mac.encode()).hexdigest().upper()
+
+
+CERTIFICATE = certificate("studio")
 
 MAC_TOOLS = {
     "uname": """
@@ -51,6 +58,7 @@ MAC_TOOLS = {
         echo '   Compiling frostlight-mac' >&2
         mkdir -p "$CARGO_TARGET_DIR/release"
         cp "$HOME/program" "$CARGO_TARGET_DIR/release/frostlight"
+        [ ! -e "$HOME/busy" ] || echo another > "$HOME/Library/Caches/frostlight/build/unpacked"
     """,
     "clang": '''
         for output; do :; done
@@ -65,6 +73,9 @@ MAC_TOOLS = {
     "socketfilterfw": """
         [ "$1" = --getglobalstate ] || exit 1
         [ -e "$HOME/firewall" ] && echo 'Firewall is enabled. (State = 1)' || echo 'Firewall is disabled. (State = 0)'
+    """,
+    "tccutil": """
+        echo "$*" >> "$HOME/events"
     """,
     "open": '''
         echo "open $*" >> "$HOME/events"
@@ -94,7 +105,7 @@ rule = {{None: None, "-": 'cdhash H"1234"', "{APPLE}": 'identifier "com.bgub.bea
 if "--sign" in args:
     identity = args[args.index("--sign") + 1]
     if (Path.home() / "unable").exists() and identity != "-":
-        sys.exit("the codesign_allocate helper tool cannot be found or used")
+        sys.exit("replacing existing signature\\nthe codesign_allocate helper tool cannot be found or used")
     if identity == "{APPLE}" and (Path.home() / "locked").exists():
         sys.exit("errSecInternalComponent")
     if identity not in ("-", "{APPLE}"):
@@ -111,7 +122,7 @@ else:
     sys.exit(0 if signer and all(w == rule for w in wanted) else 3)
 """
 SECURITY = f"""
-import sys
+import hashlib, sys
 from pathlib import Path
 action, *args = sys.argv[1:]
 if action == "create-keychain":
@@ -125,7 +136,8 @@ elif action == "find-identity" and "-v" in args:
     if (Path.home() / "developer").exists():
         print('  1) {APPLE} "Apple Development: Sam (TEAM)"')
 elif action == "find-identity":
-    print('Policy: Code Signing\\n  1) {CERTIFICATE} "Frostlight on this Mac" (CSSMERR_TP_NOT_TRUSTED)')
+    own = hashlib.sha1(Path.home().name.encode()).hexdigest().upper()
+    print(f'Policy: Code Signing\\n  1) {{own}} "Frostlight on this Mac" (CSSMERR_TP_NOT_TRUSTED)')
 """
 # What cargo leaves behind. It knows whether macOS lets it work.
 PROGRAM = """#!/bin/bash
@@ -145,7 +157,7 @@ from pathlib import Path
 root = Path(os.environ["LAB"])
 args = sys.argv[1:]
 if args[0] == "-G":
-    print("user sam\\nidentityfile ~/.ssh/id_ed25519")
+    print("user sam", *(f"identityfile {key}" for key in os.environ["KEYS"].split()), sep="\\n")
     sys.exit()
 host, command = args[args.index("--") + 1:]
 mac = root / host.rpartition("@")[2]
@@ -187,15 +199,25 @@ class Lab(unittest.TestCase):
         tools.mkdir()
         self.script(tools / "ssh", SSH)
         self.script(tools / "ssh-copy-id", """#!/bin/bash
+            if [[ $1 == -f ]]; then shift; else [[ -f ${2%.pub} ]] || exit 1; fi
             [[ $1 == -i && $(<"$2") == *'test-key'* ]] || exit 1
             echo "copied $3" >> "$LAB/events"
             file="$LAB/${3#*@}/state"; sed -i 1d "$file"
         """)
         self.script(tools / "ssh-keygen", """#!/bin/bash
             key=${*: -1}
-            if [[ $1 == -y ]]; then exit 0; fi
+            if [[ $1 == -y ]]; then
+                [[ $(<"$key") == private || $2 != -P ]] || exit 1
+                echo 'ssh-ed25519 test-key'
+                exit
+            fi
+            [[ ! -e $key ]] || { echo "$key already exists. Overwrite (y/n)?"; exit 1; }
             echo private > "$key"; echo 'ssh-ed25519 test-key sam' > "$key.pub"
             echo "made $key" >> "$LAB/events"
+        """)
+        self.script(tools / "ssh-add", """#!/bin/bash
+            [[ -e $LAB/agent ]] || { echo 'Could not open a connection to your authentication agent.' >&2; exit 2; }
+            if [[ $1 == -L ]]; then cat "$LAB/agent"; else echo "ssh-ed25519 test-key $1" >> "$LAB/agent"; fi
         """)
         self.script(self.lib / "frostlight-launcher", """#!/bin/bash
             echo "launcher $*" >> "$LAB/events"
@@ -206,6 +228,7 @@ class Lab(unittest.TestCase):
         shutil.copy(ROOT / "linux/frostlight-setup", self.lib)
         subprocess.run([ROOT / "scripts/alpha-source", "archive", self.lib / "source.tar.gz"], check=True)
         env = dict(HOME=str(self.home), LAB=str(self.root), PATH=f"{tools}:{os.environ['PATH']}",
+                   KEYS="~/.ssh/id_rsa ~/.ssh/id_ed25519",
                    XDG_CONFIG_HOME=str(self.home / ".config"), XDG_CACHE_HOME=str(self.home / ".cache"))
         patcher = patch.dict(os.environ, env)
         patcher.start()
@@ -243,10 +266,12 @@ class Lab(unittest.TestCase):
         rows = [dict(id=f"{i:016x}", host=host) for i, host in enumerate(hosts)]
         (folder / "machines.json").write_text(json.dumps(dict(default=rows[0]["id"], machines=rows)))
 
-    def run_tool(self, *args, answers="", code=None):
+    def run_tool(self, *args, answers="", code=None, terminal=True):
         out = io.StringIO()
         result = None
-        with patch.object(sys, "argv", ["frostlight-setup", *args]), patch.object(sys, "stdin", io.StringIO(answers)), \
+        keyboard = io.StringIO(answers)
+        keyboard.isatty = lambda: terminal
+        with patch.object(sys, "argv", ["frostlight-setup", *args]), patch.object(sys, "stdin", keyboard), \
                 patch.object(self.tool.time, "sleep"), contextlib.redirect_stdout(out):
             try:
                 self.tool.main()
@@ -288,6 +313,54 @@ class Lab(unittest.TestCase):
         # Tests belong to those who change the source. Updates only build.
         self.assertEqual(len((self.studio / "cargo").read_text().splitlines()), 1)
         self.assertNotIn("firewall", text)
+
+    def test_a_key_that_is_there_already(self):
+        folder = self.home / ".ssh"
+        folder.mkdir()
+        key, public = folder / "id_ed25519", folder / "id_ed25519.pub"
+        # Only the private half, which is all that ssh needs.
+        key.write_text("private")
+        (self.studio / "state").write_text("rejected\nready")
+        self.run_tool("setup", "studio")
+        self.assertEqual(key.read_text(), "private")
+        self.assertIn("test-key", public.read_text())
+        self.assertEqual(self.events(), ["copied studio", "launcher --add-machine studio"])
+        # Only the public half. The other one is in an agent.
+        for path in (key, public):
+            path.unlink()
+        (self.root / "events").unlink()
+        named = folder / "mac.pub"
+        named.write_text("ssh-ed25519 test-key sam\n")
+        for names in ("~/.ssh/mac", "~/.ssh/mac.pub"):
+            (self.studio / "state").write_text("rejected\nready")
+            with patch.dict(os.environ, KEYS=names):
+                self.run_tool("setup", "studio")
+        self.assertEqual([event for event in self.events() if "launcher" not in event], ["copied studio"] * 2)
+        self.assertEqual([path.name for path in folder.iterdir()], ["mac.pub"])
+        # A name that only ssh can read.
+        (self.studio / "state").write_text("rejected\nready")
+        with patch.dict(os.environ, KEYS="%d/.ssh/mac"):
+            self.assertIn("Hand the Mac the key %d/.ssh/mac", self.run_tool("setup", "studio", code=1))
+
+    def test_a_key_with_a_passphrase(self):
+        folder = self.home / ".ssh"
+        folder.mkdir()
+        (folder / "id_ed25519").write_text("locked")
+        (folder / "id_ed25519.pub").write_text("ssh-ed25519 test-key sam\n")
+        # Without an agent, nothing here could use it later.
+        (self.studio / "state").write_text("rejected\nready")
+        self.assertIn("an SSH agent has to keep this key unlocked", self.run_tool("setup", "studio", code=1))
+        self.assertEqual(self.events(), [])
+        (self.root / "agent").touch()
+        text = self.run_tool("setup", "studio")
+        self.assertIn("has a passphrase. Unlock it", text)
+        self.assertEqual(self.events(), ["copied studio", "launcher --add-machine studio"])
+        # The agent has it now.
+        (self.studio / "state").write_text("rejected\nready")
+        self.assertNotIn("has a passphrase", self.run_tool("setup", "studio"))
+        # A Mac that still doesn't want it won't change its mind.
+        (self.studio / "state").write_text("rejected\nrejected")
+        self.assertIn("Permission denied", self.run_tool("setup", "studio", code=1))
 
     def test_a_firewall_will_ask(self):
         (self.studio / "firewall").touch()
@@ -396,19 +469,61 @@ class Lab(unittest.TestCase):
         text = self.run_tool("update", answers="n\n", code=1)
         self.assertIn("Kept the installed version", text)
         self.assertEqual(self.installed()[1], "B" * 40)
+        self.assertFalse((self.studio / "events").exists())
         self.run_tool("update", answers="y\n")
         self.assertEqual(self.installed()[1], CERTIFICATE)
+        # What macOS allowed the old one is of no use to the new one.
+        stale = ["reset ScreenCapture com.bgub.beam", "reset Accessibility com.bgub.beam"]
+        self.assertEqual((self.studio / "events").read_text().splitlines(), stale)
         # An ad hoc build never kept its permissions, so there is nothing to ask.
         signer.write_text("-")
         self.change_source("README.md", b"Changed again")
         self.run_tool("update")
         self.assertEqual(self.installed()[1], CERTIFICATE)
+        self.assertEqual((self.studio / "events").read_text().splitlines(), stale * 2)
         # A developer's own certificate stays in use.
         (self.studio / "developer").touch()
         signer.write_text(APPLE)
         self.change_source("README.md", b"Changed once more")
         self.run_tool("update")
         self.assertEqual(self.installed()[1], APPLE)
+        self.assertEqual((self.studio / "events").read_text().splitlines(), stale * 2)
+
+    def test_waiting_for_permissions(self):
+        self.save("studio")
+        # Nobody is there to stop it.
+        text = self.run_tool("update", terminal=False)
+        self.assertIn("On the Mac, allow", text)
+        self.assertNotIn("Waiting", text)
+        # Whoever only watches doesn't have to hear about it again.
+        (self.studio / "allowed").unlink()
+        self.change_source("README.md", b"Changed")
+        text = self.run_tool("update")
+        self.assertIn("installed version", text)
+        self.assertNotIn("On the Mac, allow", text)
+
+    def test_a_newer_mac_stays_newer(self):
+        self.save("studio")
+        (self.studio / "allowed").touch()
+        self.run_tool("update")
+        info = self.studio / "Applications/frostlight.app/Contents/Info.plist"
+        newer = plistlib.loads(info.read_bytes()) | dict(CFBundleShortVersionString="99.0.1", FrostlightSource="newer")
+        info.write_bytes(plistlib.dumps(newer))
+        for command in (("update",), ("update", "--updated"), ("setup", "studio")):
+            self.assertIn("studio: keeps version 99.0.1", self.run_tool(*command))
+            self.assertEqual(self.installed()[0], "newer")
+        self.run_tool("update", "--macs")
+        self.assertEqual(self.installed(), (self.tool.Source().id, CERTIFICATE))
+
+    def test_two_computers_at_once(self):
+        self.save("studio")
+        (self.studio / "allowed").touch()
+        (self.studio / "busy").touch()
+        self.assertIn("Another computer is updating this Mac", self.run_tool("update", code=1))
+        self.assertFalse((self.studio / "Applications/frostlight.app").exists())
+        (self.studio / "busy").unlink()
+        self.run_tool("update")
+        self.assertEqual(self.installed(), (self.tool.Source().id, CERTIFICATE))
 
     def test_failures_change_nothing(self):
         self.save("studio", "attic")
@@ -434,14 +549,19 @@ class Lab(unittest.TestCase):
         for home in (self.studio, attic):
             (home / "allowed").touch()
         self.run_tool("update")
-        self.assertEqual(self.installed(), self.installed(attic))
-        self.assertFalse((attic / "Library").exists())
+        # Each has a signature of its own, so either can build the next one.
+        self.assertEqual(self.installed(), (self.tool.Source().id, CERTIFICATE))
+        self.assertEqual(self.installed(attic), (self.tool.Source().id, certificate("attic")))
+        self.assertFalse((attic / "Library/Caches/frostlight/build").exists())
+        self.assertFalse((attic / "cargo").exists())
         # Alone, it offers to get the tools.
         shutil.rmtree(attic / "Applications")
         self.save("attic")
         self.assertIn("Nothing was installed", self.run_tool("update", code=1))
         self.script(attic / ".cargo/bin/cargo", "#!/bin/bash\n" + textwrap.dedent(MAC_TOOLS["cargo"]).replace("1.99.1", "1.80.0"))
         self.assertIn("no recent enough Rust", self.run_tool("update", answers="y\n", code=1))
+        self.script(attic / ".cargo/bin/rustup", "#!/bin/bash")
+        self.assertIn("Run rustup update there", self.run_tool("update", code=1))
         self.script(attic / ".cargo/bin/cargo", "#!/bin/bash\n" + textwrap.dedent(MAC_TOOLS["cargo"]))
         self.run_tool("update")
         (attic / "no-clang").touch()
@@ -458,25 +578,32 @@ class Lab(unittest.TestCase):
         text = self.run_tool("update")
         self.assertIn("attic: installed version", text)
         self.assertNotIn("building", text)
-        self.assertEqual(self.installed(attic), (self.tool.Source().id, CERTIFICATE))
+        own = certificate("attic")
+        self.assertEqual(self.installed(attic), (self.tool.Source().id, own))
         self.assertEqual((attic / "events").read_text(), "quietly codesign\n" * 2)
         self.assertFalse((attic / "Library/Caches/frostlight/build").exists())
         helper = attic / "Applications/frostlight.app/Contents/Helpers/Frostlight Links.app/Contents"
-        self.assertEqual((helper / "_CodeSignature/signer").read_text(), CERTIFICATE)
+        self.assertEqual((helper / "_CodeSignature/signer").read_text(), own)
         self.assertIn("already has this version", self.run_tool("update"))
         # The next one has the same signer, so macOS asks nothing.
         self.change_source("README.md", b"Changed")
         self.bring_app()
         self.assertNotIn("permissions", self.run_tool("update"))
-        self.assertEqual(self.installed(attic), (self.tool.Source().id, CERTIFICATE))
+        self.assertEqual(self.installed(attic), (self.tool.Source().id, own))
         # A Mac that can't sign gets the app as it came, and an explanation.
         self.change_source("README.md", b"Changed again")
         self.bring_app()
         (attic / "unable").touch()
         self.assertIn("Kept the installed version", self.run_tool("update", answers="n\n", code=1))
-        self.assertEqual(self.installed(attic)[1], CERTIFICATE)
-        self.assertIn("after every update", self.run_tool("update", answers="y\n"))
+        self.assertEqual(self.installed(attic)[1], own)
+        self.assertIn("xcode-select --install on the Mac changes that", self.run_tool("update", answers="y\n"))
         self.assertEqual(self.installed(attic), (self.tool.Source().id, "-"))
+        # Those tools don't help where they are there already.
+        (attic / "no-clang").unlink()
+        self.change_source("README.md", b"Changed once more")
+        self.bring_app()
+        text = self.run_tool("update")
+        self.assertIn("It said: the codesign_allocate helper tool cannot be found", text)
 
     def test_an_app_that_does_not_fit_stays_here(self):
         self.save("studio")
@@ -489,25 +616,31 @@ class Lab(unittest.TestCase):
 
     def test_a_locked_developer_identity(self):
         self.save("studio")
-        for name in ("allowed", "developer", "locked"):
-            (self.studio / name).touch()
-        self.bring_app()
-        # Nothing depends on it yet, so the Mac's own key signs.
-        self.run_tool("update")
-        self.assertEqual(self.installed()[1], CERTIFICATE)
         signer = self.studio / "Applications/frostlight.app/Contents/_CodeSignature/signer"
-        signer.write_text(APPLE)
-        self.change_source("README.md", b"Changed")
-        self.bring_app()
-        self.assertIn("Kept the installed version", self.run_tool("update", answers="n\n", code=1))
-        self.assertEqual(self.installed()[1], APPLE)
-        (self.studio / "locked").unlink()
-        self.run_tool("update")
-        self.assertEqual(self.installed(), (self.tool.Source().id, APPLE))
+        for name in ("allowed", "developer"):
+            (self.studio / name).touch()
+        # Whether the app came along or this Mac builds it.
+        for bring in (self.bring_app, (self.lib / "frostlight-macos-arm64.tar.gz").unlink):
+            shutil.rmtree(self.studio / "Applications", ignore_errors=True)
+            (self.studio / "locked").touch()
+            bring()
+            # Nothing depends on it yet, so the Mac's own key signs.
+            self.run_tool("update")
+            self.assertEqual(self.installed()[1], CERTIFICATE)
+            signer.write_text(APPLE)
+            self.change_source("README.md", str(bring).encode())
+            if bring == self.bring_app:
+                bring()
+            self.assertIn("Kept the installed version", self.run_tool("update", answers="n\n", code=1))
+            self.assertEqual(self.installed()[1], APPLE)
+            (self.studio / "locked").unlink()
+            self.run_tool("update")
+            self.assertEqual(self.installed(), (self.tool.Source().id, APPLE))
 
     def test_update_from_a_release(self):
         machine = os.uname().machine
         files = {}
+        cut_off = 0
 
         class Releases(BaseHTTPRequestHandler):
             def do_GET(self):
@@ -518,6 +651,7 @@ class Lab(unittest.TestCase):
                     self.end_headers()
                 elif self.path in files:
                     self.send_response(200)
+                    self.send_header("Content-Length", len(files[self.path]) + cut_off)
                     self.end_headers()
                     self.wfile.write(files[self.path])
                 else:
@@ -560,11 +694,14 @@ class Lab(unittest.TestCase):
         publish("9.10.0", "other")
         self.assertIn("nothing for this processor", self.run_tool("update"))
         publish("9.10.0")
+        cut_off = 1
+        self.assertIn("could not get it. IncompleteRead", self.run_tool("update"))
+        cut_off = 0
         self.assertEqual(self.events(), [])
         with patch.object(self.tool.os, "execv", side_effect=SystemExit) as goes_on:
             self.assertIn("getting version 9.10.0", self.run_tool("update"))
-        self.assertEqual(goes_on.call_args.args[1][1:], [str(self.lib / "frostlight-setup"), "update", "--macs"])
-        self.assertEqual(self.events(), [f"installed frostlight-9.10.0-linux-{machine}", "manager stop"])
+        self.assertEqual(goes_on.call_args.args[1][1:], [str(self.lib / "frostlight-setup"), "update", "--updated"])
+        self.assertEqual(self.events(), [f"installed frostlight-9.10.0-linux-{machine}"])
         (self.root / "broken").touch()
         self.assertIn("not updated. See", self.run_tool("update", code=1))
         before = self.events()
@@ -597,8 +734,8 @@ class Lab(unittest.TestCase):
         # From there on, the new version of this program goes on.
         with patch.object(self.tool.os, "execv", side_effect=SystemExit) as goes_on:
             self.run_tool("update")
-        self.assertEqual(goes_on.call_args.args[1][1:], [str(self.lib / "frostlight-setup"), "update", "--macs"])
-        self.assertEqual(self.events(), ["installed", "installed", "manager stop"])
+        self.assertEqual(goes_on.call_args.args[1][1:], [str(self.lib / "frostlight-setup"), "update", "--updated"])
+        self.assertEqual(self.events(), ["installed", "installed"])
 
 
 if __name__ == "__main__":
