@@ -354,6 +354,29 @@ def offer_unlock(mac):
     say(f"Screen Sharing is on. When {mac.name} is locked, Frostlight now asks for your password there.")
 
 
+def offer_links(mac):
+    """A link in a mirror opens a browser on the Mac, out of sight."""
+    def on():
+        return mac.run("links").strip() == b"on"
+
+    if on():
+        return
+    if not agree(f"\nWhen you click a link in an app of {mac.name} here, open it in the browser of this computer? "
+                 "For that,\nFrostlight Links has to be the Mac's default browser. It hands all other links on to the "
+                 "one you have now."):
+        return
+    mac.run("links", "on")
+    say("\nmacOS now asks about the default browser on the Mac's screen. Choose Frostlight Links there.\n"
+        "Waiting for that. Ctrl+C stops waiting.")
+    try:
+        while not on():
+            time.sleep(3)
+    except KeyboardInterrupt:
+        print()
+        return
+    say("Links open here now.")
+
+
 def machines():
     folder = Path(os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config")
     try:
@@ -375,6 +398,7 @@ def setup(args, source):
     install(mac, others)
     allow(mac)
     offer_unlock(mac)
+    offer_links(mac)
     if not any(machine["host"] == host for machine in machines()):
         subprocess.run([LIB / "frostlight-launcher", "--add-machine", host], check=True, stdout=subprocess.DEVNULL)
     say(f"\n{mac.name} is ready. Open its apps with frostlight launcher.")

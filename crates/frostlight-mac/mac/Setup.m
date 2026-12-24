@@ -92,6 +92,12 @@ static void openSettings(NSString *pane) {
 }
 @end
 
+bool linksComeHere(void) {
+    NSURL *app = [NSWorkspace.sharedWorkspace
+        URLForApplicationToOpenURL:[NSURL URLWithString:@"https://example.com"]];
+    return app && [[NSBundle bundleWithURL:app].bundleIdentifier isEqual:@"com.bgub.beam.links"];
+}
+
 void frostlightSetup(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];

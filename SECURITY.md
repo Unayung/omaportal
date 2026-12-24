@@ -50,6 +50,9 @@ much more access than the window on screen suggests.
   concurrent local input. Use `--view-only` to suppress remote input
   and transfers. Opening an app or creating a virtual display can still
   change the desktop. An SSH user can request a different session.
+- **Links.** If you choose so in the setup, the Mac can open pages in the
+  Linux browser: one for each click or key in a mirror, within seconds of it,
+  and only `http` and `https`. Linux can have the Mac open that page itself.
 - **Clipboard and files.** Transfers are enabled by default for interactive
   streams. Either endpoint can replace clipboard contents. A connected
   viewer trusts incoming clipboard messages without asking separately for

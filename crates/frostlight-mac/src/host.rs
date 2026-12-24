@@ -1,7 +1,9 @@
 mod incoming;
+mod links;
 mod output;
 mod service;
 use incoming::{Action, Incoming};
+use links::Links;
 use output::{OUTPUT, Output};
 
 use crate::protocol::{Command, Size, line};
@@ -88,6 +90,7 @@ fn bridge(args: &[String]) -> Result<()> {
         ["resident"] => return service::resident(),
         // The next query sees permissions that changed in the meantime.
         ["retire"] => return service::retire(),
+        ["links", rest @ ..] => return links::switch(rest),
         ["unlock-console"] => process::exit(unsafe { frostlightUnlockConsole() }),
         ["unlock-finish", sid] => {
             let sid: u64 = sid.parse().context("Invalid session ID")?;
@@ -306,11 +309,17 @@ extern "C" fn frostlightRead(screen: u32, allowed: bool) {
     let out = OUTPUT.get().unwrap();
     let allowed = allowed && !out.view;
     let mut incoming = Incoming::default();
+    let mut links: Option<Links> = None;
     while line(&mut reader, &mut buf).is_ok() {
         let action = match incoming.parse(out, &buf, &mut reader, clipboard) {
             Ok(action) => action,
             Err(_) => break,
         };
+        if let Some(links) = &links
+            && let Action::Command(cmd) = &action
+        {
+            links.follow(cmd);
+        }
         match action {
             Action::Continue => continue,
             Action::Paste(data) => {
@@ -356,6 +365,17 @@ extern "C" fn frostlightRead(screen: u32, allowed: bool) {
                 Command::Close if allowed => unsafe { closeWindow() },
                 Command::Mute(b) => unsafe { muteAudio(b) },
                 Command::Picture(codec) => unsafe { selectPicture(codec) },
+                // On a desktop, the Mac's own browser is in reach.
+                Command::Link(1) if allowed && screen == 0 && links.is_none() => {
+                    links = Links::start(out)
+                        .inspect_err(|e| eprintln!("Links stay on this Mac: {e}"))
+                        .ok();
+                }
+                Command::Link(2) if allowed => {
+                    if let Some(Err(e)) = links.as_ref().map(Links::bring_back) {
+                        eprintln!("Could not open a link here: {e}");
+                    }
+                }
                 Command::Menu(row) if allowed => unsafe {
                     // Most commands go to the window with the focus, and some copy.
                     if !inputFocused() {
@@ -372,6 +392,7 @@ extern "C" fn frostlightRead(screen: u32, allowed: bool) {
             },
         }
     }
+    drop(links);
     input.apply(Command::Reset, emit);
     unsafe { frostlightExit(0) }
 }

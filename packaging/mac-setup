@@ -171,6 +171,8 @@ case ${1:-} in
     tools) brew install rust opus </dev/null ;;
     permissions) open -n "$app" ;;
     console) "$app/Contents/MacOS/frostlight" --bridge unlock-console ;;
+    # Whether links come to Linux, and with on or off a question on the Mac.
+    links) "$app/Contents/MacOS/frostlight" --bridge links ${2:+"$2"} ;;
     sharing) open "x-apple.systempreferences:com.apple.Sharing-Settings.extension" ;;
     status)
         # A running host keeps what macOS told it at its start.

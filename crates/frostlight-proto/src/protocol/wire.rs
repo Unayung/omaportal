@@ -42,6 +42,8 @@ pub const MENU_ENABLED: u8 = 1;
 /// The row opens another menu.
 pub const MENU_LEADS: u8 = 2;
 pub const MENU_MARKED: u8 = 4;
+/// A web address that the mirrored app opened.
+pub const LINK: [u8; 4] = *b"lnk2";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Header {

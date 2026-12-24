@@ -1,6 +1,7 @@
 #import "Host.h"
 #import "WindowGeometry.h"
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
+#include <libproc.h>
 #include <stdatomic.h>
 #include <time.h>
 #include <unistd.h>
@@ -198,6 +199,17 @@ pid_t mirroredApp(void) {
     NSRunningApplication *app =
         mirror.selected ? owner : NSWorkspace.sharedWorkspace.frontmostApplication;
     return app.processIdentifier;
+}
+
+bool openedByMirror(int32_t pid) {
+    if (!mirror.selected)
+        return false;
+    if (pid == owner.processIdentifier)
+        return true;
+    // Apps keep their helpers inside.
+    char path[PROC_PIDPATHINFO_MAXSIZE];
+    NSString *app = [owner.bundleURL.path stringByAppendingString:@"/"];
+    return app && proc_pidpath(pid, path, sizeof path) > 0 && [@(path) hasPrefix:app];
 }
 
 static AXUIElementRef elementAtPoint(CGPoint point, float timeout) {

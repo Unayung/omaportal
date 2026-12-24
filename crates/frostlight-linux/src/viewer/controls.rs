@@ -2,8 +2,9 @@ use super::{
     Options,
     display::{Display, Overlays},
     keys::{Keyboard, mac_key, mods},
+    links,
     menu::{self, Outcome},
-    overlay::{Action, Action::*, Bar, BlockedAction, BlockedBanner, BlockedKind},
+    overlay::{Action, Action::*, Banner, BannerAction, BannerKind, Bar},
     shortcuts::{Shortcuts, Trigger, Verdict, modifier},
     stream::Sender,
     typing::{Caret, Draft, Stroke, Typing, string, stroke},
@@ -199,10 +200,14 @@ impl WheelMotion {
     }
 }
 
+/// How long an app may take to open a link after a click.
+const LINK_WAIT: Duration = Duration::from_secs(25);
+
 pub struct Controls {
     pub bar: Bar,
     pub keyboard: Keyboard,
-    pub blocked: Option<BlockedBanner>,
+    pub banner: Option<Banner>,
+    acted: Option<Instant>,
     pub menu: menu::Menu,
     pub local_cursor: bool,
     pub allowed: bool,
@@ -297,7 +302,8 @@ impl Controls {
                 open: settings.keyboard,
                 ..Default::default()
             },
-            blocked: None,
+            banner: None,
+            acted: None,
             menu: Default::default(),
             local_cursor: false,
             allowed,
@@ -341,23 +347,46 @@ impl Controls {
         Overlays {
             bar: self.bar,
             keyboard: self.keyboard,
-            blocked: self.blocked,
+            banner: self.banner,
             commands: self.menu.view(),
         }
     }
-    pub fn set_blocked(&mut self, kind: Option<BlockedKind>) -> bool {
-        let next = kind.map(|kind| BlockedBanner {
+    pub fn set_blocked(&mut self, kind: Option<BannerKind>) -> bool {
+        let next = kind.map(|kind| Banner {
             kind,
-            hover: self
-                .blocked
-                .filter(|b| b.kind == kind)
-                .and_then(|b| b.hover),
+            hover: self.banner.filter(|b| b.kind == kind).and_then(|b| b.hover),
         });
-        if self.blocked == next {
+        if self.banner == next || kind.is_none() && self.about_link() {
             return false;
         }
-        self.blocked = next;
+        self.banner = next;
         true
+    }
+    fn about_link(&self) -> bool {
+        self.banner.is_some_and(|b| b.kind == BannerKind::Link)
+    }
+    // Something was done with the app. It may open a link now, and the last
+    // one was fine here.
+    fn act(&mut self) {
+        self.acted = Some(Instant::now());
+        if self.about_link() {
+            self.banner = None;
+        }
+    }
+    /// The app opened a link. One page for each thing done here, so that the
+    /// Mac can't open any by itself.
+    pub fn open_link(&mut self, tx: &Sender, link: &str) -> Result<bool> {
+        let asked = self.acted.take().is_some_and(|at| at.elapsed() < LINK_WAIT);
+        if !asked || !links::open(link) {
+            tx.send(Command::Link(2))?;
+            return Ok(false);
+        }
+        let hover = None;
+        self.banner.get_or_insert(Banner {
+            kind: BannerKind::Link,
+            hover,
+        });
+        Ok(true)
     }
     fn key_modifiers(&mut self, k: &SDL_KeyboardEvent) -> i32 {
         let key = modifier(k.key).unwrap_or(SDL_KMOD_NONE);
@@ -429,6 +458,9 @@ impl Controls {
         if self.shortcuts.is_some() && !d.shares_shortcuts() {
             self.shortcuts = None;
         }
+        if self.allowed && !self.bench && self.bar.app {
+            tx.ask_for_links()?;
+        }
         let menu = self.allowed && !self.bench && tx.has_menus();
         let told = std::mem::replace(&mut self.bar.menu, menu) != menu;
         // An older host has no use for text, so keep the keys coming.
@@ -487,7 +519,7 @@ impl Controls {
     }
     fn clear_hover(&mut self) {
         self.bar.hover = None;
-        if let Some(banner) = &mut self.blocked {
+        if let Some(banner) = &mut self.banner {
             banner.hover = None;
         }
         self.keyboard.hover = None;
@@ -573,6 +605,7 @@ impl Controls {
                 tx.paste(None)?;
             }
         } else if let Stroke::Text(text) = stroke {
+            self.act();
             tx.text(&text)?;
         } else if stroke == Stroke::Taken {
             // It comes back as text, if at all.
@@ -580,6 +613,9 @@ impl Controls {
             if k.down && k.key == SDLK_V && flags & COMMAND != 0 {
                 // Paste and match style, among others.
                 tx.offer()?;
+            }
+            if k.down && modifier(k.key).is_none() {
+                self.act();
             }
             self.send(tx, Command::Key(code, k.down, k.repeat, flags))?;
         }
@@ -615,6 +651,7 @@ impl Controls {
     }
     fn follow(&mut self, tx: &Sender, outcome: Outcome) -> Result<()> {
         if let Outcome::Chosen(row) = outcome {
+            self.act();
             // It may be the one that pastes.
             tx.offer()?;
             self.send(tx, Command::Menu(row))?;
@@ -665,7 +702,7 @@ impl Controls {
             self.maybe_drag_out(tx)?;
         }
         self.bar.hover = (!drag).then(|| self.bar.hit(size, x, y)).flatten();
-        let over_banner = if let Some(banner) = &mut self.blocked {
+        let over_banner = if let Some(banner) = &mut self.banner {
             banner.hover = (!drag).then(|| banner.hit(size, x, y)).flatten();
             !drag && banner.contains(size, x, y)
         } else {
@@ -695,7 +732,7 @@ impl Controls {
         let (x, y) = (b.x as f64, b.y as f64);
         let cap = self.keyboard.hit(size, x, y);
         let action = self.bar.hit(size, x, y);
-        let over_banner = self.blocked.is_some_and(|banner| banner.contains(size, x, y));
+        let over_banner = self.banner.is_some_and(|banner| banner.contains(size, x, y));
         let mask = 1u32.checked_shl(b.button as u32).unwrap_or(0);
         if self.returned() {
             self.local_buttons &= !mask;
@@ -749,10 +786,14 @@ impl Controls {
             self.local_cursor = true;
             if b.button == 1 {
                 if over_banner {
-                    match self.blocked.and_then(|banner| banner.hit(size, x, y)) {
-                        Some(BlockedAction::Focus) => self.send(tx, Command::Focus)?,
-                        Some(BlockedAction::Admit) => self.send(tx, Command::Group)?,
-                        Some(BlockedAction::Dismiss) => self.blocked = None,
+                    match self.banner.and_then(|banner| banner.hit(size, x, y)) {
+                        Some(BannerAction::Focus) => self.send(tx, Command::Focus)?,
+                        Some(BannerAction::Admit) => self.send(tx, Command::Group)?,
+                        Some(BannerAction::OnMac) => {
+                            self.banner = None;
+                            tx.send(Command::Link(2))?;
+                        }
+                        Some(BannerAction::Dismiss) => self.banner = None,
                         None => {}
                     }
                 } else {
@@ -780,6 +821,7 @@ impl Controls {
                 }
             }
             if !self.unlock_button(b.button, b.down, nx, ny) && self.allowed {
+                self.act();
                 let m = self.modifiers();
                 let menu = b.button != 1 || m & CONTROL != 0;
                 if b.down && (menu || !self.bar.app && ny < MENU_BAR) {
@@ -800,7 +842,7 @@ impl Controls {
         let size = d.window_size();
         let (x, y) = (w.mouse_x as f64, w.mouse_y as f64);
         let over_ui = self.bar.hit(size, x, y).is_some()
-            || self.blocked.is_some_and(|banner| banner.contains(size, x, y))
+            || self.banner.is_some_and(|banner| banner.contains(size, x, y))
             || self.keyboard.hit(size, x, y).is_some();
         if self.returned() {
             return Ok(());
@@ -824,7 +866,7 @@ impl Controls {
         Ok(())
     }
     fn handle(&mut self, d: &Display, tx: &Sender, e: SDL_Event) -> Result<Change> {
-        let before = (self.bar, self.keyboard, self.blocked, self.menu.view());
+        let before = (self.bar, self.keyboard, self.banner, self.menu.view());
         let mut change = Change::default();
         // Only read the union member selected by SDL's event tag.
         match SDL_EventType(unsafe { e.r#type }) {
@@ -967,7 +1009,7 @@ impl Controls {
             self.show_draft(d);
             self.local_cursor |= list.is_some();
         }
-        change.repaint |= before != (self.bar, self.keyboard, self.blocked, list);
+        change.repaint |= before != (self.bar, self.keyboard, self.banner, list);
         Ok(change)
     }
 }
@@ -1278,6 +1320,58 @@ mod tests {
         Ok(())
     }
 
+    fn links_open_here(
+        d: &mut Display,
+        tx: &Sender,
+        expect: &mut impl FnMut(&str) -> Result<()>,
+    ) -> Result<()> {
+        let mut c = Controls::new(true, &Options::default(), false);
+        let link = "https://a.example/";
+        tx.able(&crate::protocol::Abilities::parse("9.0.0 links"));
+        // On a desktop, the browser is on the screen.
+        c.dispatch(d, tx, None)?;
+        expect("")?;
+        c.bar.app = true;
+        c.dispatch(d, tx, None)?;
+        c.dispatch(d, tx, None)?;
+        expect("I 1 H 1")?;
+        // Not without a reason, nor anything but a page.
+        assert!(!c.open_link(tx, link)?);
+        c.act();
+        assert!(!c.open_link(tx, "https://a.example:x/")?);
+        expect("I 1 H 2\nI 1 H 2")?;
+        assert!(c.banner.is_none());
+
+        let kind = BannerKind::Link;
+        c.banner = Some(Banner { kind, hover: None });
+        d.present(Some(c.overlays()))?;
+        // The Mac saying that nothing is in the way isn't about this.
+        assert!(!c.set_blocked(None) && c.about_link());
+        let size = d.window_size();
+        let at = Banner::bounds(size);
+        let (x, y) = ((at.0 + 150.) as f32, (at.1 + 48.) as f32);
+        click(&mut c, d, tx, x, y, x);
+        assert!(c.banner.is_none());
+        expect("I 1 H 2")?;
+        // Going on with the app means that it was fine.
+        for down in [true, false] {
+            c.banner = Some(Banner { kind, hover: None });
+            let event = SDL_Event {
+                key: SDL_KeyboardEvent {
+                    r#type: SDL_EVENT_KEY_DOWN,
+                    key: if down { SDLK_A } else { SDLK_LSHIFT },
+                    down: true,
+                    ..Default::default()
+                },
+            };
+            c.handle(d, tx, event)?;
+            assert_eq!(c.about_link(), !down);
+        }
+        expect("I 1 K 0 1 0 0\nI 1 K 56 1 0 0")?;
+        tx.able(&crate::protocol::Abilities::default());
+        Ok(())
+    }
+
     fn menus_are_searched_here(
         d: &mut Display,
         tx: &Sender,
@@ -1480,6 +1574,7 @@ mod tests {
         super_is_shared(&d, &tx, &mut expect)?;
         typing_becomes_keys_or_text(&d, &tx, &mut expect)?;
         menus_are_searched_here(&mut d, &tx, &mut expect)?;
+        links_open_here(&mut d, &tx, &mut expect)?;
         // Exercise the whole SDL-to-wire path with compositor-only Ctrl.
         // Transfers are disabled here so V is a key, never a clipboard read.
         assert!(!tx.transfers());
@@ -1564,15 +1659,15 @@ mod tests {
             d.present(Some(c.overlays()))?;
         }
         expect("")?;
-        assert!(c.set_blocked(Some(BlockedKind::SameApp)));
+        assert!(c.set_blocked(Some(BannerKind::SameApp)));
         d.present(Some(c.overlays()))?;
-        let crate::viewer::keys::Rect(bx, by, _, _) = BlockedBanner::bounds(Size(w, h));
+        let crate::viewer::keys::Rect(bx, by, _, _) = Banner::bounds(Size(w, h));
         click(&mut c, &d, &tx, (bx + 80.) as f32, (by + 48.) as f32, (bx + 80.) as f32);
         expect("I 1 F")?;
         click(&mut c, &d, &tx, (bx + 210.) as f32, (by + 48.) as f32, (bx + 210.) as f32);
         expect("I 1 G")?;
         click(&mut c, &d, &tx, (bx + 340.) as f32, (by + 48.) as f32, (bx + 340.) as f32);
-        assert!(c.blocked.is_none());
+        assert!(c.banner.is_none());
         expect("")?;
         assert!(d.pointer(600., mid, false).is_some());
         c.capture = false;

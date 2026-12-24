@@ -19,8 +19,15 @@ version=$(sed -n 's/^version = "\([0-9][0-9.]*\)"$/\1/p' Cargo.toml)
 plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
 mkdir -p "$app/Contents/Resources"
 cp LICENSE THIRD_PARTY_NOTICES.md "$app/Contents/Resources/"
+# Links need an app of their own, so that a running session isn't asked to open them.
+links="$app/Contents/Helpers/Frostlight Links.app"
+mkdir -p "$links/Contents/MacOS"
+cp crates/frostlight-mac/mac/Links.plist "$links/Contents/Info.plist"
+plutil -replace CFBundleShortVersionString -string "$version" "$links/Contents/Info.plist"
 if [[ -n ${MACOSX_DEPLOYMENT_TARGET:-} ]]; then
-    plutil -replace LSMinimumSystemVersion -string "$MACOSX_DEPLOYMENT_TARGET" "$app/Contents/Info.plist"
+    for plist in "$app/Contents/Info.plist" "$links/Contents/Info.plist"; do
+        plutil -replace LSMinimumSystemVersion -string "$MACOSX_DEPLOYMENT_TARGET" "$plist"
+    done
 fi
 if [[ -n ${FROSTLIGHT_SOURCE:-} ]]; then
     plutil -insert FrostlightSource -string "$FROSTLIGHT_SOURCE" "$app/Contents/Info.plist"
@@ -31,10 +38,14 @@ if [[ ${FROSTLIGHT_TESTS:-1} == 1 ]]; then
 fi
 cargo build --locked --release -p frostlight-mac
 cp "${CARGO_TARGET_DIR:-target}/release/frostlight" "$app/Contents/MacOS/frostlight"
+clang -fobjc-arc -O2 -Wall -Wextra -Werror crates/frostlight-mac/mac/Links.m -framework AppKit \
+    -o "$links/Contents/MacOS/Frostlight Links"
 # Keep a stable signature, so that macOS keeps the permissions. Without a
 # developer account, this Mac gets a signing key of its own.
 signer=$(packaging/mac-setup signer)
 read -r identity keychain <<<"$signer"
-codesign --force --sign "$identity" ${keychain:+--keychain "$keychain"} "$app"
+for bundle in "$links" "$app"; do
+    codesign --force --sign "$identity" ${keychain:+--keychain "$keychain"} "$bundle"
+done
 packaging/mac-setup install "$app"
 echo "Installed $apps/frostlight.app. Open frostlight.app to set up this Mac."

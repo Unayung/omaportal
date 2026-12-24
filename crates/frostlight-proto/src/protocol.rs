@@ -48,8 +48,17 @@ pub const HEVC: i32 = 1;
 /// Colors in full resolution, like on the Mac itself.
 pub const HEVC_444: i32 = 2;
 
+pub const LONGEST_LINK: usize = 8000;
+/// Other addresses would start programs here.
+pub fn web_link(link: &str) -> bool {
+    let scheme = link.split_once("://").map(|(scheme, _)| scheme);
+    link.len() <= LONGEST_LINK
+        && link.bytes().all(|b| b.is_ascii_graphic())
+        && scheme.is_some_and(|s| s.eq_ignore_ascii_case("http") || s.eq_ignore_ascii_case("https"))
+}
+
 /// What a host can do beyond FROST2 itself. Older hosts don't say.
-pub const ABILITIES: &str = concat!(env!("CARGO_PKG_VERSION"), " offer text hevc menu");
+pub const ABILITIES: &str = concat!(env!("CARGO_PKG_VERSION"), " offer text hevc menu links");
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Abilities {
@@ -65,6 +74,8 @@ impl Abilities {
     pub const HEVC: &str = "hevc";
     /// Command::Menu.
     pub const MENU: &str = "menu";
+    /// Command::Link.
+    pub const LINKS: &str = "links";
 
     pub fn parse(text: &str) -> Self {
         let mut words = text.split_ascii_whitespace().map(str::to_owned);
@@ -155,6 +166,9 @@ pub enum Command {
     /// Ask for the app's menus, or choose the row with this number. Only for a
     /// host with that ability.
     Menu(i32),
+    /// This side opens links (1), or the last one belongs on the Mac after
+    /// all (2). Only for a host with that ability.
+    Link(i32),
     Move(i32, i32, i32),
     Button(i32, bool, i32, i32),
     Wheel(i32, i32, i32),
@@ -180,6 +194,7 @@ impl fmt::Display for Command {
             Caret => write!(f, "L"),
             Picture(codec) => write!(f, "E {codec}"),
             Menu(row) => write!(f, "N {row}"),
+            Link(what) => write!(f, "H {what}"),
             Move(x, y, m) => write!(f, "M {x} {y} 0 {m}"),
             Button(b, d, n, m) => write!(f, "B {b} {} {n} {m}", d as u8),
             Wheel(x, y, m) => write!(f, "W {x} {y} 0 {m}"),
@@ -223,6 +238,11 @@ impl std::str::FromStr for Command {
                 let row = number()?;
                 ensure!(row >= 0);
                 Menu(row)
+            }
+            Some("H") => {
+                let what = number()?;
+                ensure!(matches!(what, 1 | 2));
+                Link(what)
             }
             Some("D") => DragOut,
             Some("F") => Focus,
@@ -334,6 +354,28 @@ mod tests {
         }
     }
     #[test]
+    fn web_links() {
+        for link in ["https://a.example/?b=%20#c", "HTTP://[::1]:8080/"] {
+            assert!(web_link(link), "{link}");
+        }
+        let long = format!("https://a.example/{}", "b".repeat(LONGEST_LINK));
+        for link in [
+            "",
+            "https:",
+            "//a.example",
+            "file:///etc/passwd",
+            "javascript://a.example/%0aalert(1)",
+            "xhttps://a.example/",
+            "-https://a.example/",
+            "https://a.example/ b",
+            "https://a.example/\n",
+            "https://例.example/",
+            &long,
+        ] {
+            assert!(!web_link(link), "{link}");
+        }
+    }
+    #[test]
     fn commands() {
         for cmd in [
             Clipboard,
@@ -351,6 +393,7 @@ mod tests {
             Picture(HEVC_444),
             Menu(0),
             Menu(2999),
+            Link(2),
             Move(0, 65535, SHIFT),
             Button(2, false, 1, CONTROL),
             Wheel(-2, 5, OPTION),
@@ -376,6 +419,9 @@ mod tests {
             "N",
             "N -1",
             "N 1 1",
+            "H",
+            "H 0",
+            "H 3",
             "T",
             "T e",
             "T e4b8",

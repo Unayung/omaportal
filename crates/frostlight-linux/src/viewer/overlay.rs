@@ -9,25 +9,29 @@ use anyhow::Result;
 use cairo::{Context, FontSlant, FontWeight, Format, ImageSurface, LineCap, LineJoin};
 use std::f64::consts::{FRAC_PI_2 as HALF, PI};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum BlockedKind {
+pub enum BannerKind {
+    /// Something on the Mac keeps input from getting there.
     SameApp,
     OtherApp,
+    /// A link of the app is open in the browser here.
+    Link,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum BlockedAction {
+pub enum BannerAction {
     Focus,
     Admit,
+    OnMac,
     Dismiss,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct BlockedBanner {
-    pub kind: BlockedKind,
-    pub hover: Option<BlockedAction>,
+pub struct Banner {
+    pub kind: BannerKind,
+    pub hover: Option<BannerAction>,
 }
 const BANNER_W: i32 = 420;
 const BANNER_H: i32 = 76;
 
-impl BlockedBanner {
+impl Banner {
     pub fn bounds(Size(w, _): Size) -> Rect {
         Rect(
             (w - BANNER_W) as f64 / 2.,
@@ -36,16 +40,20 @@ impl BlockedBanner {
             BANNER_H as f64,
         )
     }
-    fn buttons(&self) -> &'static [(BlockedAction, &'static str, Rect)] {
+    fn buttons(&self) -> &'static [(BannerAction, &'static str, Rect)] {
         match self.kind {
-            BlockedKind::SameApp => &[
-                (BlockedAction::Focus, "Bring forward", Rect(22., 38., 124., 22.)),
-                (BlockedAction::Admit, "Show window", Rect(154., 38., 124., 22.)),
-                (BlockedAction::Dismiss, "Dismiss", Rect(286., 38., 112., 22.)),
+            BannerKind::SameApp => &[
+                (BannerAction::Focus, "Bring forward", Rect(22., 38., 124., 22.)),
+                (BannerAction::Admit, "Show window", Rect(154., 38., 124., 22.)),
+                (BannerAction::Dismiss, "Dismiss", Rect(286., 38., 112., 22.)),
             ],
-            BlockedKind::OtherApp => &[
-                (BlockedAction::Focus, "Bring forward", Rect(76., 38., 136., 22.)),
-                (BlockedAction::Dismiss, "Dismiss", Rect(220., 38., 124., 22.)),
+            BannerKind::OtherApp => &[
+                (BannerAction::Focus, "Bring forward", Rect(76., 38., 136., 22.)),
+                (BannerAction::Dismiss, "Dismiss", Rect(220., 38., 124., 22.)),
+            ],
+            BannerKind::Link => &[
+                (BannerAction::OnMac, "Open on the Mac instead", Rect(62., 38., 176., 22.)),
+                (BannerAction::Dismiss, "Dismiss", Rect(246., 38., 112., 22.)),
             ],
         }
     }
@@ -57,7 +65,7 @@ impl BlockedBanner {
         let (lx, ly) = Self::local(size, x, y);
         (6.0..=414.0).contains(&lx) && (4.0..=68.0).contains(&ly)
     }
-    pub fn hit(&self, size: Size, x: f64, y: f64) -> Option<BlockedAction> {
+    pub fn hit(&self, size: Size, x: f64, y: f64) -> Option<BannerAction> {
         let (lx, ly) = Self::local(size, x, y);
         self.buttons().iter().find_map(|&(action, _, Rect(rx, ry, rw, rh))| {
             ((rx..=rx + rw).contains(&lx) && (ry..=ry + rh).contains(&ly)).then_some(action)
@@ -65,25 +73,26 @@ impl BlockedBanner {
     }
 }
 
-pub fn blocked(banner: BlockedBanner) -> Result<ImageSurface> {
+pub fn banner(banner: Banner) -> Result<ImageSurface> {
     let (surface, c) = canvas(BANNER_W, BANNER_H)?;
     panel(&c, Rect(6., 4., 408., 64.), 14.)?;
     let title = match banner.kind {
-        BlockedKind::SameApp => "Another window in this app is blocking input",
-        BlockedKind::OtherApp => "Another Mac window is blocking input",
+        BannerKind::SameApp => "Another window in this app is blocking input",
+        BannerKind::OtherApp => "Another Mac window is blocking input",
+        BannerKind::Link => "The link is open in your browser on this computer",
     };
     c.set_source_rgb(0.95, 0.96, 1.);
     legend(&c, title, 210., 22., 13.5)?;
     for &(action, label, rect) in banner.buttons() {
         let hovered = banner.hover == Some(action);
         match action {
-            BlockedAction::Focus => {
+            BannerAction::Focus | BannerAction::OnMac => {
                 c.set_source_rgba(0.24, 0.50, 0.88, if hovered { 0.55 } else { 0.36 });
             }
-            BlockedAction::Admit => {
+            BannerAction::Admit => {
                 c.set_source_rgba(1., 1., 1., if hovered { 0.24 } else { 0.14 });
             }
-            BlockedAction::Dismiss => {
+            BannerAction::Dismiss => {
                 c.set_source_rgba(1., 1., 1., if hovered { 0.18 } else { 0.08 });
             }
         }
@@ -960,35 +969,35 @@ fn toolbar_rows() {
 }
 
 #[test]
-fn blocked_banner_hits_and_renders() {
+fn banner_hits_and_renders() {
     let size = Size(1200, 800);
-    let Rect(bx, by, _, _) = BlockedBanner::bounds(size);
-    let same = BlockedBanner {
-        kind: BlockedKind::SameApp,
+    let Rect(bx, by, _, _) = Banner::bounds(size);
+    let same = Banner {
+        kind: BannerKind::SameApp,
         hover: None,
     };
     assert!(same.contains(size, bx + 50., by + 20.));
     assert!(!same.contains(size, bx - 5., by + 20.));
-    assert_eq!(same.hit(size, bx + 80., by + 48.), Some(BlockedAction::Focus));
-    assert_eq!(same.hit(size, bx + 210., by + 48.), Some(BlockedAction::Admit));
+    assert_eq!(same.hit(size, bx + 80., by + 48.), Some(BannerAction::Focus));
+    assert_eq!(same.hit(size, bx + 210., by + 48.), Some(BannerAction::Admit));
     assert_eq!(
         same.hit(size, bx + 340., by + 48.),
-        Some(BlockedAction::Dismiss)
+        Some(BannerAction::Dismiss)
     );
-    let other = BlockedBanner {
-        kind: BlockedKind::OtherApp,
-        hover: Some(BlockedAction::Focus),
+    let other = Banner {
+        kind: BannerKind::OtherApp,
+        hover: Some(BannerAction::Focus),
     };
     assert_eq!(
         other.hit(size, bx + 140., by + 48.),
-        Some(BlockedAction::Focus)
+        Some(BannerAction::Focus)
     );
     assert_eq!(
         other.hit(size, bx + 280., by + 48.),
-        Some(BlockedAction::Dismiss)
+        Some(BannerAction::Dismiss)
     );
-    let s1 = blocked(same).unwrap();
-    let s2 = blocked(other).unwrap();
+    let s1 = banner(same).unwrap();
+    let s2 = banner(other).unwrap();
     assert_eq!((s1.width(), s1.height()), (s2.width(), s2.height()));
 }
 

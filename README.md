@@ -102,6 +102,9 @@ change it. Your Linux input method and keyboard layout
 Copy and paste work both ways, with shortcuts, the right-click menu or an
 app's own buttons. Pasting gives whatever you copied last on either computer.
 
+Links in a mirrored app can open [in your Linux
+browser](docs/install.md#links-in-your-linux-browser-optional).
+
 Audio can include other windows of the same app, or the whole system in
 desktop mode. Use `--mute` to start silently. **Settings → Clipboard and files**
 controls transfers. Use `--no-clipboard` for a single session. File drops

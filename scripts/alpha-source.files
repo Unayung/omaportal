@@ -74,6 +74,8 @@ crates/frostlight-mac/mac/Host.h
 crates/frostlight-mac/mac/Host.m
 crates/frostlight-mac/mac/Info.plist
 crates/frostlight-mac/mac/Input.m
+crates/frostlight-mac/mac/Links.m
+crates/frostlight-mac/mac/Links.plist
 crates/frostlight-mac/mac/Menu.m
 crates/frostlight-mac/mac/Rate.h
 crates/frostlight-mac/mac/Setup.m
@@ -84,6 +86,7 @@ crates/frostlight-mac/mac/WindowGeometry.h
 crates/frostlight-mac/mac/Windows.m
 crates/frostlight-mac/src/host.rs
 crates/frostlight-mac/src/host/incoming.rs
+crates/frostlight-mac/src/host/links.rs
 crates/frostlight-mac/src/host/output.rs
 crates/frostlight-mac/src/host/service.rs
 crates/frostlight-mac/src/main.rs
@@ -148,6 +151,7 @@ tests/corners.c
 tests/display.c
 tests/doctor
 tests/install-linux
+tests/links.m
 tests/manager.py
 tests/manager_fake.py
 tests/manager_fixture.py

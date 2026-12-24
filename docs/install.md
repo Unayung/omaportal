@@ -237,6 +237,25 @@ The prompt needs `systemd --user` and GTK 3 for Python: `python3-gi` and
   your own, such as `["unlock-studio", "--wait"]`. Frostlight connects again
   when it ends with success. An empty list, `[]`, turns unlocking off.
 
+## Links in your Linux browser (optional)
+
+A link that you click in a mirrored app would open in a browser on the Mac, out
+of sight. `frostlight setup` asks whether to open it in the browser of this
+computer instead.
+
+For that, **Frostlight Links**, a small app inside frostlight.app, becomes the
+Mac's default browser. macOS asks about that on its own screen, once. A link
+comes to Linux if the app it was opened in is mirrored and you just used it
+from there. All others go on to the browser that was the default before, such
+as links that you click at the Mac or in desktop mode.
+
+Pages of the Mac itself (`localhost`) stay there. So do sign-ins that return to
+an app on the Mac, if their address says so. For any other page that needs the
+Mac, choose **Open on the Mac instead** at the top of the mirror.
+
+To undo this, choose another default browser on the Mac under **System Settings
+→ Desktop & Dock**.
+
 ## Upgrade, roll back or uninstall
 
 `frostlight update` upgrades [both ends](#update). To roll back, check out the

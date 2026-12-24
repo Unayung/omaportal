@@ -3,10 +3,10 @@ use super::{
     audio::Audio,
     codec::{Decoder, Frame},
     display, menu,
-    overlay::BlockedKind,
+    overlay::BannerKind,
     typing::Caret,
 };
-use crate::protocol::{Abilities, Command, LIMIT, Size, line, wire::*};
+use crate::protocol::{Abilities, Command, LIMIT, LONGEST_LINK, Size, line, wire::*};
 use anyhow::{Result, bail, ensure};
 use std::{
     io::{BufRead, Read},
@@ -195,11 +195,12 @@ pub struct Update {
     pub geometry: u64,
     pub frame: Option<Frame>,
     pub cursor: Option<Shape>,
-    pub blocked: Option<Option<BlockedKind>>,
+    pub blocked: Option<Option<BannerKind>>,
     pub children: Vec<ChildWindow>,
     pub caret: Option<Caret>,
     pub awake: Option<bool>,
     pub menu: Vec<menu::Part>,
+    pub links: Vec<String>,
     pub host: Option<Abilities>,
     pub error: Option<anyhow::Error>,
 }
@@ -273,6 +274,7 @@ impl Stream {
             && pending.caret.is_none()
             && pending.awake.is_none()
             && pending.menu.is_empty()
+            && pending.links.is_empty()
             && pending.host.is_none()
             && pending.children.is_empty();
         set(&mut pending);
@@ -415,6 +417,10 @@ impl Stream {
                     let part = menu::Part::parse(&read_inline(r, h, CHUNK)?)?;
                     self.publish(|p| p.menu.push(part));
                 }
+                LINK => {
+                    let link = String::from_utf8(read_inline(r, h, LONGEST_LINK)?)?;
+                    self.publish(|p| p.links.push(link));
+                }
                 AWAKE => {
                     let on = read_inline(r, h, 1)? == [1];
                     self.publish(|p| p.awake = Some(on));
@@ -440,8 +446,8 @@ impl Stream {
                     let data = read_inline(r, h, 1)?;
                     ensure!(data.len() == 1);
                     let blocked = match data[0] {
-                        1 => Some(BlockedKind::SameApp),
-                        2 => Some(BlockedKind::OtherApp),
+                        1 => Some(BannerKind::SameApp),
+                        2 => Some(BannerKind::OtherApp),
                         _ => None,
                     };
                     self.publish(|p| p.blocked = Some(blocked));
@@ -548,6 +554,7 @@ mod tests {
             (BLOCKED, &[1u8][..]),
             (AWAKE, &[1u8][..]),
             (CHILD_WINDOW, &b"2580\t1315\tfloat\tMessages\tPhoto"[..]),
+            (LINK, b"https://a.example/"),
             (ABLE, &b"9.0.0 hevc"[..]),
             (VIDEO, nal.as_slice()),
             (END, &[]),
@@ -569,7 +576,8 @@ mod tests {
         let stats = stream.run(bytes.as_slice(), &tx);
         let update = stream.take();
         assert!(update.closed && update.error.is_none());
-        assert_eq!(update.blocked, Some(Some(BlockedKind::SameApp)));
+        assert_eq!(update.blocked, Some(Some(BannerKind::SameApp)));
+        assert_eq!(update.links, ["https://a.example/"]);
         assert_eq!(update.awake, Some(true));
         assert_eq!(
             update.children,

@@ -66,6 +66,10 @@ void selectPicture(int32_t codec);
 // List the menus of the app as RECORD_MENU, or choose the row with a number
 // from the last list. Returns at once.
 void useMenu(uint32_t number);
+// Whether this process belongs to the app of the mirrored window.
+bool openedByMirror(int32_t pid);
+// Whether Frostlight Links is the default browser.
+bool linksComeHere(void);
 void requestResize(int32_t width, int32_t height);
 _Noreturn void frostlightExit(int32_t code);
 

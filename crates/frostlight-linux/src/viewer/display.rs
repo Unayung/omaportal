@@ -3,7 +3,7 @@ use super::{
     codec::{Frame, Gpu},
     geometry::Geometry,
     keys::{Keyboard, Rect},
-    overlay::{self, Bar, BlockedBanner, Card, Commands, DraftStyle},
+    overlay::{self, Banner, Bar, Card, Commands, DraftStyle},
     shortcuts::Desktop,
     stream::Shape,
 };
@@ -228,7 +228,7 @@ impl<T: Clone + Eq> Layer<T> {
 pub struct Overlays {
     pub bar: Bar,
     pub keyboard: Keyboard,
-    pub blocked: Option<BlockedBanner>,
+    pub banner: Option<Banner>,
     pub commands: Option<Commands>,
 }
 pub struct Display {
@@ -244,7 +244,7 @@ pub struct Display {
     color: SDL_Colorspace,
     bar: Layer<Bar>,
     keyboard: Layer<Keyboard>,
-    blocked: Layer<BlockedBanner>,
+    banner: Layer<Banner>,
     grab_error: std::cell::Cell<Option<(std::time::Instant, &'static str)>>,
     notice: Layer<&'static str>,
     card: Layer<Card>,
@@ -311,7 +311,7 @@ impl Display {
                 color: SDL_COLORSPACE_YUV_DEFAULT,
                 bar: Layer::new(),
                 keyboard: Layer::new(),
-                blocked: Layer::new(),
+                banner: Layer::new(),
                 notice: Layer::new(),
                 card: Layer::new(),
                 commands: Layer::new(),
@@ -558,7 +558,7 @@ impl Display {
             if let Some(Overlays {
                 bar,
                 keyboard: k,
-                blocked,
+                banner,
                 commands,
             }) = ui
             {
@@ -582,12 +582,12 @@ impl Display {
                         overlay::notice,
                         dst(Rect((w as f64 - nw) / 2., 8., nw, nh)),
                     )?;
-                } else if let Some(banner) = blocked {
-                    self.blocked.draw(
+                } else if let Some(banner) = banner {
+                    self.banner.draw(
                         r,
                         banner,
-                        overlay::blocked,
-                        dst(BlockedBanner::bounds(Size(w, h))),
+                        overlay::banner,
+                        dst(Banner::bounds(Size(w, h))),
                     )?;
                 }
                 if k.open {

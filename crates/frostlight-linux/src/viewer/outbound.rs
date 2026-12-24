@@ -73,6 +73,7 @@ struct State {
     takes_offers: AtomicBool,
     takes_text: AtomicBool,
     has_menus: AtomicBool,
+    has_links: AtomicBool,
 }
 pub struct Sender {
     state: Arc<State>,
@@ -270,6 +271,14 @@ impl Sender {
         able(&self.state.takes_offers, Abilities::OFFER);
         able(&self.state.takes_text, Abilities::TEXT);
         able(&self.state.has_menus, Abilities::MENU);
+        able(&self.state.has_links, Abilities::LINKS);
+    }
+    /// Tells a Mac that can do it to send links here, once.
+    pub fn ask_for_links(&self) -> Result<()> {
+        if self.state.has_links.swap(false, Ordering::Relaxed) {
+            self.send(Command::Link(1))?;
+        }
+        Ok(())
     }
     pub fn has_menus(&self) -> bool {
         self.state.has_menus.load(Ordering::Relaxed)

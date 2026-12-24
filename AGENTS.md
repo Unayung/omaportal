@@ -6,7 +6,7 @@ Frostlight streams a macOS desktop or individual macOS windows to Linux (Wayland
 
 - `crates/frostlight-proto` — Shared `FROST2` wire framing, `protocol.h`, and SSH-bootstrapped QUIC transport (`quinn`/`rustls`).
 - `crates/frostlight-session` — Shared Linux-side settings (`machines.json`), SSH transport helpers, and `frostlight-manager` IPC client.
-- `crates/frostlight-mac` — macOS host binary & Objective-C bridge (`mac/`): ScreenCaptureKit capture, VideoToolbox HEVC/H.264 encode, CoreAudio/Opus, Accessibility/CGEvent input, query service, and unlock console/probe helpers.
+- `crates/frostlight-mac` — macOS host binary & Objective-C bridge (`mac/`): ScreenCaptureKit capture, VideoToolbox HEVC/H.264 encode, CoreAudio/Opus, Accessibility/CGEvent input, query service, and unlock console/probe helpers. `mac/Links.m` is a separate app inside the bundle (`com.bgub.beam.links`).
 - `crates/frostlight-linux` — Linux viewer (SDL + FFmpeg VA-API/software decode + Cairo overlays), CLI entrypoint (`frostlight`), and persistent SSH connection manager (`frostlight-manager`).
 - `crates/frostlight-launcher` — GPUI application/window launcher (`frostlight-launcher`).
 - `crates/frostlight-unlock` — Clean-room MPL-2.0 remote Mac unlock (`frostlight-unlock`: RFB/SRP-6a + encrypted Screen Sharing control channel + dynamic HiDPI virtual display).

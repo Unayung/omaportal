@@ -9,6 +9,7 @@ mod display;
 mod fonts;
 mod geometry;
 mod keys;
+mod links;
 mod menu;
 mod metrics;
 mod offline;
@@ -713,6 +714,9 @@ fn render(
         }
         if let Some(caret) = update.caret {
             change.repaint |= c.set_caret(d, caret);
+        }
+        for link in update.links {
+            change.repaint |= c.open_link(tx, &link)?;
         }
         for part in update.menu {
             change.repaint |= c.menu.add(part);

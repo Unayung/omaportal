@@ -122,6 +122,7 @@ fn current_input(cmd: Command, g: u64, actual: u64) -> bool {
                 | Caret
                 | Picture(_)
                 | Menu(_)
+                | Link(_)
                 | Resize(_)
         )
 }
@@ -137,6 +138,7 @@ fn stale_press_and_release() {
     assert!(current_input(Command::Caret, 3, 4));
     assert!(current_input(Command::Picture(1), 3, 4));
     assert!(current_input(Command::Menu(1), 3, 4));
+    assert!(current_input(Command::Link(1), 3, 4));
     let text = crate::protocol::Typed::split("中")[0];
     assert!(!current_input(Command::Text(text), 3, 4));
     assert!(!current_input(Command::Move(1, 1, 0), 0, 1));

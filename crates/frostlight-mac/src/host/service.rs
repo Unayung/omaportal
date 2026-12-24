@@ -54,13 +54,18 @@ pub(super) fn private_dir(path: &Path) -> Result<()> {
     Ok(())
 }
 
-// SSH and LaunchServices don't always share TMPDIR. A new executable gets
-// its own socket, even while the old host finishes an in-flight request.
-fn endpoint(exe: &Path) -> Result<PathBuf> {
-    let m = exe.metadata()?;
+// SSH and LaunchServices don't always share TMPDIR.
+pub(super) fn folder() -> Result<PathBuf> {
     let root = PathBuf::from(format!("/tmp/beam-{}", unsafe { geteuid() }));
     private_dir(&root)?;
-    Ok(root.join(format!(
+    Ok(root)
+}
+
+// A new executable gets its own socket, even while the old host finishes an
+// in-flight request.
+fn endpoint(exe: &Path) -> Result<PathBuf> {
+    let m = exe.metadata()?;
+    Ok(folder()?.join(format!(
         "q1-{:x}-{:x}-{:x}-{:x}",
         m.dev(),
         m.ino(),
