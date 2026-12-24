@@ -1,20 +1,65 @@
 # Install Frostlight
 
-You need the source on Linux only. From there, `frostlight setup` connects a
-Mac and installs the matching app on it. This is a source alpha. The local
-packages below are for testing. Binary redistribution and the dependency
-license review are pending. A checksum detects corruption only when compared
-with a value you trust independently.
+Start on Linux. From there, `frostlight setup` connects a Mac and installs the
+matching app on it. Neither side has to compile anything.
 
-## Linux Wayland
+## Linux
 
-Use a Wayland desktop, Bash on PATH, Python 3.9+, OpenSSH and Rust with
-Cargo 1.99 or newer. Check `rustc --version` and `cargo --version` first.
-Use [rustup](https://rustup.rs/) if the distribution compiler is older.
-A C/C++ toolchain, CMake, pkg-config and desktop-file-utils are needed to
-build and test. The package lists below are starting points for a normal
-desktop install. They don't establish support for every device or compositor.
-The Wayland launcher links both xkbcommon and xkbcommon-x11 through GPUI.
+Use a Wayland desktop on an x86-64 or ARM computer with Debian 13, Ubuntu 26.04,
+Fedora 44, Arch Linux or something newer.
+
+### For your own account
+
+```sh
+curl -fsSL https://github.com/bgub/frostlight/releases/latest/download/install.sh | sh
+```
+
+This downloads the package of the latest release, compares its checksum and
+installs it for you only, without root. If libraries are missing, it names the
+command that gets them, and does nothing else. Without the script, download the
+`frostlight-VERSION-linux-ARCH.tar.gz` for your computer from the same place and
+compare it with `SHA256SUMS` there. Then extract it and run `./install-linux`
+in it.
+
+Commands go in `~/.local/bin` and everything they need in
+`~/.local/lib/frostlight`. Keep the first one on your PATH. Menu entries and the
+systemd user unit go under `$XDG_DATA_HOME/applications` and
+`$XDG_DATA_HOME/systemd/user`. Empty or relative XDG data and config paths fall
+back to `~/.local/share` and `~/.config`. Installing never starts or enables a
+service.
+
+### As a package of Arch Linux
+
+Each release has a recipe for the same files under `/usr`:
+
+```sh
+mkdir frostlight-bin && cd frostlight-bin
+curl -fsSLO https://github.com/bgub/frostlight/releases/latest/download/PKGBUILD
+makepkg --syncdeps --install
+```
+
+[Uninstall](#upgrade-roll-back-or-uninstall) the one in your home first if you
+had it. Your settings, Macs and pinned apps stay.
+
+### What else is useful
+
+| For | Debian and Ubuntu | Fedora | Arch Linux |
+| --- | --- | --- | --- |
+| Copy and paste | `wl-clipboard` | `wl-clipboard` | `wl-clipboard` |
+| [Tray](tray.md) and [Mac notifications](#mac-notifications-on-linux) | `python3-gi` | `python3-gobject` | `python-gobject` |
+| [Unlocking](#remote-unlock-optional), in addition | `gir1.2-gtk-3.0` | `gtk3` | `gtk3` |
+| A word when files have arrived | `libnotify-bin` | `libnotify` | `libnotify` |
+| The launcher’s palette | `mesa-vulkan-drivers` | `mesa-vulkan-drivers` | `vulkan-driver` |
+
+Without Vulkan, a simpler window picker takes the place of the palette. Video
+decoding uses your graphics chip if its VAAPI driver is there, else your
+[processor](decoder.md).
+
+### From source
+
+Everything can be built on the computer that uses it, for example to change it.
+This takes Rust with Cargo 1.99 or newer ([rustup](https://rustup.rs/) if the
+distribution has an older one), a C and C++ compiler and the libraries’ headers.
 
 **Debian 13 and Ubuntu 26.04**
 
@@ -34,9 +79,7 @@ sudo dnf install gcc gcc-c++ make cmake pkgconf-pkg-config python3 openssh-clien
     libxkbcommon-x11-devel vulkan-devel
 ```
 
-Check the [decoder requirements](decoder.md) before building on Fedora.
-A successful FFmpeg command with OpenH264 does not guarantee immediate frames
-and correct colors in Frostlight. Follow the native H.264 instructions there.
+Its FFmpeg may lack the [decoders](decoder.md) that Frostlight needs.
 
 **Arch Linux**
 
@@ -45,72 +88,15 @@ sudo pacman -S --needed base-devel cmake python openssh openssl desktop-file-uti
     sdl3 cairo ffmpeg opus wayland fontconfig libxkbcommon libxkbcommon-x11 vulkan-icd-loader
 ```
 
-The app palette needs working Vulkan drivers. The SDL window picker can run
-without Vulkan. Both ship together. For software rendering, install Mesa's
-DRI drivers with their dependencies (`libgl1-mesa-dri` on Debian and Ubuntu,
-`mesa-dri-drivers` on Fedora). Hyprland, systemd, D-Bus and a tray are
-optional. For clipboard support install wl-clipboard and coreutils. For
-notifications add notify-send.
-
-### Check native dependencies
+Then
 
 ```sh
-pkg-config --atleast-version=3.2.0 sdl3
-pkg-config --modversion sdl3 libavcodec libavutil
-```
-
-Frostlight needs SDL **3.2.0 or newer** with Wayland support. If your
-distribution lacks suitable headers or libraries, use a trusted SDL3 release
-and install its [Linux dependencies](https://wiki.libsdl.org/SDL3/README-linux),
-including Wayland, wayland-protocols and libxkbcommon development files.
-From that release's source directory, use [SDL's CMake build](https://wiki.libsdl.org/SDL3/README-cmake)
-with a private prefix. Confirm the configure summary shows Wayland enabled.
-
-```sh
-prefix="$HOME/.local/opt/sdl3"
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" \
-    -DCMAKE_INSTALL_LIBDIR=lib -DSDL_WAYLAND=ON -DSDL_SHARED=ON
-cmake --build build --parallel 2
-cmake --install build
-export PKG_CONFIG_PATH="$prefix/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
-export LD_LIBRARY_PATH="$prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-pkg-config --atleast-version=3.2.0 sdl3
-pkg-config --cflags --libs sdl3
-test -r "$prefix/include/SDL3/SDL.h"
-```
-
-Check that the printed include and library paths point to this prefix. Keep
-these variables set for the install. The graphical launcher and user manager
-may not inherit a terminal's `LD_LIBRARY_PATH`. For a machine-local source
-install, you can embed the runtime path before building instead. Use a
-prefix without spaces, colons or commas that only you can write.
-
-```sh
-unset CARGO_ENCODED_RUSTFLAGS
-export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C link-arg=-Wl,-rpath,$prefix/lib"
-```
-
-### Install as your own user
-
-From the Frostlight source root, run
-
-```sh
+git clone https://github.com/bgub/frostlight && cd frostlight
 ./install-linux
-export PATH="$HOME/.local/bin:$PATH"
-ldd "$HOME/.local/lib/frostlight/frostlight" | grep -E 'SDL3|avcodec|avutil'
 ```
 
-Check that the viewer loads the intended libraries. Keep the bin directory
-on PATH in new terminals. The installer runs locked release builds and
-tests. Commands go in `~/.local/bin` and helpers in `~/.local/lib/frostlight`.
-Menu entries and the systemd user unit go under `$XDG_DATA_HOME/applications`
-and `$XDG_DATA_HOME/systemd/user`. Empty or relative XDG data and config
-paths fall back to `~/.local/share` and `~/.config`.
-
-Installation never starts or enables services. Without systemd, ordinary
-connections use direct SSH. For connection reuse, `frostlight manager serve`
-runs in the foreground with a private `XDG_RUNTIME_DIR`. The optional tray
-needs PyGObject, Gio, a session bus and a compatible panel.
+This builds and tests the release and installs it like a package. The app for
+Macs isn’t part of it, so the first Mac [builds that](#connect-a-mac).
 
 ## Connect a Mac
 
@@ -132,8 +118,10 @@ done already, so you can stop it at any time and run it again.
    mismatch. It never accepts a changed key.
 3. If the Mac doesn't know this computer yet, it uses your SSH key or creates
    one, and hands the public half to the Mac with `ssh-copy-id`.
-4. It sends the source of the installed version to the Mac and builds the app
-   there, in `~/Library/Caches/frostlight`. This needs Xcode Command Line Tools
+4. It sends the app to the Mac. A package has one for Apple silicon, which the
+   Mac only needs to [sign](#who-signs-the-app). For an Intel Mac, or if you
+   built Frostlight yourself, the Mac gets the source instead and builds the app
+   in `~/Library/Caches/frostlight`. Only that needs Xcode Command Line Tools
    (`xcode-select --install`), Rust and Opus. If the last two are missing, it
    offers to install them with Homebrew. If one of your other Macs with the
    same processor has everything, that one builds the app.
@@ -154,10 +142,13 @@ sensitive content and leave the Mac unlocked.
 frostlight update
 ```
 
-This gets the newest source if `install-linux` ran in a Git checkout with an
-upstream branch and without changes of your own that are in the way. It installs
-it on this computer, then on every saved Mac. `frostlight update --machine
-studio` takes only that Mac along. Open mirrors reconnect by themselves.
+This gets the latest release and installs it on this computer, then on every
+saved Mac. `frostlight update --machine studio` takes only that Mac along. Open
+mirrors reconnect by themselves. If a package manager installed Frostlight here,
+update it with that one first. `frostlight update` then takes care of the Macs.
+
+If you built it in a Git checkout, the newest source comes from there instead.
+That needs an upstream branch, and no changes of your own that are in the way.
 
 A mirror notifies you when the Mac's version is older or newer, once per
 version. The launcher shows **Update…** until both match. Until then,
@@ -171,7 +162,8 @@ purpose on the Mac. It is in `~/Library/Application Support/Frostlight`, can
 sign code only, and no other Mac trusts it. With either one, permissions
 survive updates. The first update of an app that was signed ad hoc has to ask
 for them once more. If an identity needs the login keychain, macOS refuses to
-use it over SSH while that keychain is locked. Then run `./build.sh` on the Mac.
+use it over SSH while that keychain is locked. Then choose between the Mac’s own
+key and running `./build.sh` on the Mac.
 
 ## When a Mac can't be reached
 
@@ -181,6 +173,7 @@ the tray use the same words.
 
 | It says | What helps |
 | --- | --- |
+| This computer has no SSH client | Install `openssh-client` on Debian and Ubuntu, `openssh-clients` on Fedora or `openssh` on Arch Linux |
 | This computer is offline | A network connection |
 | Can’t find studio | Check the name. A `.local` name needs multicast DNS and the same network |
 | studio doesn’t answer | Wake the Mac, check the network or VPN |
@@ -286,19 +279,18 @@ desktop that shows notifications.
 
 ## Upgrade, roll back or uninstall
 
-`frostlight update` upgrades [both ends](#update). To roll back, check out the
-previous source and run `./install-linux`, then `frostlight update --macs`.
-Settings stay as they are. Back up the Frostlight config and data directories
-first if they matter to you. By hand, use the same install commands as for the
-first time, and `frostlight manager stop` after streams have ended.
+`frostlight update` upgrades [both ends](#update). To roll back, install an
+older package or source the same way as the first time, then run `frostlight
+update --macs`. Settings stay as they are. Back up the Frostlight config and
+data directories first if they matter to you.
 
-- On Linux run `./install-linux --uninstall` from source or the extracted
-  package with the same HOME and XDG paths. The installer checks its
-  `~/.local/lib/frostlight/.install.json` receipt. It skips changed files,
-  leaves settings, icons, pins, SSH keys and aliases in SSH config intact,
-  and never recursively removes user directories. Unpin apps before removal
-  if desired. If an upgrade reports a collision, inspect and move your edited
-  file to a safe backup, then retry.
+- On Linux run `~/.local/lib/frostlight/install-linux --uninstall` with the
+  same HOME and XDG paths, or `sudo pacman -R frostlight-bin` for the Arch
+  package. The installer checks its `~/.local/lib/frostlight/.install.json`
+  receipt. It skips changed files, leaves settings, icons, pins, SSH keys and
+  aliases in SSH config intact, and never recursively removes user directories.
+  Unpin apps before removal if desired. If an upgrade reports a collision,
+  inspect and move your edited file to a safe backup, then retry.
 - On the Mac close setup, disconnect clients and let any idle host exit.
   Move only the installed `~/Applications/frostlight.app` to Trash. Review
   privacy grants and Remote Login manually. Keep any access still needed for
@@ -411,69 +403,81 @@ FROSTLIGHT_LAUNCHER=sdl frostlight --machine studio launcher
 
 **Ctrl+Shift+Esc** disconnects and leaves the Mac app open.
 
-## Build and check local packages
+## Build packages
 
-Run from a reviewed source export. From a development checkout,
-`scripts/alpha-source export NEW_DIRECTORY` creates a new directory outside
-the checkout. Transfer it privately to the build machines. Check version
-and lockfiles before building. Keep each release in a fresh output directory.
+Run these from a reviewed source export. From a development checkout,
+`scripts/alpha-source export NEW_DIRECTORY` creates a new directory outside the
+checkout. Transfer it privately to the build machines. Check version and
+lockfiles before building. Keep each release in a fresh output directory. The
+Mac app comes first, because the Linux package takes it along.
 
-### Linux
+### The Mac app
 
 ```sh
-tests/doctor
-tests/install-linux
-./install-linux --package "$PWD/dist"
-cd dist
-sha256sum -c ./*.tar.gz.sha256
-tar -xzf ./*.tar.gz
-cd frostlight-*-linux-*/
-./install-linux
+export MACOSX_DEPLOYMENT_TARGET=15.0
+./packaging/macos "$PWD/dist"
 ```
 
-The package command builds and tests the release without installing
-it. It produces `frostlight-VERSION-linux-ARCH.tar.gz` and a SHA-256 sidecar.
-The archive uses fixed metadata and an explicit file list. It contains the
-installer, viewer, launcher, scripts, desktop and service templates, this
-guide, the decoder guide, license, notices and internal checksums. It excludes
-credentials and machine settings.
+This creates `frostlight-VERSION-macos-ARCH.tar.gz` for the Linux package, and
+the same app as `frostlight-VERSION-macos-ARCH-adhoc.zip` with a checksum. The
+builder uses a temporary target and app directory, signs ad hoc, checks for
+non-system dynamic dependencies and verifies the extracted bundle. It never
+installs to Applications, starts the host, selects a personal signing identity
+or submits anything. Without a deployment target, the minimum OS is the
+builder's. For an older one, build all native dependencies including static Opus
+for that target and test on that OS. A Mac that gets the app from `frostlight
+setup` [signs it itself](#who-signs-the-app). Don't pass the ad hoc ZIP on or
+bypass Gatekeeper.
 
-To reuse a trusted local build, copy the archive and checksum to an empty
-directory, check against the original build machine and follow the commands
-from `sha256sum` onward. Use the same architecture and compatible distribution
-and shared libraries. The installed commands need Bash, Python, coreutils,
-OpenSSH and runtime libraries. The installer checks hashes, architecture,
-the launcher binary and the viewer self-test before copying files.
-It also validates desktop entries when desktop-file-utils is available.
-A local package uses the target machine's libraries. It doesn't bundle SDL
-or FFmpeg. Build from source when the runtime libraries differ. Remove
-private runtime paths from build flags before packaging. The builder
-rejects embedded paths to your home, source tree or Cargo registry.
+### The Linux package
+
+Copy the Mac's `.tar.gz` into the output directory, then
+
+```sh
+podman run --rm -v "$PWD:/src:ro" -v "$PWD/dist:/dist" \
+    docker.io/library/rust:1.99.1-trixie /src/packaging/linux /dist
+```
+
+This builds and tests the release in a container with Debian 13, for the
+processor of this computer. `frostlight-VERSION-linux-ARCH.tar.gz` then runs on
+that system and newer ones. It has the installer, the programs, their scripts
+and templates, this guide and the decoder guide, the apps for Macs that were in
+the output directory if they were built from the same source, and
+
+- its own [FFmpeg](decoder.md), only with the two decoders and under the LGPL,
+  because distributions have different versions. Its source ends up in the
+  output directory and belongs next to the package.
+- the complete source of Frostlight, for Macs that build the app themselves and
+  for everybody who asks for it.
+- the licenses of everything in it.
+
+SDL and the other libraries come from the distribution. The archive uses fixed
+metadata and an explicit file list. It excludes credentials and machine
+settings. The builder rejects embedded paths to your home, source tree or Cargo
+registry. The installer checks hashes, architecture and libraries and runs the
+viewer's self-test before it copies files. It also validates desktop entries
+when desktop-file-utils is available.
+
+`./install-linux --package OUTPUT_DIRECTORY` makes a smaller package without a
+container. It uses the FFmpeg of the distribution that it was built on, and only
+runs there. `tests/doctor` and `tests/install-linux` check the installer.
 
 For developers, `./scripts/dev/deploy SSH_DESTINATION` stages the reviewed
 source export on a trusted Linux machine and installs there, caching builds
 under `$XDG_CACHE_HOME/frostlight/deploy` (default `~/.cache/frostlight/deploy`).
 
-### macOS
+### A release
 
-```sh
-./packaging/macos "$PWD/dist"
-cd dist
-shasum -a 256 -c ./*.zip.sha256
-ditto -x -k ./*.zip check
-codesign --verify --deep --strict check/frostlight.app
-plutil -p check/frostlight.app/Contents/Info.plist
-```
+`packaging/finish OUTPUT_DIRECTORY https://github.com/OWNER/frostlight/releases`
+adds the checksums, the one-line installer and the recipe for Arch Linux. They
+get packages from the address given there, and so does `frostlight update` if
+`FROSTLIGHT_RELEASES` had the same address while `packaging/linux` ran.
 
-This creates `frostlight-VERSION-macos-ARCH-adhoc.zip` and its checksum.
-The builder uses a temporary target and app directory, signs ad hoc, checks
-for non-system dynamic dependencies and verifies the extracted bundle. It
-never installs to Applications, starts the host, selects a personal signing
-identity or submits anything. The default minimum OS matches the builder's
-major and minor version. For an older deployment target, build all native
-dependencies including static Opus for that target, set
-`MACOSX_DEPLOYMENT_TARGET` and test on that OS. Do not distribute the ad hoc
-ZIP or bypass Gatekeeper. For normal use build from source on the target Mac.
+[A workflow](../.github/workflows/release.yml) does all of this when a tag such
+as `v0.3.0` gets pushed, for x86-64 and ARM. It takes the address of its own
+repository, so a fork only updates from itself. The result is a draft that
+nobody else sees. Read [the licensing notes](licensing.md), try the draft out
+and publish it by hand.
 
 ### Developer ID release checklist
 
@@ -484,7 +488,7 @@ Use a **Developer ID Application** identity from
 `security find-identity -v -p codesigning` and a separately provisioned
 `notarytool` Keychain profile. Set `DEVELOPER_ID` to the selected certificate
 hash and `NOTARY_PROFILE` to that profile's name. Keep credentials out of the
-repository and shell history. From the verified extraction above, run
+repository and shell history. After `ditto -x -k dist/*.zip check`, run
 
 ```sh
 app=check/frostlight.app

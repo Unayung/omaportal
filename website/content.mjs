@@ -26,7 +26,7 @@ const pagesSpec = [
     file: "install",
     navTitle: "Install & uninstall",
     summary:
-      "Build the macOS host and Linux viewer, verify SSH fingerprints, and configure optional remote unlock.",
+      "Install the Linux package, connect a Mac, verify SSH fingerprints, and configure optional remote unlock.",
   },
   {
     path: resolve(root, "docs/sessions.md"),

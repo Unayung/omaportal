@@ -146,7 +146,7 @@ pub fn run() -> Result<()> {
         let result = match choice {
             Choice::Close => return Ok(()),
             Choice::Another => {
-                process::Command::new(crate::settings::home().join(".local/bin/frostlight"))
+                process::Command::new(crate::settings::command())
                     .args(["launcher", "--windows", "--machine", &o.machine.selector()])
                     .spawn()?;
                 return Ok(());
@@ -453,7 +453,7 @@ fn session(
         }
         Ok(Answer::Choose) => {
             let bundle = o.target.bundle().context("No app to choose from")?;
-            process::Command::new(crate::settings::home().join(".local/bin/frostlight"))
+            process::Command::new(crate::settings::command())
                 .args(o.launcher_args(bundle))
                 .spawn()?;
             Ok(None)

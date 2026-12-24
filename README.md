@@ -14,29 +14,27 @@ pointer. Copy and paste can replace either clipboard.
 
 ## Install
 
-You need the source only on Linux. `frostlight setup` brings the Mac's half
-to the Mac, builds it there and says what is left for you to do.
+Two commands on Linux do it. The second one also installs the Mac's half and
+says what is left for you to do. Nothing has to be compiled.
 
 ### 1. Let Linux reach the Mac
 
 On the Mac, use macOS 15 or later. In **System Settings → General →
 Sharing**, enable **Remote Login** for your account only. This grants SSH
-shell access. If the Mac has no developer tools yet, run
-`xcode-select --install` in its Terminal.
+shell access.
 
 ### 2. Install on Linux
 
-Use a Wayland session and the [Linux build dependencies](docs/install.md#linux-wayland).
-The app palette uses Vulkan. For a desktop without working Vulkan, use
-the SDL window picker below. Install as your own user.
+Use a Wayland desktop with Debian 13, Ubuntu 26.04, Fedora 44, Arch Linux or
+something newer. As your own user, without root, run
 
 ```sh
-git clone https://github.com/bgub/frostlight && cd frostlight
-./install-linux
-export PATH="$HOME/.local/bin:$PATH"
+curl -fsSL https://github.com/bgub/frostlight/releases/latest/download/install.sh | sh
 ```
 
-Keep that directory on your PATH in new terminals, too.
+If something is missing, it names the command that gets it. There is also [a
+package for Arch Linux and a way to build everything
+yourself](docs/install.md#linux).
 
 ### 3. Connect them
 
@@ -68,7 +66,7 @@ open.
 Select the window if prompted. Use **Ctrl+P** on an app in **Apps** to
 add or remove its Linux menu shortcut.
 
-**With the SDL picker**, select the open TextEdit window.
+**With the SDL picker**, for desktops without Vulkan, select the open TextEdit window.
 
 ```sh
 FROSTLIGHT_LAUNCHER=sdl frostlight launcher

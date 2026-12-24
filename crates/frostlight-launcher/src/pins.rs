@@ -3,8 +3,8 @@ use crate::{
     remote::ApplicationInfo,
     rows::RowAction,
     settings::{
-        Machine, Machines, atomic_write, atomic_write_new, data, desktop_exec, desktop_name, home,
-        valid,
+        Machine, Machines, atomic_write, atomic_write_new, command, data, desktop_exec,
+        desktop_name, home, valid,
     },
 };
 use anyhow::{Context, Result, ensure};
@@ -46,7 +46,7 @@ pub fn is_pinned(m: &Machine, action: RowAction, bundle: &str) -> bool {
 
 fn desktop_contents(m: &Machine, multiple: bool) -> Result<String> {
     let label = if multiple { &m.host } else { "Mac" };
-    let exe = desktop_exec(&home().join(".local/bin/frostlight"))?;
+    let exe = desktop_exec(&command())?;
     // Leave windowed mode unset so the viewer reads today's defaults.
     Ok(format!(
         "[Desktop Entry]\nType=Application\nName=Desktop ({label})\nComment=Mirror the main display of {} with frostlight\nExec={exe} desktop --machine {}\nIcon=computer\nStartupWMClass=frostlight-desktop-{}\nCategories=Network;RemoteAccess;\nKeywords=Mac;Desktop;Screen;Share;Remote;Frostlight;\nX-Frostlight-Desktop={}\n",
@@ -133,7 +133,19 @@ pub fn toggle(
     Ok(Some(pin_app_in(&base, m, bundle, &app.name, icon)?))
 }
 
-fn update_app_pins(base: &Path, m: &Machine, new_host: Option<&str>) -> Result<()> {
+/// Pins outlive a move of Frostlight, such as from ~/.local to a package.
+fn moved(entry: &str, command: &Path, places: &[PathBuf]) -> Option<String> {
+    let line = entry.lines().find(|line| line.starts_with("Exec="))?;
+    let (program, rest) = line["Exec=".len()..].split_once(" remote ")?;
+    let gone = |place: &PathBuf| {
+        place != command && !place.exists() && desktop_exec(place).is_ok_and(|p| p == program)
+    };
+    places.iter().find(|place| gone(place))?;
+    let now = format!("Exec={} remote {rest}", desktop_exec(command).ok()?);
+    Some(entry.replacen(line, &now, 1))
+}
+
+fn update_app_pins(base: &Path, m: &Machine, change: Change) -> Result<()> {
     let dir = base.join("applications");
     if !dir.exists() {
         return Ok(());
@@ -156,18 +168,35 @@ fn update_app_pins(base: &Path, m: &Machine, new_host: Option<&str>) -> Result<(
         if !entry.contains("\nX-Beam-Remote=true\n") {
             continue;
         }
-        if let Some(host) = new_host {
-            let updated = entry.replace(
-                &format!(" ({})\nComment=", m.host),
-                &format!(" ({host})\nComment="),
-            );
-            atomic_write(path, updated.as_bytes())?;
-        } else {
-            fs::remove_file(&path)?;
-            let _ = fs::remove_file(base.join(m.icon(bundle)));
+        match change {
+            Change::Host(host) => {
+                let updated = entry.replace(
+                    &format!(" ({})\nComment=", m.host),
+                    &format!(" ({host})\nComment="),
+                );
+                atomic_write(path, updated.as_bytes())?;
+            }
+            Change::Program => {
+                let places =
+                    [home().join(".local"), "/usr".into()].map(|p| p.join("bin/frostlight"));
+                if let Some(updated) = moved(&entry, &command(), &places) {
+                    atomic_write(path, updated.as_bytes())?;
+                }
+            }
+            Change::Removed => {
+                fs::remove_file(&path)?;
+                let _ = fs::remove_file(base.join(m.icon(bundle)));
+            }
         }
     }
     Ok(())
+}
+
+#[derive(Clone, Copy)]
+enum Change<'a> {
+    Host(&'a str),
+    Program,
+    Removed,
 }
 
 // Adding, renaming, or removing a Mac updates visible names and cleans up removed pins.
@@ -181,9 +210,10 @@ pub fn sync(
         if desktop_pinned(base, m) {
             set_desktop(base, m, false, false)?;
         }
-        update_app_pins(base, m, None)?;
+        update_app_pins(base, m, Change::Removed)?;
     }
     for m in &saved.machines {
+        update_app_pins(base, m, Change::Program)?;
         if desktop_pinned(base, m) {
             set_desktop(base, m, saved.machines.len() > 1, true)?;
         }
@@ -191,7 +221,7 @@ pub fn sync(
     if let Some((old, new_host)) = renamed
         && old.host != new_host
     {
-        update_app_pins(base, old, Some(new_host))?;
+        update_app_pins(base, old, Change::Host(new_host))?;
     }
     Ok(())
 }
@@ -234,6 +264,27 @@ mod tests {
     }
 
     #[test]
+    fn pins_outlive_a_move() {
+        let entry = |program: &str| {
+            format!("[Desktop Entry]\nExec={program} remote com.a --machine id:1\nIcon=a\n")
+        };
+        let now = Path::new("/usr/bin/true");
+        let places = [
+            "/nowhere/b in".into(),
+            now.to_owned(),
+            "/usr/bin/env".into(),
+        ];
+        let new = Some(entry(r#""/usr/bin/true""#));
+        assert_eq!(moved(&entry(r#""/nowhere/b in""#), now, &places), new);
+        // Up to date, still there or someone's own.
+        for program in ["/usr/bin/true", "/usr/bin/env", "/nowhere/else"] {
+            assert_eq!(moved(&entry(&format!("\"{program}\"")), now, &places), None);
+        }
+        assert_eq!(moved(&entry("env A=1 frostlight"), now, &places), None);
+        assert_eq!(moved("[Desktop Entry]\n", now, &places), None);
+    }
+
+    #[test]
     fn main_pin_follows_machine_and_current_defaults() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let base = dir.path();
@@ -253,7 +304,7 @@ mod tests {
         let text = fs::read_to_string(&file)?;
         assert!(text.contains("\nName=Desktop (Mac)\n"));
         assert!(text.contains("\nStartupWMClass=frostlight-desktop-0123456789abcdef\n"));
-        let exe = desktop_exec(&home().join(".local/bin/frostlight"))?;
+        let exe = desktop_exec(&command())?;
         assert!(text.contains(&format!(
             "\nExec={exe} desktop --machine id:0123456789abcdef\n"
         )));

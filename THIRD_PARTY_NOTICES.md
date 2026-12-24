@@ -4,8 +4,8 @@
 
 Frostlight links the Opus codec for audio. The following text is the
 unmodified COPYING file from the Opus 1.6.1 release. It applies to Opus.
-Other dependencies need their own review and notices before distributing
-binaries.
+Packages have the licenses of all other dependencies in
+THIRD_PARTY_LICENSES.txt.
 
 ```text
 Copyright 2001-2023 Xiph.Org, Skype Limited, Octasic,

@@ -21,10 +21,11 @@ The optional Exhibit B restriction has not been applied.
 
 ## Source alpha
 
-Distribute only a [reviewed export](source.md). It contains build recipes
-and dependency references. It excludes the Cargo registry, native library
-archives, compiled apps, experimental sign-in client and local research
-patches. Vendoring dependencies or distributing packages adds obligations.
+Distribute source only as a [reviewed export](source.md). It contains build
+recipes and dependency references. It excludes the Cargo registry, native
+library archives, compiled apps, experimental sign-in client and local research
+patches. Vendoring dependencies or distributing [packages](#packages) adds
+obligations.
 
 - Run `python3 scripts/release-preflight --release` from a trusted checkout.
   Add `--tree PATH` to compare a fresh export against that checkout. This
@@ -75,10 +76,26 @@ using pure-Rust cryptographic crates (`aes`, `hmac`, `pbkdf2`, `rsa`, `sha1`,
 The legacy excluded `apple-session/` development directory remains outside the
 public manifest.
 
-## Before distributing binaries
+## Packages
 
-**Keep packages local until this review is complete.** The included
-[notices](../THIRD_PARTY_NOTICES.md) cover Opus only.
+What [`packaging/linux`](../packaging/linux) and
+[`packaging/macos`](../packaging/macos) make already comes with
+
+- `source.tar.gz`, the complete source that the programs were built from, as
+  the MPL asks.
+- `THIRD_PARTY_LICENSES.txt`, with the license files of every crate that Cargo
+  links into the programs for that system.
+  [`packaging/licenses`](../packaging/licenses) collects them, and lists crates
+  that name their license without including its text.
+- the [Opus notice](../THIRD_PARTY_NOTICES.md).
+- on Linux an FFmpeg of its own. [`packaging/ffmpeg`](../packaging/ffmpeg)
+  builds it unchanged from the official archive, without GPL parts, so it is
+  under the LGPL 2.1 or later. It is linked dynamically, and anybody can put
+  another build of the two libraries in their place. The archive with its source
+  has to be offered next to the package. The release workflow does that.
+
+**Before publishing**, a person still has to go through the following. The
+workflow only makes a draft.
 
 1. Record exact build inputs, features and targets. Use
    `cargo tree --locked -e features` for each manifest, verbose link logs and the final library
@@ -90,18 +107,17 @@ public manifest.
    recipients how to obtain that source when distributing executables.
 2. **FFmpeg.** The Linux video decoder links libavcodec and libavutil.
    Inspect each real library's `*_license()` and `*_configuration()`
-   [API](https://ffmpeg.org/doxygen/trunk/group__lavc__core.html).
-   The reviewed Linux libraries (63.24.100 and 61.19.100 respectively)
-   both reported **GPL version 3 or later** with `--enable-gpl` and
-   `--enable-version3`. Do not assume dynamic linking makes these LGPL.
-   Either review the combined distribution under [GPLv3](https://github.com/FFmpeg/FFmpeg/blob/master/COPYING.GPLv3)
-   and [Mozilla's larger-work guidance](https://www.mozilla.org/en-US/MPL/2.0/combining-mpl-and-gpl/),
-   or rebuild against verified LGPL-compatible libraries and check the
-   [applicable LGPL terms](https://github.com/FFmpeg/FFmpeg/blob/master/COPYING.LGPLv2.1)
+   [API](https://ffmpeg.org/doxygen/trunk/group__lavc__core.html). The ones in
+   the package report **LGPL version 2.1 or later**. Check the [applicable
+   terms](https://github.com/FFmpeg/FFmpeg/blob/master/COPYING.LGPLv2.1)
    on notices, library replacement or relinking, and source for shipped
-   libraries. Reject [nonfree builds](https://ffmpeg.org/doxygen/trunk/md_LICENSE.html).
-   Review codec patents in the distribution jurisdictions separately.
-   See [FFmpeg's legal guidance](https://ffmpeg.org/legal.html).
+   libraries. Those of distributions can differ: the reviewed ones (63.24.100
+   and 61.19.100 respectively) reported **GPL version 3 or later** with
+   `--enable-gpl` and `--enable-version3`. Never ship these. A package made with
+   `./install-linux --package` alone uses them without containing them.
+   Reject [nonfree builds](https://ffmpeg.org/doxygen/trunk/md_LICENSE.html).
+   Review the patents on H.264 and HEVC in the distribution jurisdictions
+   separately. See [FFmpeg's legal guidance](https://ffmpeg.org/legal.html).
 3. **Audio.** The Mac links `libopus.a` directly. Linux `opus 0.4.0`
    enables the bundled static codec in `opusic-sys 0.7.9`. Its package
    includes a CMake patch. Check the actual bundled tree and options.

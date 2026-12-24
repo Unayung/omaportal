@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""Complete a release: its checksums, the installer and the recipe for Arch Linux.
+
+usage: packaging/finish DIRECTORY ADDRESS
+
+DIRECTORY has the results of packaging/macos and packaging/linux. ADDRESS is
+where they will appear, such as https://github.com/OWNER/frostlight/releases
+"""
+import hashlib
+from pathlib import Path
+import re
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def main():
+    if len(sys.argv) != 3 or not re.fullmatch(r"https?://[\w.:/-]+/releases", sys.argv[2]):
+        sys.exit(__doc__)
+    folder, address = Path(sys.argv[1]), sys.argv[2]
+    version = re.search(r'^version = "([\d.]+)"$', (ROOT / "Cargo.toml").read_text(), re.M)[1]
+    # One list for all replaces those of the single files.
+    for path in folder.glob("*.sha256"):
+        path.unlink()
+    sums = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in sorted(folder.iterdir())
+            if re.fullmatch(rf"frostlight-{re.escape(version)}-(linux|macos)-\w+\.tar\.gz|ffmpeg-[\d.]+\.tar\.xz", path.name)}
+    machines = [m[1] for name in sums if (m := re.fullmatch(r"frostlight-.+-linux-(\w+)\.tar\.gz", name))]
+    if not machines:
+        sys.exit(f"No package of version {version} in {folder}")
+    lines = []
+    for machine in machines:
+        name = f"frostlight-{version}-linux-{machine}.tar.gz"
+        lines += [f'source_{machine}=("$url/releases/download/v$pkgver/{name.replace(version, "$pkgver")}")',
+                  f"sha256sums_{machine}=({sums[name]})"]
+    fill = {"@RELEASES@": address, "@REPOSITORY@": address.rpartition("/")[0], "@VERSION@": version,
+            "@MACHINES@": " ".join(machines), "@SOURCES@": "\n".join(lines)}
+    for name, source in (("install.sh", "packaging/install.sh"), ("PKGBUILD", "packaging/arch/PKGBUILD")):
+        text = (ROOT / source).read_text(encoding="utf-8")
+        for mark, value in fill.items():
+            text = text.replace(mark, value)
+        (folder / name).write_text(text, encoding="utf-8")
+        sums[name] = hashlib.sha256(text.encode()).hexdigest()
+    (folder / "SHA256SUMS").write_text("".join(f"{digest}  {name}\n" for name, digest in sorted(sums.items())))
+    print(f"Version {version} for {', '.join(machines)}: {len(sums)} files and their checksums in {folder}")
+
+
+if __name__ == "__main__":
+    main()

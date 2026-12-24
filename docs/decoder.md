@@ -1,10 +1,10 @@
 # Linux video decoding
 
-Prefer your distribution’s matching **libavcodec and libavutil runtime and
-development packages** with FFmpeg’s native `h264` and `hevc` decoders
-enabled. Build Frostlight on that system using the
-[Linux install guide](install.md). A command-line FFmpeg executable may use
-different libraries.
+The [packages](install.md#linux) of a release have their own **libavcodec and
+libavutil**, with FFmpeg’s native `h264` and `hevc` decoders and VAAPI. They only
+serve Frostlight. If you [build it yourself](install.md#from-source), it uses
+the libraries of your distribution, which need the same two decoders. A
+command-line FFmpeg executable may use different libraries.
 
 ## Which format a mirror uses
 
@@ -88,7 +88,7 @@ launches. No system library replacement or global `LD_LIBRARY_PATH` is needed.
 
 Both prefixes printed by `pkg-config` should point to your private build.
 `CARGO_ENCODED_RUSTFLAGS` takes precedence over `RUSTFLAGS`, so the example
-clears it locally. The embedded path is specific to this machine. Do not
-use this recipe for `--package` or prebuilt archives. Keep that directory
+clears it locally. The embedded path is specific to this machine. For
+packages, [`packaging/linux`](install.md#the-linux-package) does this instead. Keep that directory
 available, update FFmpeg for security fixes, and rebuild Frostlight if you
 move the prefix or change library majors.

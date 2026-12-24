@@ -1,15 +1,17 @@
 # Linux compatibility
 
-Frostlight targets native Wayland. Check your [distribution's build
-dependencies](install.md) and use a matching Mac host. A working setup needs
-SDL 3.2+ with Wayland support, FFmpeg’s native `h264` decoder and a trusted
-SSH destination. FFmpeg’s native `hevc` decoder makes mirrors
-[smoother](decoder.md#which-format-a-mirror-uses). The GPUI palette uses Vulkan. The SDL picker can select
-an open Mac window without the palette.
+Frostlight targets native Wayland. A working setup needs a matching Mac host, a
+trusted SSH destination, glibc 2.39 or newer and SDL 3.2 or newer with Wayland
+support. [Packages](install.md#linux) bring the rest, and [builds from
+source](install.md#from-source) need FFmpeg’s native `h264` decoder. Its `hevc`
+decoder makes mirrors [smoother](decoder.md#which-format-a-mirror-uses). The
+GPUI palette uses Vulkan. The SDL picker can select an open Mac window without
+the palette.
 
-**Fedora 44.** The stock `libavcodec-free` build with OpenH264 alone failed
-Frostlight’s `--test`. It buffered the first frame and lost BT.709 metadata.
-The [private FFmpeg build](decoder.md#private-software-decoder-for-a-local-source-install)
+**Fedora 44.** The package works as it is. For a build from source, the stock
+`libavcodec-free` with OpenH264 alone failed Frostlight’s `--test`. It buffered
+the first frame and lost BT.709 metadata. The [private FFmpeg
+build](decoder.md#private-software-decoder-for-a-local-source-install)
 passed without replacing system libraries.
 
 **Headless rendering.** Keep Mesa’s software drivers installed even when
@@ -18,6 +20,11 @@ guest. Use `libgl1-mesa-dri` on Debian and Ubuntu or `mesa-dri-drivers` on
 Fedora.
 
 ## Tested configurations
+
+The ARM64 package was installed with the one-line installer in plain containers
+of Debian 13, Ubuntu 26.04.1 and Fedora 44, and as an Arch package in a sandbox
+on Omarchy. It passed `--test` in all of them. The x86-64 package comes from the same script
+but has not run on physical hardware yet.
 
 In each rootless ARM64 container below the core release passed `--test`,
 the Rust tests and synthetic manager checks. These covered missing services

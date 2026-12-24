@@ -1,4 +1,4 @@
-use crate::settings::{Machine, home, valid};
+use crate::settings::{Machine, valid};
 use crate::trouble::{Kind, Trouble};
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -119,7 +119,7 @@ impl Catalog {
 }
 
 pub fn connect(machine: &Machine, intent: crate::LaunchIntent) -> Result<()> {
-    Command::new(home().join(".local/bin/frostlight"))
+    Command::new(crate::settings::command())
         .args(intent.args(machine))
         // A palette token belongs to the palette, not a later user action.
         .env_remove("XDG_ACTIVATION_TOKEN")

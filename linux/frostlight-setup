@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import plistlib
 import re
 import shlex
 import shutil
@@ -15,10 +16,11 @@ import tarfile
 import tempfile
 import threading
 import time
+import urllib.request
 
 LIB = Path(__file__).resolve().parent
 TREE = LIB.parent if (LIB.parent / "scripts/alpha-source").is_file() else None
-FROSTLIGHT = Path.home() / ".local/bin/frostlight"
+FROSTLIGHT = LIB / "frostlight"
 OPTIONS = ["-S", "none", *("-o" + option for option in (
     "ControlMaster=no", "ForwardAgent=no", "ForwardX11=no", "ClearAllForwardings=yes",
     "PermitLocalCommand=no", "ConnectTimeout=8", "ServerAliveInterval=15"))]
@@ -119,6 +121,10 @@ class Source:
         self.version = re.search(r'^version = "([^"]+)"$', manifest, re.M)[1]
 
 
+def numbers(version):
+    return tuple(int(n) for n in re.findall(r"\d+", version))
+
+
 def identify(tar):
     """Names the content, however it is packed."""
     total = hashlib.sha256()
@@ -165,8 +171,8 @@ class Mac:
             raise Problem("\n".join(line for line in lines[-12:] if line) or f"It stopped with code {code}.")
         return output
 
-    def facts(self, step, **options):
-        text = self.run(step, **options).decode(errors="replace")
+    def facts(self, step, *args, **options):
+        text = self.run(step, *args, **options).decode(errors="replace")
         return dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
 
     def probe(self):
@@ -177,7 +183,7 @@ class Mac:
 
     def missing(self):
         """What it lacks to build an app."""
-        rust = tuple(int(n) for n in re.findall(r"\d+", self.known.get("cargo", ""))[:2])
+        rust = numbers(self.known.get("cargo", ""))[:2]
         return [name for name, there in (
             ("clang", self.known.get("clang")), ("rust", rust >= MINIMUM_RUST), ("opus", self.known.get("opus")),
         ) if not there]
@@ -285,28 +291,44 @@ def build(mac, sign):
     return mac.run("fetch")
 
 
+def prebuilt(mac):
+    """The app that came with this version, if it fits this Mac."""
+    path = LIB / f"frostlight-macos-{mac.known['arch']}.tar.gz"
+    if not path.is_file():
+        return None
+    with tarfile.open(path) as tar:
+        info = plistlib.load(tar.extractfile("frostlight.app/Contents/Info.plist"))
+    fits = numbers(mac.known["macos"]) >= numbers(info["LSMinimumSystemVersion"])
+    return path.read_bytes() if fits and info.get("FrostlightSource") == mac.source.id else None
+
+
 def install(mac, others=()):
-    """Puts the matching app on the Mac, built there if possible."""
+    """Puts the matching app on the Mac. If none came along, one gets built, there if possible."""
     if mac.current():
         say(f"{mac.name}: already has this version.")
         return
-    signer = mac.known.get("signer", "")
-    # Another Mac's app only fits the same processor.
-    builder = next((m for m in (mac, *others) if not m.missing() and m.known["arch"] == mac.known["arch"]), None)
-    if not builder:
-        get_tools(mac)
-        builder = mac
-    apple = "anchor apple" in signer and builder is mac
-    app = build(builder, "" if apple else "local")
+    apple = "anchor apple" in mac.known.get("signer", "")
+    app = prebuilt(mac)
+    step = ["adopt", "" if apple else "local"] if app else ["install"]
+    if not app:
+        # Another Mac's app only fits the same processor.
+        builder = next((m for m in (mac, *others) if not m.missing() and m.known["arch"] == mac.known["arch"]), None)
+        if not builder:
+            get_tools(mac)
+            builder = mac
+        app = build(builder, "" if apple and builder is mac else "local")
     try:
-        result = mac.facts("install", data=app)
+        result = mac.facts(*step, data=app)
     except Problem as problem:
         if "another signer" not in str(problem):
             raise
         if not agree(f"{mac.name}: macOS will ask for Frostlight's permissions again. Continue?"):
             raise Problem("Kept the installed version.") from None
-        result = mac.facts("install", data=app, env=[("FROSTLIGHT_NEW_SIGNER", "1")])
+        result = mac.facts(*step, data=app, env=[("FROSTLIGHT_NEW_SIGNER", "1")])
     say(f"{mac.name}: installed version {mac.source.version}.")
+    if result.get("signature") == "adhoc":
+        say(f"{mac.name}: could not sign it, so macOS will ask for its permissions after every update.\n"
+            "Running xcode-select --install on the Mac changes that.")
     return result
 
 
@@ -394,7 +416,8 @@ def setup(args, source):
     connect(host)
     say(f"Connected to {host}.")
     mac = Mac(host, source).probe()
-    others = [other for other in reachable(source) if other.host != host] if mac.missing() else []
+    alone = prebuilt(mac) or not mac.missing()
+    others = [] if alone else [other for other in reachable(source) if other.host != host]
     install(mac, others)
     allow(mac)
     offer_unlock(mac)
@@ -418,32 +441,84 @@ def reachable(source, hosts=None):
     return found
 
 
-def update_here():
-    """Installs the newest source, then goes on with the new version of this program."""
-    note = LIB / "checkout"
-    checkout = Path(note.read_text().strip()) if note.is_file() and note.read_text().strip() else None
-    if TREE or not checkout or not (checkout / "install-linux").is_file():
-        return
+def newer_source(checkout, folder):
+    """Its installer, if the source where this version came from has changed."""
     git = ["git", "-C", checkout]
     upstream = subprocess.run([*git, "rev-parse", "--abbrev-ref", "@{upstream}"], capture_output=True)
     if not upstream.returncode:
         say(f"This computer: looking for a newer version of {checkout}")
         if subprocess.run([*git, "pull", "--ff-only", "--quiet"]).returncode:
             say("This computer: could not get it. Using the source as it is.")
-    with tempfile.TemporaryDirectory() as folder:
-        archive = Path(folder) / "source.tar.gz"
-        subprocess.run([checkout / "scripts/alpha-source", "archive", archive], check=True, stdout=subprocess.DEVNULL)
-        with tarfile.open(archive) as new, tarfile.open(LIB / "source.tar.gz") as old:
-            same = identify(new) == identify(old)
+    archive = folder / "source.tar.gz"
+    subprocess.run([checkout / "scripts/alpha-source", "archive", archive], check=True, stdout=subprocess.DEVNULL)
+    with tarfile.open(archive) as new, tarfile.open(LIB / "source.tar.gz") as old:
+        same = identify(new) == identify(old)
     if same:
         say("This computer: already has this version.")
+        return None
+    return checkout / "install-linux"
+
+
+def fetch(url):
+    with urllib.request.urlopen(url, timeout=30) as answer:
+        return answer.read()
+
+
+def noted(name):
+    """What the installer has left here for later."""
+    path = LIB / name
+    return path.read_text(encoding="utf-8").strip() if path.is_file() else ""
+
+
+def newer_release(folder):
+    """The installer of the latest release, if it is newer than this version."""
+    releases = os.getenv("FROSTLIGHT_RELEASES") or noted("releases")
+    if not releases:
+        say("This computer: this version was built locally, so there is no newer one to look for.")
+        return None
+    say(f"This computer: looking for a newer version on {releases}")
+    try:
+        names = re.findall(rf"^(\S{{64}})  (frostlight-([\d.]+)-linux-{os.uname().machine})\.tar\.gz$",
+                           fetch(f"{releases}/latest/download/SHA256SUMS").decode(), re.M)
+        if not names:
+            say("This computer: the latest release has nothing for this processor.")
+            return None
+        digest, name, version = names[0]
+        if numbers(version) <= numbers(Source().version):
+            say("This computer: already has the latest version.")
+            return None
+        say(f"This computer: getting version {version}")
+        archive = fetch(f"{releases}/download/v{version}/{name}.tar.gz")
+    except OSError as error:
+        say(f"This computer: could not get it. {error}")
+        return None
+    if hashlib.sha256(archive).hexdigest() != digest:
+        raise Problem("This computer: not updated. The download is damaged, so try again.")
+    with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+        tar.extraction_filter = getattr(tarfile, "data_filter", None)
+        tar.extractall(folder)
+    return folder / name / "install-linux"
+
+
+def update_here():
+    """Installs a newer version, then goes on with the new one of this program."""
+    if TREE:
         return
-    with Progress("This computer: building and testing") as progress:
-        with subprocess.Popen([checkout / "install-linux"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                              stderr=subprocess.STDOUT) as installer:
-            progress.follow(installer.stdout)
-        if installer.returncode:
-            raise Problem("\n".join(progress.lines[-12:]) + f"\n\nThis computer: not updated. See {progress.path}")
+    if not os.access(LIB, os.W_OK):
+        say("This computer: your package manager updates Frostlight here.")
+        return
+    checkout = Path(noted("checkout") or "/nowhere")
+    built = (checkout / "install-linux").is_file()
+    with tempfile.TemporaryDirectory() as folder:
+        installer = newer_source(checkout, Path(folder)) if built else newer_release(Path(folder))
+        if not installer:
+            return
+        with Progress("This computer: " + ("building and testing" if built else "installing")) as progress:
+            with subprocess.Popen([installer], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                  stderr=subprocess.STDOUT) as running:
+                progress.follow(running.stdout)
+            if running.returncode:
+                raise Problem("\n".join(progress.lines[-12:]) + f"\n\nThis computer: not updated. See {progress.path}")
     say("This computer: updated.")
     # Running mirrors reconnect by themselves. The next request starts the new manager.
     subprocess.run([FROSTLIGHT, "manager", "stop"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -482,9 +557,16 @@ def main():
     again = commands.add_parser("update", help="bring this computer and its Macs to the same version")
     again.add_argument("--machine", metavar="HOST", help="only this Mac")
     again.add_argument("--macs", action="store_true", help="leave this computer as it is")
+    commands.add_parser("identify")
     args = parser.parse_args()
     try:
-        if args.command == "setup":
+        if args.command != "identify" and not shutil.which("ssh"):
+            raise Problem("This computer has no SSH client. Install OpenSSH: openssh-client on Debian and Ubuntu, "
+                          "openssh-clients on Fedora, openssh on Arch Linux.")
+        if args.command == "identify":
+            # What a Mac app has to be built from to belong to this version.
+            print(Source().id)
+        elif args.command == "setup":
             setup(args, Source())
         else:
             update(args)

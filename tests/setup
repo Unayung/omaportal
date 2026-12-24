@@ -7,16 +7,20 @@ the tools that only macOS has.
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 import contextlib
+import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
 import os
 from pathlib import Path
+import plistlib
 import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
 import textwrap
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -52,6 +56,12 @@ MAC_TOOLS = {
         for output; do :; done
         echo "links" > "$output"
     ''',
+    "sandbox-exec": '''
+        [[ $1 == -p && $2 == *'deny process-exec'*codesign_allocate* ]] || exit 1
+        echo "quietly ${*:3:1}" >> "$HOME/events"
+        shift 2
+        exec "$@"
+    ''',
     "open": '''
         echo "open $*" >> "$HOME/events"
         case "$*" in *Sharing*) touch "$HOME/sharing" ;; *) touch "$HOME/allowed" ;; esac
@@ -79,11 +89,13 @@ rule = {{None: None, "-": 'cdhash H"1234"', "{APPLE}": 'identifier "com.bgub.bea
     signer, f'identifier "com.bgub.beam" and certificate leaf = H"{{signer}}"')
 if "--sign" in args:
     identity = args[args.index("--sign") + 1]
+    if (Path.home() / "unable").exists() and identity != "-":
+        sys.exit("the codesign_allocate helper tool cannot be found or used")
     if identity == "{APPLE}" and (Path.home() / "locked").exists():
         sys.exit("errSecInternalComponent")
     if identity not in ("-", "{APPLE}"):
         assert Path(args[args.index("--keychain") + 1]).is_file()
-    folder.mkdir()
+    folder.mkdir(exist_ok=True)
     (folder / "signer").write_text(identity)
 elif "-dr-" in args:
     print("# designated =>" if signer == "-" else "designated =>", rule, file=sys.stderr)
@@ -184,8 +196,7 @@ class Lab(unittest.TestCase):
         self.script(self.lib / "frostlight-launcher", """#!/bin/bash
             echo "launcher $*" >> "$LAB/events"
         """)
-        (self.home / ".local/bin").mkdir()
-        self.script(self.home / ".local/bin/frostlight", """#!/bin/bash
+        self.script(self.lib / "frostlight", """#!/bin/bash
             echo "$*" >> "$LAB/events"
         """)
         shutil.copy(ROOT / "linux/frostlight-setup", self.lib)
@@ -301,6 +312,11 @@ class Lab(unittest.TestCase):
         self.assertEqual((helper / signer).read_text(), (helper.parents[2] / signer).read_text())
         self.assertTrue((helper / "MacOS/Frostlight Links").is_file())
 
+    def test_without_an_ssh_client(self):
+        with patch.dict(os.environ, PATH=str(self.lib)):
+            for command in ("setup", "update"):
+                self.assertIn("no SSH client", self.run_tool(command, code=1))
+
     def test_setup_stops_at_anything_suspicious(self):
         (self.studio / "state").write_text("changed")
         self.assertIn("another computer may pose", self.run_tool("setup", "studio", code=1))
@@ -335,6 +351,21 @@ class Lab(unittest.TestCase):
         self.assertEqual(changed, ["README.md"])
         self.assertTrue(os.access(work / "build.sh", os.X_OK))
         self.assertEqual(self.events(), [])
+
+    def bring_app(self, minimum="15.0", source=None):
+        """An app that was built elsewhere comes with this version."""
+        app = self.root / "elsewhere/frostlight.app"
+        shutil.rmtree(app.parent, ignore_errors=True)
+        info = dict(CFBundleIdentifier="com.bgub.beam", CFBundleShortVersionString=self.tool.Source().version,
+                    FrostlightSource=source or self.tool.Source().id, LSMinimumSystemVersion=minimum)
+        for bundle, program in ((app, "frostlight"), (app / "Contents/Helpers/Frostlight Links.app", "Frostlight Links")):
+            (bundle / "Contents/MacOS").mkdir(parents=True)
+            (bundle / "Contents/_CodeSignature").mkdir()
+            (bundle / "Contents/_CodeSignature/signer").write_text("-")
+            (bundle / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
+            self.script(bundle / "Contents/MacOS" / program, PROGRAM)
+        with tarfile.open(self.lib / "frostlight-macos-arm64.tar.gz", "w:gz") as tar:
+            tar.add(app, app.name)
 
     def change_source(self, name, data):
         path = self.lib / "source.tar.gz"
@@ -407,6 +438,132 @@ class Lab(unittest.TestCase):
         (attic / "no-clang").touch()
         self.change_source("README.md", b"Changed")
         self.assertIn("xcode-select --install", self.run_tool("update", code=1))
+
+    def test_the_app_can_come_along(self):
+        attic = self.mac("attic", tools=False)
+        self.save("attic")
+        for name in ("allowed", "no-clang"):
+            (attic / name).touch()
+        self.bring_app()
+        # Neither tools nor questions, and nothing on the Mac's screen.
+        text = self.run_tool("update")
+        self.assertIn("attic: installed version", text)
+        self.assertNotIn("building", text)
+        self.assertEqual(self.installed(attic), (self.tool.Source().id, CERTIFICATE))
+        self.assertEqual((attic / "events").read_text(), "quietly codesign\n" * 2)
+        self.assertFalse((attic / "Library/Caches/frostlight/build").exists())
+        helper = attic / "Applications/frostlight.app/Contents/Helpers/Frostlight Links.app/Contents"
+        self.assertEqual((helper / "_CodeSignature/signer").read_text(), CERTIFICATE)
+        self.assertIn("already has this version", self.run_tool("update"))
+        # The next one has the same signer, so macOS asks nothing.
+        self.change_source("README.md", b"Changed")
+        self.bring_app()
+        self.assertNotIn("permissions", self.run_tool("update"))
+        self.assertEqual(self.installed(attic), (self.tool.Source().id, CERTIFICATE))
+        # A Mac that can't sign gets the app as it came, and an explanation.
+        self.change_source("README.md", b"Changed again")
+        self.bring_app()
+        (attic / "unable").touch()
+        self.assertIn("Kept the installed version", self.run_tool("update", answers="n\n", code=1))
+        self.assertEqual(self.installed(attic)[1], CERTIFICATE)
+        self.assertIn("after every update", self.run_tool("update", answers="y\n"))
+        self.assertEqual(self.installed(attic), (self.tool.Source().id, "-"))
+
+    def test_an_app_that_does_not_fit_stays_here(self):
+        self.save("studio")
+        (self.studio / "allowed").touch()
+        for minimum, source in (("28.0", None), ("15.0", "another")):
+            shutil.rmtree(self.studio / "Applications", ignore_errors=True)
+            self.bring_app(minimum, source)
+            self.assertIn("building its app", self.run_tool("update"))
+            self.assertEqual(self.installed(), (self.tool.Source().id, CERTIFICATE))
+
+    def test_a_locked_developer_identity(self):
+        self.save("studio")
+        for name in ("allowed", "developer", "locked"):
+            (self.studio / name).touch()
+        self.bring_app()
+        # Nothing depends on it yet, so the Mac's own key signs.
+        self.run_tool("update")
+        self.assertEqual(self.installed()[1], CERTIFICATE)
+        signer = self.studio / "Applications/frostlight.app/Contents/_CodeSignature/signer"
+        signer.write_text(APPLE)
+        self.change_source("README.md", b"Changed")
+        self.bring_app()
+        self.assertIn("Kept the installed version", self.run_tool("update", answers="n\n", code=1))
+        self.assertEqual(self.installed()[1], APPLE)
+        (self.studio / "locked").unlink()
+        self.run_tool("update")
+        self.assertEqual(self.installed(), (self.tool.Source().id, APPLE))
+
+    def test_update_from_a_release(self):
+        machine = os.uname().machine
+        files = {}
+
+        class Releases(BaseHTTPRequestHandler):
+            def do_GET(self):
+                latest = "/releases/latest/download/"
+                if self.path.startswith(latest) and files:
+                    self.send_response(302)
+                    self.send_header("Location", "/releases/download/v9.10.0/" + self.path[len(latest):])
+                    self.end_headers()
+                elif self.path in files:
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(files[self.path])
+                else:
+                    self.send_error(404)
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Releases)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+        def publish(version, machine=machine):
+            name = f"frostlight-{version}-linux-{machine}"
+            script = b"#!/bin/bash\necho \"installed $(basename $(dirname $0))\" >> $LAB/events\n[[ ! -e $LAB/broken ]]\n"
+            packed = io.BytesIO()
+            with tarfile.open(fileobj=packed, mode="w:gz") as tar:
+                info = tarfile.TarInfo(f"{name}/install-linux")
+                info.size, info.mode = len(script), 0o755
+                tar.addfile(info, io.BytesIO(script))
+            sums = f"{'0' * 64}  frostlight-{version}-linux-other.tar.gz\n" \
+                   f"{hashlib.sha256(packed.getvalue()).hexdigest()}  {name}.tar.gz\n"
+            files.clear()
+            files["/releases/download/v9.10.0/SHA256SUMS"] = sums.encode()
+            files[f"/releases/download/v9.10.0/{name}.tar.gz"] = packed.getvalue()
+
+        # A version that was built here has nowhere to look.
+        self.save("studio")
+        (self.studio / "allowed").touch()
+        self.assertIn("built locally", self.run_tool("update"))
+        address = f"http://127.0.0.1:{server.server_port}/releases"
+        (self.lib / "releases").write_text(address + "\n")
+        # The Macs get their update even if there is none here.
+        text = self.run_tool("update")
+        self.assertIn("could not get it. HTTP Error 404", text)
+        self.assertIn("studio: already has this version", text)
+        publish(self.tool.Source().version)
+        self.assertIn("already has the latest version", self.run_tool("update"))
+        publish("9.10.0", "other")
+        self.assertIn("nothing for this processor", self.run_tool("update"))
+        publish("9.10.0")
+        self.assertEqual(self.events(), [])
+        with patch.object(self.tool.os, "execv", side_effect=SystemExit) as goes_on:
+            self.assertIn("getting version 9.10.0", self.run_tool("update"))
+        self.assertEqual(goes_on.call_args.args[1][1:], [str(self.lib / "frostlight-setup"), "update", "--macs"])
+        self.assertEqual(self.events(), [f"installed frostlight-9.10.0-linux-{machine}", "manager stop"])
+        (self.root / "broken").touch()
+        self.assertIn("not updated. See", self.run_tool("update", code=1))
+        before = self.events()
+        files[f"/releases/download/v9.10.0/frostlight-9.10.0-linux-{machine}.tar.gz"] += b"x"
+        self.assertIn("download is damaged", self.run_tool("update", code=1))
+        with patch.object(self.tool.os, "access", side_effect=lambda path, mode: path != self.lib):
+            self.assertIn("your package manager updates", self.run_tool("update"))
+        self.assertEqual(self.events(), before)
 
     def test_update_starts_with_this_computer(self):
         self.save("studio")

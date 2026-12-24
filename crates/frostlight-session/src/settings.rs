@@ -19,6 +19,27 @@ pub fn home() -> PathBuf {
     PathBuf::from(env::var_os("HOME").unwrap())
 }
 
+/// The prefix of the installation that this program belongs to: ~/.local, or
+/// /usr for a package. None for a build that runs where it was made.
+pub fn installation() -> Option<PathBuf> {
+    prefix(&env::current_exe().ok()?)
+}
+
+fn prefix(exe: &Path) -> Option<PathBuf> {
+    let programs = exe.parent()?;
+    let prefix = programs.parent()?.parent()?;
+    programs
+        .ends_with("lib/frostlight")
+        .then(|| prefix.to_owned())
+}
+
+/// What menu entries and other programs run.
+pub fn command() -> PathBuf {
+    installation()
+        .unwrap_or_else(|| home().join(".local"))
+        .join("bin/frostlight")
+}
+
 fn xdg_home(variable: &str, fallback: &str) -> PathBuf {
     env::var_os(variable)
         .map(PathBuf::from)
@@ -258,7 +279,7 @@ impl Machine {
         ensure!(valid(bundle), "Invalid bundle");
         Ok(format!(
             "{} remote {bundle} --machine {}",
-            desktop_exec(&home().join(".local/bin/frostlight"))?,
+            desktop_exec(&command())?,
             self.selector()
         ))
     }
@@ -375,6 +396,27 @@ mod tests {
         list.machines[1].host = "-oBad".into();
         assert!(list.validate().is_err());
         Ok(())
+    }
+
+    #[test]
+    fn programs_know_their_installation() {
+        for (exe, expected) in [
+            (
+                "/data/sam/.local/lib/frostlight/frostlight",
+                Some("/data/sam/.local"),
+            ),
+            ("/usr/lib/frostlight/frostlight-launcher", Some("/usr")),
+            // Replaced by an update while it runs.
+            ("/usr/lib/frostlight/frostlight (deleted)", Some("/usr")),
+            ("/src/frostlight/target/release/frostlight", None),
+            ("/frostlight", None),
+        ] {
+            assert_eq!(
+                prefix(Path::new(exe)).as_deref(),
+                expected.map(Path::new),
+                "{exe}"
+            );
+        }
     }
 
     #[test]

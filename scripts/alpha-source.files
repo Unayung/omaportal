@@ -1,6 +1,7 @@
 .clang-format
 .gitattributes
 .github/workflows/ci.yml
+.github/workflows/release.yml
 .gitignore
 AGENTS.md
 ARCHITECTURE.md
@@ -50,6 +51,7 @@ crates/frostlight-linux/src/viewer/fonts.rs
 crates/frostlight-linux/src/viewer/front.rs
 crates/frostlight-linux/src/viewer/geometry.rs
 crates/frostlight-linux/src/viewer/keys.rs
+crates/frostlight-linux/src/viewer/links.rs
 crates/frostlight-linux/src/viewer/menu.rs
 crates/frostlight-linux/src/viewer/metrics.rs
 crates/frostlight-linux/src/viewer/mod.rs
@@ -142,7 +144,13 @@ linux/frostlight-saved
 linux/frostlight-setup
 linux/frostlight-tray
 linux/frostlight.desktop
+packaging/arch/PKGBUILD
 packaging/doctor
+packaging/ffmpeg
+packaging/finish
+packaging/install.sh
+packaging/licenses
+packaging/linux
 packaging/mac-setup
 packaging/macos
 scripts/alpha-source
@@ -175,6 +183,7 @@ tests/scroll.m
 tests/setup
 tests/setup.m
 tests/test_alpha_source.py
+tests/test_release.py
 tests/test_release_preflight.py
 tests/tray
 tests/typing.m

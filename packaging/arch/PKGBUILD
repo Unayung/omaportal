@@ -1,0 +1,27 @@
+# The packages of a release, for Arch Linux. packaging/finish fills this in.
+# Build and install it with: makepkg --syncdeps --install
+pkgname=frostlight-bin
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc="Mac apps in windows of your Wayland desktop"
+arch=(@MACHINES@)
+url="@REPOSITORY@"
+license=(MPL-2.0 LGPL-2.1-or-later)
+depends=(sdl3 cairo fontconfig freetype2 libxkbcommon wayland libva libdrm python openssh)
+optdepends=(
+    'vulkan-driver: the launcher with its palette'
+    'python-gobject: the tray, Mac notifications and unlocking'
+    'gtk3: unlocking a Mac'
+    'wl-clipboard: copy and paste'
+    'libnotify: a word when files have arrived'
+    'xdg-terminal-exec: buttons that open a terminal'
+)
+provides=(frostlight)
+conflicts=(frostlight)
+options=(!strip)
+@SOURCES@
+
+package() {
+    cd "frostlight-$pkgver-linux-$CARCH"
+    ./install-linux --stage "$pkgdir"
+}

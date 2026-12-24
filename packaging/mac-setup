@@ -99,6 +99,49 @@ signer() {
     if [[ -n $apple && ($needed == '' || $needed == *anchor\ apple*) ]]; then echo "$apple"; else identity; fi
 }
 
+# Signs an app, so that macOS knows it again after the next update.
+sign() {
+    local chosen identity keychain bundle quietly=()
+    chosen=$(set -e; signer)
+    read -r identity keychain <<<"$chosen"
+    # Older versions of codesign use one of Apple's developer tools. Where those
+    # are missing, macOS would offer on its screen to install them.
+    if [[ ! -d $(xcode-select -p 2>/dev/null) ]]; then
+        quietly=(sandbox-exec -p '(version 1)(allow default)
+            (deny process-exec (literal "/usr/bin/codesign_allocate"))')
+    fi
+    for bundle in "$1/Contents/Helpers/Frostlight Links.app" "$1"; do
+        ${quietly[@]+"${quietly[@]}"} codesign --force --sign "$identity" \
+            ${keychain:+--keychain "$keychain"} "$bundle"
+    done
+}
+
+# Installs an app that was built elsewhere, from an archive on standard input.
+adopt() {
+    local identity code new="$work/app/frostlight.app"
+    # Nothing that was built here earlier is of use after that.
+    rm -rf "$work"
+    mkdir -p "$work"
+    cat > "$work/app.tar.gz"
+    # A signature that fails halfway leaves a broken app. The last try goes
+    # without one of this Mac's own.
+    for identity in "$1" local none; do
+        rm -rf "$work/app"
+        mkdir "$work/app"
+        tar -xzf "$work/app.tar.gz" -C "$work/app"
+        codesign --verify --deep --strict "$new"
+        if [[ $identity == none ]]; then echo "signature=adhoc"; break; fi
+        # As a condition, it would go on after an error.
+        set +e
+        (set -e; FROSTLIGHT_SIGN=$identity; sign "$new")
+        code=$?
+        set -e
+        if [[ $code == 0 ]]; then break; fi
+    done
+    install "$new"
+    rm -rf "$work"
+}
+
 # Takes the source archive on standard input.
 unpack() {
     local file
@@ -165,6 +208,7 @@ install() {
 
 case ${1:-} in
     probe | signer | unpack) "$1" ;;
+    sign | adopt) "$1" "$2" ;;
     build) build "$2" "$3" ;;
     install) install "${2:-}" ;;
     fetch) cat "$work/frostlight.tar.gz" ;;
@@ -179,5 +223,5 @@ case ${1:-} in
         "$app/Contents/MacOS/frostlight" --bridge retire >/dev/null 2>&1 || true
         "$app/Contents/MacOS/frostlight" --bridge status
         ;;
-    *) fail "Usage: packaging/mac-setup probe | signer | install [APP]" ;;
+    *) fail "Usage: packaging/mac-setup probe | signer | sign APP | install [APP]" ;;
 esac

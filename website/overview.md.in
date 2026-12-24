@@ -4,7 +4,7 @@ Open a Mac app from your Linux desktop. Its window runs on the Mac and appears a
 
 ## Prompt for your coding agent
 
-Read https://frostlight.bgub.dev/llms.txt and https://frostlight.bgub.dev/guides/install.md, then clone https://github.com/bgub/frostlight and install Frostlight on my Mac and Linux machine. Pause and ask me whenever I need to approve macOS Screen Recording, Accessibility, Remote Login, or Screen Sharing, or verify the SSH host key fingerprint. Finish by running frostlight doctor and helping me optionally configure remote unlock.
+Read https://frostlight.bgub.dev/llms.txt and https://frostlight.bgub.dev/guides/install.md, and install Frostlight on my Linux machine and my Mac. Pause and ask me whenever I need to approve macOS Screen Recording, Accessibility, Remote Login, or Screen Sharing, or verify the SSH host key fingerprint. Finish by running frostlight doctor and helping me optionally configure remote unlock.
 
 ## What makes Frostlight different
 

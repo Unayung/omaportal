@@ -21,6 +21,19 @@ much more access than the window on screen suggests.
    using Apple Screen Sharing over SSH. Never enter your Mac password into an
    unexpected prompt.
 
+## Installing and updating
+
+The one-line installer and `frostlight update` get a release from the GitHub
+repository that published it, over HTTPS, and compare it with the checksums
+there. That detects damage. It doesn't protect against somebody who can publish
+releases in that repository. Packages are built [by a public
+workflow](.github/workflows/release.yml) from the tagged source, which each of
+them contains. To rely on neither, [build it yourself](docs/install.md#from-source).
+
+A Mac gets its app from your Linux computer over SSH and signs it with a key
+that never leaves the Mac. Whoever controls that Linux account can replace the
+app, just as they can run anything else in your Mac account.
+
 ## Trust boundaries
 
 - **SSH.** Viewer traffic and queries run over OpenSSH. The client checks

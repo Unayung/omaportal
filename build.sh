@@ -18,7 +18,7 @@ version=$(sed -n 's/^version = "\([0-9][0-9.]*\)"$/\1/p' Cargo.toml)
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Expected a numeric release version" >&2; exit 1; }
 plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
 mkdir -p "$app/Contents/Resources"
-cp LICENSE THIRD_PARTY_NOTICES.md "$app/Contents/Resources/"
+cp LICENSE THIRD_PARTY_NOTICES.md ${FROSTLIGHT_LICENSES:+"$FROSTLIGHT_LICENSES"} "$app/Contents/Resources/"
 # Links need an app of their own, so that a running session isn't asked to open them.
 links="$app/Contents/Helpers/Frostlight Links.app"
 mkdir -p "$links/Contents/MacOS"
@@ -42,10 +42,6 @@ clang -fobjc-arc -O2 -Wall -Wextra -Werror crates/frostlight-mac/mac/Links.m -fr
     -o "$links/Contents/MacOS/Frostlight Links"
 # Keep a stable signature, so that macOS keeps the permissions. Without a
 # developer account, this Mac gets a signing key of its own.
-signer=$(packaging/mac-setup signer)
-read -r identity keychain <<<"$signer"
-for bundle in "$links" "$app"; do
-    codesign --force --sign "$identity" ${keychain:+--keychain "$keychain"} "$bundle"
-done
+packaging/mac-setup sign "$app"
 packaging/mac-setup install "$app"
 echo "Installed $apps/frostlight.app. Open frostlight.app to set up this Mac."

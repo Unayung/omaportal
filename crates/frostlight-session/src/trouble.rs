@@ -7,6 +7,8 @@ use std::{
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
+    /// This computer has no ssh.
+    Client,
     /// This computer has no network.
     Offline,
     /// The Mac's name doesn't resolve.
@@ -65,6 +67,8 @@ impl Trouble {
         let has = |text: &str| said.contains(text);
         let last = said.lines().rfind(|line| !line.trim().is_empty());
         let kind = match code {
+            // It starts ssh, and nothing on the Mac.
+            Some(126 | 127) if last.is_some_and(|line| line.starts_with("timeout:")) => Client,
             Some(126 | 127) => Missing,
             Some(0) => return None,
             Some(code) if code != 255 => return Some(Self::mac(host, "failed", last?)),
@@ -103,6 +107,7 @@ impl Trouble {
     pub fn title(&self) -> String {
         let mac = self.name();
         match self.kind {
+            Client => "This computer has no SSH client".into(),
             Offline => "This computer is offline".into(),
             Unknown => format!("Can’t find {mac}"),
             Silent => format!("{mac} doesn’t answer"),
@@ -125,6 +130,7 @@ impl Trouble {
 
     pub fn hint(&self) -> String {
         match self.kind {
+            Client => "Install OpenSSH: openssh-client, openssh-clients or openssh.".into(),
             Offline => format!("Connect to a network to reach {}.", self.name()),
             Unknown => "Is the Mac on, and in the same network?".into(),
             Silent => "It may be asleep, off or in another network.".into(),
@@ -295,6 +301,11 @@ mod tests {
                 127,
                 "zsh:1: no such file or directory: frostlight.app/Contents/MacOS/frostlight",
                 Missing,
+            ),
+            (
+                127,
+                "timeout: failed to run command ‘ssh’: No such file or directory",
+                Client,
             ),
             (1, "Error: Expected a FROST2 worker request", Mismatch),
             (1, "Error: frostlight query host startup timed out", Other),

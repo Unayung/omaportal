@@ -2,14 +2,17 @@
 """Build, package or install the Linux programs as the current user."""
 import argparse
 from contextlib import ExitStack
+import ctypes
 import gzip
 import hashlib
 import io
 import json
 import os
 from pathlib import Path
+import plistlib
 import pwd
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -26,9 +29,31 @@ SCRIPTS = ("frostlight-tray", "frostlight-notifications", "frostlight-saved", "f
 RETIRED = ("frostlight-drop",)
 EXECUTABLES = (VIEWER, LAUNCHER, UNLOCK, "install-linux", *("linux/" + name for name in SCRIPTS),
                "packaging/doctor")
+NOTICES = ("LICENSE", "THIRD_PARTY_NOTICES.md")
 PAYLOAD = (*EXECUTABLES, "linux/frostlight.desktop", "linux/frostlight-manager.service",
-           "docs/install.md", "docs/decoder.md", "LICENSE", "THIRD_PARTY_NOTICES.md", "ARCH", SOURCE)
-COMMANDS = (VIEWER, LAUNCHER, UNLOCK, "doctor", *SCRIPTS)
+           "docs/install.md", "docs/decoder.md", *NOTICES, "ARCH", SOURCE)
+# What a package may have in addition: its own FFmpeg, so that it runs where the
+# distribution has another version, apps for Macs, the licenses of it all, and
+# the address where newer packages appear.
+LICENSES = "THIRD_PARTY_LICENSES.txt"
+RELEASES = "releases"
+EXTRA = re.compile(r"libav(codec|util)\.so\.\d+|frostlight-macos-(arm64|x86_64)\.tar\.gz|"
+                   + re.escape(LICENSES) + "|" + RELEASES)
+COMMANDS = (VIEWER, LAUNCHER, UNLOCK, "doctor", "install-linux", *SCRIPTS)
+# What the programs load, and the packages that have it.
+LIBRARIES = {
+    "libSDL3.so.0": dict(arch="sdl3", debian="libsdl3-0", fedora="SDL3"),
+    "libcairo.so.2": dict(arch="cairo", debian="libcairo2", fedora="cairo"),
+    "libfontconfig.so.1": dict(arch="fontconfig", debian="libfontconfig1", fedora="fontconfig"),
+    "libfreetype.so.6": dict(arch="freetype2", debian="libfreetype6", fedora="freetype"),
+    "libwayland-client.so.0": dict(arch="wayland", debian="libwayland-client0", fedora="libwayland-client"),
+    "libxkbcommon.so.0": dict(arch="libxkbcommon", debian="libxkbcommon0", fedora="libxkbcommon"),
+    "libva.so.2": dict(arch="libva", debian="libva2", fedora="libva"),
+    "libva-drm.so.2": dict(arch="libva", debian="libva-drm2", fedora="libva"),
+    "libdrm.so.2": dict(arch="libdrm", debian="libdrm2", fedora="libdrm"),
+}
+SSH = dict(arch="openssh", debian="openssh-client", fedora="openssh-clients")
+GET = dict(arch="sudo pacman -S --needed", debian="sudo apt install", fedora="sudo dnf install")
 # Where frostlight update looks for a newer source.
 CHECKOUT = "checkout"
 
@@ -55,7 +80,12 @@ class Layout:
         self.shortcut = self.bin_dir / "frostlight-launcher"
         self.managed = {self.cli, self.shortcut, self.menu, self.palette, self.unit}
         self.retired = {self.lib / name for name in RETIRED}
-        self.managed.update(self.lib / name for name in (*COMMANDS, SOURCE, CHECKOUT, *RETIRED))
+        self.managed.update(self.lib / name for name in (*COMMANDS, SOURCE, CHECKOUT, *NOTICES, *RETIRED))
+
+    def extras(self, owned):
+        """Files that not every version has, or not under this name."""
+        return {self.lib / name for name in map(os.path.basename, owned)
+                if EXTRA.fullmatch(name) and key(self.lib / name) in owned}
 
     def _xdg(self, name, fallback):
         path = Path(os.getenv(name, ""))
@@ -130,7 +160,7 @@ def commit(layout, files, links):
                 else:
                     tmp.write_text(content, encoding="utf-8")
                 tmp.chmod(0o755 if path.parent == layout.lib and path.name in COMMANDS else 0o644)
-            if path in layout.managed:
+            if path in layout.managed or (path.parent == layout.lib and EXTRA.fullmatch(path.name)):
                 hashes[key(path)] = fingerprint(tmp)
         for path, tmp in pending.items():
             if os.path.lexists(path):
@@ -158,7 +188,7 @@ def uninstall(layout, owned):
     if not owned:
         sys.exit("No install receipt. No files removed.")
     # The receipt proves ownership only within a fixed set of local paths.
-    for path in sorted(layout.managed):
+    for path in sorted(layout.managed | layout.extras(owned)):
         if key(path) in owned and os.path.lexists(path):
             if fingerprint(path) == owned[key(path)]:
                 path.unlink()
@@ -173,29 +203,54 @@ def uninstall(layout, owned):
     reload_systemd(layout)
 
 
-def install_files(layout, owned, viewer, launcher, unlock, source=None):
-    tray = Path("linux/frostlight-tray").read_text(encoding="utf-8")
-    text = Path("linux", layout.menu.name).read_text(encoding="utf-8").replace(
-        "Exec=frostlight ", f"Exec={desktop_exec(layout.cli)} "
-    )
+def contents(programs):
+    """What belongs beside the viewer."""
+    files = {name: Path("linux", name) for name in SCRIPTS}
+    files.update({"doctor": Path("packaging/doctor"), "install-linux": Path("install-linux")})
+    files.update({name: Path(name) for name in NOTICES if Path(name).exists()})
+    files.update({name: Path(path) for name, path in programs.items()})
+    return files
+
+
+def entries(menu, palette, run):
+    text = Path("linux", menu.name).read_text(encoding="utf-8").replace("Exec=frostlight ", f"Exec={run} ")
     hidden = text.split("Actions=", 1)[0] + "NoDisplay=true\nX-Frostlight-Palette=true\n"
-    files = {
-        layout.lib / VIEWER: viewer,
-        layout.lib / LAUNCHER: launcher,
-        layout.lib / UNLOCK: unlock,
-        layout.lib / "doctor": Path("packaging/doctor"),
-        layout.lib / "frostlight-notifications": Path("linux/frostlight-notifications"),
-        layout.lib / "frostlight-saved": Path("linux/frostlight-saved"),
-        layout.lib / "frostlight-password": Path("linux/frostlight-password"),
-        layout.lib / "frostlight-setup": Path("linux/frostlight-setup"),
-        layout.lib / "frostlight-tray": tray,
-        layout.menu: desktop(layout.menu, text),
-        layout.palette: desktop(layout.palette, hidden),
-        layout.unit: Path("linux", layout.unit.name).read_text(),
-    }
-    if source:
-        files[layout.lib / SOURCE] = source
-        files[layout.lib / CHECKOUT] = f"{Path.cwd() if Path('.git').exists() else ''}\n"
+    return {menu: desktop(menu, text), palette: desktop(palette, hidden)}
+
+
+def stage(root, programs):
+    """Lays out the files of a package for a whole computer, below root."""
+    lib, share = root / "usr/lib/frostlight", root / "usr/share"
+    lib.mkdir(parents=True)
+    for name, path in contents(programs).items():
+        # A package manager does the work of these.
+        if name not in ("install-linux", RELEASES):
+            shutil.copyfile(path, lib / name)
+            (lib / name).chmod(0o755 if name in COMMANDS else 0o644)
+    unit = root / "usr/lib/systemd/user/frostlight-manager.service"
+    text = {unit: Path("linux", unit.name).read_text().replace("%h/.local/", "/usr/")}
+    text.update(entries(share / "applications/frostlight.desktop",
+                        share / "applications/frostlight-launcher.desktop", "frostlight"))
+    for path, content in text.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+    for name in (VIEWER, LAUNCHER):
+        link = root / "usr/bin" / name
+        link.parent.mkdir(exist_ok=True)
+        link.symlink_to(f"../lib/frostlight/{name}")
+    licenses = share / "licenses/frostlight"
+    licenses.mkdir(parents=True)
+    for name in (*NOTICES, LICENSES):
+        if (lib / name).exists():
+            (lib / name).rename(licenses / name)
+
+
+def install_files(layout, owned, programs, checkout=None):
+    files = {layout.lib / name: path for name, path in contents(programs).items()}
+    files.update(entries(layout.menu, layout.palette, desktop_exec(layout.cli)))
+    files[layout.unit] = Path("linux", layout.unit.name).read_text()
+    if checkout is not None:
+        files[layout.lib / CHECKOUT] = f"{checkout}\n"
     links = {
         layout.cli: str(layout.lib / VIEWER),
         layout.shortcut: str(layout.lib / LAUNCHER),
@@ -221,13 +276,13 @@ def install_files(layout, owned, viewer, launcher, unlock, source=None):
     if not owned and layout.lib.exists() and not layout.cli.exists() and any(layout.lib.iterdir()):
         sys.exit(f"Refusing to replace {layout.lib}")
     commit(layout, files, links)
-    for path in layout.retired:
+    for path in layout.retired | (layout.extras(owned) - files.keys()):
         if key(path) in owned and fingerprint(path) == owned[key(path)]:
             path.unlink()
     reload_systemd(layout)
 
 
-def build(package):
+def build(package, ffmpeg=None):
     target = Path(os.getenv("CARGO_TARGET_DIR", "target")).resolve()
     registry = Path(os.getenv("CARGO_HOME", Path.home() / ".cargo")).resolve()
     env = dict(os.environ, SDL_VIDEO_DRIVER="offscreen", SDL_AUDIO_DRIVER="dummy")
@@ -240,6 +295,11 @@ def build(package):
         # registry as-is. Archive validation below still rejects local paths.
         if not re.search(r"\s", str(registry)):
             env["CFLAGS"] = f"{env.get('CFLAGS', '')} -ffile-prefix-map={registry}=/cargo"
+    if ffmpeg:
+        # The programs look for it beside themselves. Until then, tests find it here.
+        env["CARGO_ENCODED_RUSTFLAGS"] += "\x1f-Clink-arg=-Wl,-rpath,$ORIGIN"
+        env["PKG_CONFIG_PATH"] = f"{ffmpeg}/lib/pkgconfig"
+        env["LD_LIBRARY_PATH"] = f"{ffmpeg}/lib"
     programs = {}
     groups = (
         (
@@ -272,13 +332,41 @@ def checksums(payload):
     return "".join(f"{hashlib.sha256(data).hexdigest()}  {name}\n" for name, data in sorted(payload.items()))
 
 
-def make_package(output, programs):
+def current_version():
     version = re.search(r'^version = "(\d+\.\d+\.\d+)"$', Path("Cargo.toml").read_text(), re.M)
     if not version:
         sys.exit("Invalid package version.")
-    root = f"frostlight-{version[1]}-linux-{ARCH}"
-    output.mkdir(parents=True, exist_ok=True)
-    payload = {name: programs.get(name, Path(name)).read_bytes() for name in PAYLOAD if name != "ARCH"}
+    return version[1]
+
+
+def own_ffmpeg(prefix):
+    """Its libraries, under the names that the programs ask for."""
+    found = {path.name: path.resolve() for path in (prefix / "lib").iterdir()
+             if EXTRA.fullmatch(path.name)}
+    if len(found) != 2:
+        sys.exit(f"Expected libavcodec and libavutil in {prefix}/lib")
+    return found
+
+
+def mac_apps(output, source):
+    """Apps in the output directory come along if they are built from this very source."""
+    identify = runpy.run_path("linux/frostlight-setup")["identify"]
+    with tarfile.open(source) as tar:
+        wanted = identify(tar)
+    found = {}
+    for path in output.glob(f"frostlight-{current_version()}-macos-*.tar.gz"):
+        with tarfile.open(path) as tar:
+            info = plistlib.load(tar.extractfile("frostlight.app/Contents/Info.plist"))
+        if info.get("FrostlightSource") != wanted:
+            sys.exit(f"{path.name} is from another source. Build it again or move it away.")
+        found["frostlight-macos-" + path.name.rpartition("-macos-")[2]] = path
+    return found
+
+
+def make_package(output, programs):
+    root = f"frostlight-{current_version()}-linux-{ARCH}"
+    payload = {name: Path(programs.get(name, name)).read_bytes()
+               for name in {*PAYLOAD, *programs} if name != "ARCH"}
     payload["ARCH"] = f"{ARCH}\n".encode()
     payload["SHA256SUMS"] = checksums(payload).encode()
     with tempfile.TemporaryDirectory(dir=output) as folder:
@@ -298,13 +386,39 @@ def make_package(output, programs):
 
 
 def prebuilt():
-    # Recompute over the fixed payload. Older releases used shell glob order.
-    data = {name: Path(name).read_bytes() for name in PAYLOAD}
+    # Recompute over the known payload. Older releases used shell glob order.
+    extras = [path.name for path in Path.cwd().iterdir() if EXTRA.fullmatch(path.name)]
+    data = {name: Path(name).read_bytes() for name in (*PAYLOAD, *extras)}
     if sorted(checksums(data).splitlines()) != sorted(Path("SHA256SUMS").read_text().splitlines()):
         sys.exit("Package checksum mismatch. Extract a fresh copy of the verified archive.")
     if data["ARCH"].strip() != ARCH.encode():
         sys.exit(f"Package architecture does not match {ARCH}. Build from source on this machine.")
-    return {name: Path.cwd() / name for name in (VIEWER, LAUNCHER, UNLOCK, SOURCE)}
+    return {name: Path.cwd() / name for name in (VIEWER, LAUNCHER, UNLOCK, SOURCE, *extras)}
+
+
+def missing():
+    """What the programs need and this computer lacks, with the packages that have it."""
+    found = {}
+    for name, packages in LIBRARIES.items():
+        try:
+            ctypes.CDLL(name)
+        except OSError:
+            found[name] = packages
+    if not shutil.which("ssh"):
+        found["ssh"] = SSH
+    return found
+
+
+def advise(lacking):
+    try:
+        release = Path("/etc/os-release").read_text()
+    except OSError:
+        release = ""
+    like = re.findall(r'^ID(?:_LIKE)?="?([^"\n]*)', release, re.M)
+    family = next((name for name in " ".join(like).split() if name in GET), None)
+    if not family:
+        return ", ".join(lacking)
+    return f"{GET[family]} {' '.join(sorted({packages[family] for packages in lacking.values()}))}"
 
 
 def validate(programs, stage):
@@ -313,34 +427,46 @@ def validate(programs, stage):
     # Loading the real binaries catches ABI and loader errors without parsing
     # ldd output. Keep local SDL library paths, but no live session or bus.
     env = {"HOME": str(stage)}
-    if "LD_LIBRARY_PATH" in os.environ:
-        env["LD_LIBRARY_PATH"] = os.environ["LD_LIBRARY_PATH"]
-    for name in (LAUNCHER, UNLOCK):
+    own = {str(Path(path).parent) for name, path in programs.items() if name.startswith("libav")}
+    paths = [*own, *filter(None, [os.getenv("LD_LIBRARY_PATH")])]
+    if paths:
+        env["LD_LIBRARY_PATH"] = ":".join(paths)
+    for name, option in ((LAUNCHER, "--help"), (UNLOCK, "--help"), (VIEWER, "--test")):
         try:
-            subprocess.check_output([programs[name], "--help"], env=env, timeout=10)
+            result = subprocess.run([programs[name], option], env=env, timeout=10, text=True, errors="replace",
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            if not result.returncode:
+                continue
+            problem = result.stdout.strip() or f"exit code {result.returncode}"
         except (OSError, subprocess.SubprocessError) as error:
-            sys.exit(f"Cannot load {name}: {error}. Check runtime libraries or build locally.")
-    try:
-        subprocess.run([programs[VIEWER], "--test"], env=env, check=True, timeout=10)
-    except (OSError, subprocess.SubprocessError) as error:
-        sys.exit(f"Cannot load {VIEWER}: {error}. Check runtime libraries or build locally.")
+            problem = error
+        lacking = missing()
+        if set(lacking) - {"ssh"}:
+            sys.exit(f"This computer lacks some libraries. Get them, then repeat this:\n\n    {advise(lacking)}\n")
+        sys.exit(f"Cannot run {name}: {problem}\nCheck its libraries, or build Frostlight on this computer.")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--package", metavar="OUTPUT_DIRECTORY")
+    modes.add_argument("--stage", metavar="DIRECTORY", help="lay out the files of a system package that goes to /usr")
     modes.add_argument("--uninstall", action="store_true")
     modes.add_argument("--commit", nargs=3, metavar=("VIEWER", "LAUNCHER", "UNLOCK"),
                        help=argparse.SUPPRESS)
+    parser.add_argument("--ffmpeg", metavar="PREFIX", help="include this FFmpeg in the package")
     args = parser.parse_args()
-    if args.package == "":
-        parser.error("expected an output directory")
+    if "" in (args.package, args.stage, args.ffmpeg):
+        parser.error("expected a directory")
+    if args.ffmpeg and not args.package:
+        parser.error("--ffmpeg belongs to --package")
     if not os.path.isabs(os.getenv("HOME", "")):
         sys.exit("Set HOME to your absolute home directory.")
     if not sys.platform.startswith("linux"):
         sys.exit("Run this installer on Linux.")
     output = args.package and Path(args.package).resolve()
+    below = args.stage and Path(args.stage).resolve()
+    ffmpeg = args.ffmpeg and Path(args.ffmpeg).resolve()
     commit_paths = [Path(p).resolve() for p in args.commit] if args.commit else None
     os.chdir(Path(__file__).resolve().parent)
     layout = Layout()
@@ -348,25 +474,41 @@ def main():
         uninstall(layout, read_receipt(layout))
         return
     if commit_paths:
-        install_files(layout, read_receipt(layout), *commit_paths)
+        install_files(layout, read_receipt(layout), dict(zip((VIEWER, LAUNCHER, UNLOCK), commit_paths)))
         return
     source = Path("Cargo.toml").is_file()
     if output and not source:
         sys.exit("Packaging requires the source tree.")
     with tempfile.TemporaryDirectory() as tmp:
         if source:
-            programs = build(bool(output))
+            programs = build(bool(output), ffmpeg)
             programs[SOURCE] = Path(tmp) / SOURCE
             subprocess.run(["scripts/alpha-source", "archive", programs[SOURCE]], check=True)
         else:
             programs = prebuilt()
+        if output:
+            output.mkdir(parents=True, exist_ok=True)
+            programs.update(mac_apps(output, programs[SOURCE]))
+            if ffmpeg:
+                programs.update(own_ffmpeg(ffmpeg))
+            programs[LICENSES] = Path(tmp) / LICENSES
+            subprocess.run(["packaging/licenses", programs[LICENSES], *([ffmpeg] if ffmpeg else [])], check=True)
+            if os.getenv("FROSTLIGHT_RELEASES"):
+                programs[RELEASES] = Path(tmp) / RELEASES
+                programs[RELEASES].write_text(os.environ["FROSTLIGHT_RELEASES"] + "\n")
         validate(programs, Path(tmp))
         if output:
             make_package(output, programs)
+        elif below:
+            stage(below, programs)
         else:
-            install_files(layout, read_receipt(layout),
-                          *(programs[name] for name in (VIEWER, LAUNCHER, UNLOCK, SOURCE)))
+            install_files(layout, read_receipt(layout), programs,
+                          Path.cwd() if source and Path(".git").exists() else "")
             print("Installed ~/.local/bin/frostlight. Run frostlight setup to connect a Mac.")
+            if str(layout.bin_dir) not in os.getenv("PATH", "").split(":"):
+                print("Add ~/.local/bin to your PATH for that.")
+            if not shutil.which("ssh"):
+                print(f"It also needs the SSH client: {advise(dict(ssh=SSH))}")
 
 
 if __name__ == "__main__":

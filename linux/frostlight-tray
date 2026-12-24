@@ -14,7 +14,7 @@ except (ImportError, ValueError):
     raise SystemExit(0)
 
 V = GLib.Variant
-CLI = str(Path.home() / ".local/bin/frostlight")
+CLI = str(Path(__file__).absolute().with_name("frostlight"))
 NAME = "org.frostlight.Tray"
 WATCHER = "org.kde.StatusNotifierWatcher"
 ITEM = "org.kde.StatusNotifierItem"

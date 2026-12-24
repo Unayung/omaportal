@@ -1819,7 +1819,7 @@ dependencies = [
 
 [[package]]
 name = "frostlight-launcher"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -1832,7 +1832,7 @@ dependencies = [
 
 [[package]]
 name = "frostlight-linux"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -1856,7 +1856,7 @@ dependencies = [
 
 [[package]]
 name = "frostlight-mac"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "cc",
@@ -1866,7 +1866,7 @@ dependencies = [
 
 [[package]]
 name = "frostlight-proto"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "quinn",
@@ -1878,7 +1878,7 @@ dependencies = [
 
 [[package]]
 name = "frostlight-session"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "frostlight-proto",
@@ -1890,7 +1890,7 @@ dependencies = [
 
 [[package]]
 name = "frostlight-unlock"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "aes",
  "anyhow",

@@ -1,0 +1,32 @@
+#!/bin/bash
+# Build the package that runs on other distributions, too, as root in a
+# throwaway container with an old enough system. From the source root:
+#
+#   podman run --rm -v "$PWD:/src:ro" -v "$PWD/dist:/dist" \
+#       docker.io/library/rust:1.99.1-trixie /src/packaging/linux /dist
+#
+# Mac apps from packaging/macos that are in the output directory come along.
+set -euo pipefail
+[[ $# == 1 && $1 == /* ]] || { echo "Usage: $0 /ABSOLUTE/OUTPUT_DIRECTORY" >&2; exit 2; }
+out=$1
+[[ $(id -u) == 0 && $(. /etc/os-release; echo "$ID$VERSION_ID") == debian13 ]] ||
+    { echo 'Run this in a Debian 13 container. The comment at its start says how.' >&2; exit 1; }
+cd "$(dirname "$0")/.."
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq
+apt-get install -qq -y --no-install-recommends \
+    build-essential ca-certificates cmake curl desktop-file-utils nasm pkg-config python3 openssh-client \
+    libsdl3-dev libcairo2-dev libdrm-dev libssl-dev libva-dev libwayland-dev libfontconfig-dev \
+    libxkbcommon-dev libxkbcommon-x11-dev libvulkan-dev >/dev/null
+ffmpeg=/opt/frostlight-ffmpeg
+[[ -d $ffmpeg/lib ]] || packaging/ffmpeg "$ffmpeg"
+# The source may be read-only. The same place each time gives the same programs.
+stage=/var/tmp/frostlight
+rm -rf "$stage"
+mkdir "$stage"
+trap 'rm -rf "$stage"' EXIT
+scripts/alpha-source export "$stage/source"
+cd "$stage/source"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$stage/target}"
+./install-linux --package "$out" --ffmpeg "$ffmpeg"
+cp "$ffmpeg"/share/source/ffmpeg-*.tar.xz "$out/"

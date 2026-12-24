@@ -674,6 +674,9 @@ FROSTLIGHT_LAUNCHER=auto|gpui|sdl selects the palette or the SDL window picker."
     );
     let saved = Machines::load()?;
     let request = LaunchArgs::parse(&saved, args)?;
+    if let Err(error) = pins::sync(&settings::data(), &saved, None, None) {
+        eprintln!("Cannot update pinned apps: {error}");
+    }
     // GPUI needs a named display. SDL also supports Wayland's default
     // socket when the session only sets XDG_SESSION_TYPE.
     let named = env::var_os("WAYLAND_DISPLAY").is_some_and(|s| !s.is_empty());

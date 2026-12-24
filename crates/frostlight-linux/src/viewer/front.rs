@@ -242,7 +242,8 @@ mod tests {
         fs::write(dir.path().join("w6"), "")?;
         assert!(asked(&m, "org.example.Mail"));
         assert!(!gone.exists() && dir.path().join("w6").exists());
-        assert!(rx.try_recv().is_ok() && rx.try_recv().is_err());
+        assert_eq!(raised(), "w1 token");
+        assert!(rx.try_recv().is_err());
         Ok(())
     }
 

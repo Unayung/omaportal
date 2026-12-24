@@ -121,10 +121,8 @@ fn connect(dir: &Path) -> Result<UnixStream> {
 }
 
 fn start(dir: &Path) -> Result<UnixStream> {
-    let home = PathBuf::from(env::var_os("HOME").context("Missing HOME")?);
-    let installed = home.join(".local/lib/frostlight");
     ensure!(
-        env::current_exe()?.parent() == Some(installed.as_path()),
+        crate::settings::installation().is_some(),
         "Manager is not installed"
     );
     let start = Instant::now();

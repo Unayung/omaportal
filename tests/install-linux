@@ -25,6 +25,8 @@ scripts/alpha-source archive "$root/source.tar.gz"
 cmp "$root/source.tar.gz" "$lib/source.tar.gz"
 if [[ -e .git ]]; then grep -Fx "$PWD" "$lib/checkout"; else grep -Fx '' "$lib/checkout"; fi
 test ! -x "$lib/source.tar.gz"
+test ! -e "$lib/releases"
+cmp LICENSE "$lib/LICENSE"
 test -x "$lib/frostlight-tray"
 test -x "$lib/frostlight-unlock"
 test -x "$lib/frostlight-password"
@@ -42,12 +44,29 @@ desktop-file-validate "$apps/frostlight.desktop"
 
 # Produce a local core archive without touching the current installation.
 cp "$lib/.install.json" "$root/before"
-./install-linux --package "$root/packages"
+# An app for Macs comes along, but only one of the same source.
+mac_app() {
+    python3 - "$root/packages/frostlight-$version-macos-arm64.tar.gz" "$1" <<'PYTEST'
+import io, plistlib, sys, tarfile
+data = plistlib.dumps(dict(FrostlightSource=sys.argv[2]))
+info = tarfile.TarInfo("frostlight.app/Contents/Info.plist")
+info.size = len(data)
+with tarfile.open(sys.argv[1], "w:gz") as tar:
+    tar.addfile(info, io.BytesIO(data))
+PYTEST
+}
+version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
+mkdir "$root/packages"
+mac_app another
+if ./install-linux --package "$root/packages" 2>"$root/error"; then exit 1; fi
+grep -F 'is from another source' "$root/error"
+mac_app "$(linux/frostlight-setup identify)"
+FROSTLIGHT_RELEASES=https://example.org/releases ./install-linux --package "$root/packages"
 cmp "$lib/.install.json" "$root/before"
 (
     cd "$root/packages"
     sha256sum -c *.tar.gz.sha256
-    tar xzf ./*.tar.gz
+    tar xzf ./*-linux-*.tar.gz
 )
 package=$(dirname "$root"/packages/*/install-linux)
 installer="$package/install-linux"
@@ -55,11 +74,15 @@ test ! -e "$package/Cargo.toml"
 cmp LICENSE "$package/LICENSE"
 cmp THIRD_PARTY_NOTICES.md "$package/THIRD_PARTY_NOTICES.md"
 cmp docs/decoder.md "$package/docs/decoder.md"
+grep -Fq 'Mozilla Public License' "$package/THIRD_PARTY_LICENSES.txt"
+grep -Eq '^gpui 0' "$package/THIRD_PARTY_LICENSES.txt"
 cp "$package/linux/frostlight-saved" "$root/backup"
 echo broken >> "$package/linux/frostlight-saved"
 if "$installer"; then exit 1; fi
 cmp "$lib/.install.json" "$root/before"
 cp "$root/backup" "$package/linux/frostlight-saved"
+if "$installer" --package "$root/again" 2>"$root/error"; then exit 1; fi
+grep -F 'requires the source tree' "$root/error"
 
 # Upgrade from the core package. An earlier version had one more program.
 echo old > "$lib/frostlight-drop"
@@ -78,6 +101,17 @@ test -x "$lib/frostlight-saved"
 test -x "$lib/doctor"
 cmp "$root/source.tar.gz" "$lib/source.tar.gz"
 grep -Fx '' "$lib/checkout"
+grep -Fx https://example.org/releases "$lib/releases"
+cmp "$root/packages/frostlight-$version-macos-arm64.tar.gz" "$lib/frostlight-macos-arm64.tar.gz"
+# Without those, they don't stay behind.
+bare="$root/bare"
+cp -r "$package" "$bare"
+rm "$bare"/{releases,frostlight-macos-arm64.tar.gz}
+sed -i '/  releases$/d; /macos-arm64/d' "$bare/SHA256SUMS"
+"$bare/install-linux"
+test ! -e "$lib/releases"
+test ! -e "$lib/frostlight-macos-arm64.tar.gz"
+"$installer"
 # Simulate a failure committing the receipt after the installer has swapped
 # both executables and links. The previous inodes must all be restored.
 python3 - "$package" <<'PYTEST'
@@ -110,6 +144,21 @@ with patch.object(Path, "replace", fail_commit):
 assert before == [p.lstat().st_ino for p in paths]
 PYTEST
 
+# The files of a system package. It runs from wherever it is.
+"$installer" --stage "$root/system"
+system="$root/system/usr"
+"$system/bin/frostlight" --test
+"$system/bin/frostlight" doctor --help
+test "$(readlink "$system/bin/frostlight-launcher")" = ../lib/frostlight/frostlight-launcher
+grep -Fx 'ExecStart=/usr/lib/frostlight/frostlight manager serve' "$system/lib/systemd/user/frostlight-manager.service"
+desktop-file-validate "$system"/share/applications/*.desktop
+grep -Fx 'Exec=frostlight launcher' "$system/share/applications/frostlight.desktop"
+cmp LICENSE "$system/share/licenses/frostlight/LICENSE"
+test ! -e "$system/lib/frostlight/releases"
+test ! -e "$system/lib/frostlight/install-linux"
+cmp "$package/source.tar.gz" "$system/lib/frostlight/source.tar.gz"
+if grep -rIlF -e "$root" -e "$HOME" "$system"; then exit 1; fi
+
 echo unrelated > "$unit"
 if "$installer"; then exit 1; fi
 grep -Fx unrelated "$unit"
@@ -136,6 +185,7 @@ PYTEST
 for path in "$unit" "$lib/.install.json" "$lib/frostlight" "$lib/frostlight-launcher" \
             "$lib/frostlight-unlock" "$lib/frostlight-password" "$lib/doctor" \
             "$lib/frostlight-setup" "$lib/source.tar.gz" "$lib/checkout" \
+            "$lib/releases" "$lib/frostlight-macos-arm64.tar.gz" "$lib/THIRD_PARTY_LICENSES.txt" \
             "$apps/frostlight-launcher.desktop"; do
     test ! -e "$path" && test ! -L "$path" || exit 1
 done
@@ -149,6 +199,9 @@ export HOME="$root/new" XDG_CONFIG_HOME="$root/new/config" XDG_DATA_HOME="$root/
 mkdir "$HOME"
 "$installer"
 "$HOME/.local/bin/frostlight" --test
+"$HOME/.local/lib/frostlight/install-linux" --uninstall
+test ! -e "$HOME/.local/lib/frostlight"
+"$installer"
 # As systemctl enable does.
 wanted="$XDG_CONFIG_HOME/systemd/user/graphical-session.target.wants/frostlight-manager.service"
 mkdir -p "$(dirname "$wanted")"
