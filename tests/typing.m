@@ -36,7 +36,9 @@ int main(void) {
         view = [[NSTextView alloc] initWithFrame:window.contentView.bounds];
         [window.contentView addSubview:view];
         [window makeFirstResponder:view];
-        NSString *longest = [@"" stringByPaddingToLength:20 withString:@"嘸蝦米輸入法" startingAtIndex:0];
+        NSString *longest = [@"" stringByPaddingToLength:20
+                                              withString:@"嘸蝦米輸入法"
+                                         startingAtIndex:0];
         for (NSString *text in @[ @"對", @"中文輸入", @"é", @"@", @"？", @"👩‍💻", longest ]) {
             view.string = @"before ";
             view.selectedRange = NSMakeRange(7, 0);

@@ -23,6 +23,10 @@ directly to your Mac's active graphical login session:
 Because both computers share one macOS login, closing a Linux viewer disconnects
 the stream without logging out or locking the Mac.
 
+A mirror doesn't keep your Linux computer from locking or sleeping, unless the
+Mac app plays a video or is in a call. The app has to keep the Mac's own
+display on for that, as most do.
+
 ## Displays and window staging
 
 Frostlight uses three display layouts depending on what you open:

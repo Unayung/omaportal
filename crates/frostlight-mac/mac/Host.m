@@ -374,6 +374,8 @@ void frostlightStart(bool mainDisplay, bool bench, int w, int h, int bitrate, bo
             if (bench)
                 animate();
             startVideo(screen, width, height, bitrate, !inputAllowed, audio && !bench);
+            if (!bench)
+                watchAwake(0);
             startReader(screen, control);
         };
         // Only a newly attached monitor needs time to appear in NSScreen.

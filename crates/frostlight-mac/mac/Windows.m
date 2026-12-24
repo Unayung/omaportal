@@ -874,6 +874,7 @@ void startWindow(SCWindow *target, int rate, bool allowed) {
     startWindowVideo(target, size.width, size.height, rate, !control);
     if (control)
         watchCursor(NO, UINT32_MAX);
+    watchAwake(owner.processIdentifier);
     [NSTimer scheduledTimerWithTimeInterval:0.1
                                     repeats:YES
                                       block:^(NSTimer *timer __unused) {

@@ -1,4 +1,5 @@
 use super::{
+    awake::Awake,
     codec::Frame,
     geometry::Geometry,
     keys::{Keyboard, Rect},
@@ -75,6 +76,8 @@ impl Sdl {
                 SDL_SetHint(SDL_HINT_APP_ID, c"frostlight-benchmark".as_ptr());
             }
             SDL_SetHint(SDL_HINT_MOUSE_DPI_SCALE_CURSORS, c"1".as_ptr());
+            // This computer locks as usual. awake.rs has the exception.
+            SDL_SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER, c"1".as_ptr());
             // We draw what an input method composes, but not its candidates.
             SDL_SetHint(SDL_HINT_IME_IMPLEMENTED_UI, c"composition".as_ptr());
             // The numeric keypad types what Num Lock says, like on a laptop.
@@ -194,10 +197,12 @@ pub struct Display {
     pub geometry: Option<Geometry>,
     // Looked up on first use. None if the compositor has no virtual keyboard.
     pub(super) desktop: std::cell::RefCell<Option<Option<Desktop>>>,
+    pub(super) awake: std::cell::RefCell<Option<Awake>>,
 }
 impl Drop for Display {
     fn drop(&mut self) {
         self.desktop.take();
+        self.awake.take();
         unsafe {
             SDL_SetCursor(SDL_GetDefaultCursor());
             if !self.cursor.is_null() {
@@ -272,6 +277,7 @@ impl Display {
                 changes: 0,
                 geometry,
                 desktop: Default::default(),
+                awake: Default::default(),
             };
             ensure!(!d.renderer.is_null(), error());
             eprintln!(

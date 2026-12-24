@@ -26,4 +26,5 @@ enum {
     RECORD_KEPT = FROST_TAG('k', 'p', 't', '2'),
     RECORD_WANTED = FROST_TAG('a', 's', 'k', '2'),
     RECORD_CARET = FROST_TAG('c', 'a', 'r', '2'),
+    RECORD_AWAKE = FROST_TAG('a', 'w', 'k', '2'),
 };

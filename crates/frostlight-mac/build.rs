@@ -18,6 +18,7 @@ fn main() {
     let mut cc = cc::Build::new();
     cc.include(format!("{prefix}/include")).flag("-fobjc-arc");
     for name in [
+        "Awake",
         "Host",
         "Setup",
         "Audio",

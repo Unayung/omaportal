@@ -14,6 +14,8 @@ NSString *cleanTextField(NSString *value);
 void sendPacket(NSData *packet);
 _Noreturn void fail(NSString *message);
 void watchCursor(BOOL benchmark, CGDirectDisplayID screen);
+// Zero stands for whichever app is in front.
+void watchAwake(pid_t app);
 bool prepareAudio(void);
 void captureAudio(CMSampleBufferRef sample);
 void startVideo(CGDirectDisplayID screen, int width, int height, int mbps, BOOL showCursor, BOOL audio);

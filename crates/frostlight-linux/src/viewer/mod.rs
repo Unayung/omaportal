@@ -1,6 +1,7 @@
 use crate::clock::Tick;
 mod apps;
 mod audio;
+mod awake;
 mod clipboard;
 mod codec;
 mod controls;
@@ -350,6 +351,7 @@ fn view(
         let _ = socket.shutdown(Shutdown::Both);
         (result, worker.join().unwrap())
     });
+    display.keep_awake(false);
     // A missing playback device is temporary. Retry the user’s chosen state on reconnect.
     if !o.bench && audio_available {
         o.machine.settings.muted = controls.bar.muted;
@@ -507,6 +509,9 @@ fn render(
         let now = Instant::now();
         if let Some(blocked) = update.blocked {
             change.repaint |= c.set_blocked(blocked);
+        }
+        if let Some(on) = update.awake {
+            d.keep_awake(on);
         }
         if let Some(caret) = update.caret {
             change.repaint |= c.set_caret(d, caret);

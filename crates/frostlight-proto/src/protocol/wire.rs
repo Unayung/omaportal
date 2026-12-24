@@ -29,6 +29,8 @@ pub const WANTED: [u8; 4] = *b"ask2";
 /// Where the Mac types next: x, y, width and height as big-endian u16 in the
 /// units of a pointer move. All zero if the app doesn't say.
 pub const CARET: [u8; 4] = *b"car2";
+/// Whether the app keeps the Mac's display on, as one byte. It starts out as no.
+pub const AWAKE: [u8; 4] = *b"awk2";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Header {

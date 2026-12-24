@@ -36,6 +36,7 @@ crates/frostlight-linux/src/manager/resident.rs
 crates/frostlight-linux/src/manager/tests.rs
 crates/frostlight-linux/src/viewer/apps.rs
 crates/frostlight-linux/src/viewer/audio.rs
+crates/frostlight-linux/src/viewer/awake.rs
 crates/frostlight-linux/src/viewer/clipboard.rs
 crates/frostlight-linux/src/viewer/codec.rs
 crates/frostlight-linux/src/viewer/controls.rs
@@ -58,6 +59,7 @@ crates/frostlight-linux/src/viewer/typing.rs
 crates/frostlight-mac/Cargo.toml
 crates/frostlight-mac/build.rs
 crates/frostlight-mac/mac/Audio.m
+crates/frostlight-mac/mac/Awake.m
 crates/frostlight-mac/mac/Bridge.h
 crates/frostlight-mac/mac/Catalog.m
 crates/frostlight-mac/mac/Clipboard.m
@@ -129,6 +131,7 @@ scripts/dev/deploy
 scripts/dev/desktop
 scripts/release-preflight
 tests/audio.m
+tests/awake.m
 tests/check-bridge
 tests/check-bridge.md
 tests/clipboard.m

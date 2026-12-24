@@ -202,6 +202,7 @@ pub struct Update {
     pub blocked: Option<Option<BlockedKind>>,
     pub children: Vec<ChildWindow>,
     pub caret: Option<Caret>,
+    pub awake: Option<bool>,
     pub error: Option<anyhow::Error>,
 }
 #[derive(Default)]
@@ -266,6 +267,7 @@ impl Stream {
             && pending.cursor.is_none()
             && pending.blocked.is_none()
             && pending.caret.is_none()
+            && pending.awake.is_none()
             && pending.children.is_empty();
         set(&mut pending);
         drop(pending);
@@ -388,6 +390,10 @@ impl Stream {
                     ensure!(data.len() == 8, "Invalid caret");
                     let part = |i: usize| u16::from_be_bytes([data[2 * i], data[2 * i + 1]]);
                     self.publish(|p| p.caret = Some([0, 1, 2, 3].map(part)));
+                }
+                AWAKE => {
+                    let on = read_inline(r, h, 1)? == [1];
+                    self.publish(|p| p.awake = Some(on));
                 }
                 CURSOR => {
                     if cursor.push(h, r)? {
@@ -542,6 +548,7 @@ mod tests {
         for (kind, payload) in [
             (*b"ext1", &[7u8][..]),
             (BLOCKED, &[1u8][..]),
+            (AWAKE, &[1u8][..]),
             (CHILD_WINDOW, &b"2580\t1315\tfloat\tMessages\tPhoto"[..]),
             (VIDEO, nal.as_slice()),
             (END, &[]),
@@ -564,6 +571,7 @@ mod tests {
         let update = stream.take();
         assert!(update.closed && update.error.is_none());
         assert_eq!(update.blocked, Some(Some(BlockedKind::SameApp)));
+        assert_eq!(update.awake, Some(true));
         assert_eq!(
             update.children,
             vec![ChildWindow {
