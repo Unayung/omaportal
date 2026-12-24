@@ -8,6 +8,7 @@ mod controls;
 mod display;
 mod downloads;
 mod drag;
+mod errands;
 mod fonts;
 mod front;
 mod geometry;
@@ -34,6 +35,7 @@ use anyhow::{Context, Result, ensure};
 use apps::Window;
 use controls::Controls;
 use display::{Display, Sdl};
+use errands::{ARRIVALS, PASTES};
 use offline::{Choice, Offline};
 use options::{Options, Target};
 use overlay::Action;
@@ -132,8 +134,9 @@ pub fn run() -> Result<()> {
         Sdl::app_id(&o.target.app_id(&o.machine));
     }
     let sdl = Sdl::init(o.bench)?;
-    let _listener = front::listen(&o);
     let mut clipboard = Clipboard::default();
+    // Nobody can bring a window to the front anymore while the clipboard ends.
+    let _listener = front::listen(&o);
     let mut display = None;
     let mut offline = Offline::new(&o);
     let mut choice = Choice::Retry;
@@ -437,9 +440,12 @@ fn explain(error: anyhow::Error, (code, said): (Option<i32>, String), host: &str
 struct Clipboard(Option<Arc<Selection>>);
 impl Drop for Clipboard {
     fn drop(&mut self) {
+        // The window is gone, but not what is here already.
+        ARRIVALS.finish();
         if let Some(selection) = &self.0 {
             selection.hand_over();
         }
+        PASTES.finish();
     }
 }
 

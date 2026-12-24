@@ -8,6 +8,8 @@ on first use. Closing the launcher leaves managed connections ready.
 **Without systemd**, ordinary launches and queries can use direct SSH.
 To share connections, run `frostlight manager serve` in the foreground in
 your desktop session. It needs a private `XDG_RUNTIME_DIR` owned by your user.
+An update doesn't touch a manager that you started yourself. Stop it and start
+the new one.
 The manager tries to start the optional [tray](tray.md) when a graphical
 display is available. Connections work without a tray, panel or session bus.
 

@@ -6,7 +6,7 @@
 // on a Mac is offered with an extra format naming that Mac. Every mirror of the
 // same Mac then knows that its clipboard still has the original, along with the
 // formatting that a transfer would lose.
-use super::clipboard;
+use super::{clipboard, errands::PASTES};
 use crate::protocol::MAX_TRANSFER;
 use anyhow::{Context, Result};
 use std::{
@@ -230,6 +230,8 @@ pub fn keep(args: &[OsString]) -> Result<()> {
     while selection.shared().own.is_some() {
         queue.blocking_dispatch(&mut state)?;
     }
+    // Some app may still be reading it.
+    PASTES.finish();
     Ok(())
 }
 
@@ -292,13 +294,14 @@ impl Dispatch<Offer, Mutex<Vec<String>>> for State {
     }
 }
 /// Gives all of it to an app that pastes or gets a drop, however slowly it reads.
-pub fn hand(fd: OwnedFd, data: &[u8]) -> io::Result<()> {
+pub fn hand(fd: OwnedFd, give: impl FnOnce(&mut File) -> io::Result<()> + Send + 'static) {
     // Some apps don't want to wait for their own end, and set that for both.
     unsafe {
         let flags = libc::fcntl(fd.as_raw_fd(), libc::F_GETFL);
         libc::fcntl(fd.as_raw_fd(), libc::F_SETFL, flags & !libc::O_NONBLOCK);
     }
-    File::from(fd).write_all(data)
+    // An app may have seen enough before the end.
+    PASTES.run(move || drop(give(&mut File::from(fd))));
 }
 
 impl Dispatch<Source, Arc<Copied>> for State {
@@ -314,7 +317,7 @@ impl Dispatch<Source, Arc<Copied>> for State {
             source::Event::Send { mime_type, fd } if copied.formats.contains(&mime_type) => {
                 // A slow reader must not hold up the next change.
                 let copied = copied.clone();
-                thread::spawn(move || hand(fd, &copied.data));
+                hand(fd, move |app| app.write_all(&copied.data));
             }
             source::Event::Cancelled => {
                 source.destroy();
@@ -353,12 +356,16 @@ fn an_app_can_take_its_time_with_a_paste() -> Result<()> {
         0
     );
     let [reader, writer] = ends.map(|fd| unsafe { OwnedFd::from_raw_fd(fd) });
-    let data = vec![7; 1 << 20];
+    let data = vec![7; 4 << 20];
     let copy = data.clone();
-    let hand = thread::spawn(move || hand(writer, &copy));
+    hand(writer, move |app| app.write_all(&copy));
+    // The process doesn't end before the app has all of it.
+    let ending = thread::spawn(|| PASTES.finish());
     thread::sleep(Duration::from_millis(50));
     let (mut reader, mut got) = (File::from(reader), Vec::<u8>::new());
-    while !hand.is_finished() || got.len() < data.len() {
+    loop {
+        // The pipe holds the rest.
+        assert!(!ending.is_finished() || got.len() + (1 << 20) >= data.len());
         let mut part = [0; 5000];
         match reader.read(&mut part) {
             Ok(0) => break,
@@ -366,7 +373,7 @@ fn an_app_can_take_its_time_with_a_paste() -> Result<()> {
             Err(_) => thread::sleep(Duration::from_millis(1)),
         }
     }
-    hand.join().unwrap()?;
+    ending.join().unwrap();
     assert!(got == data, "{} of {} bytes arrived", got.len(), data.len());
     Ok(())
 }

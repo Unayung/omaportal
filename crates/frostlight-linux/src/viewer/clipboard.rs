@@ -266,20 +266,16 @@ pub fn publish(packet: Vec<u8>, selection: Option<&Selection>) -> Result<()> {
     Ok(())
 }
 pub fn notify(error: &str) {
-    if !Command::new("timeout")
-        .args([
-            "-k",
-            "1",
-            "2",
-            "notify-send",
-            "--",
-            "frostlight transfer",
-            error,
-        ])
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
-    {
+    let shown = || {
+        Command::new("timeout")
+            .args(["-k", "1", "2", "notify-send", "--"])
+            .args(["frostlight transfer", error])
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    };
+    // Tests don't bother whoever runs them.
+    if cfg!(test) || !shown() {
         eprintln!("Frostlight transfer failed: {error}");
     }
 }

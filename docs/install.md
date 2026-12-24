@@ -181,6 +181,7 @@ the tray use the same words.
 | It says | What helps |
 | --- | --- |
 | This computer has no SSH client | Install `openssh-client` on Debian and Ubuntu, `openssh-clients` on Fedora or `openssh` on Arch Linux |
+| This computer’s SSH settings don’t work | The message names the file and line, mostly of `~/.ssh/config` |
 | This computer is offline | A network connection |
 | Can’t find studio | Check the name. A `.local` name needs multicast DNS and the same network |
 | studio doesn’t answer | Wake the Mac, check the network or VPN |

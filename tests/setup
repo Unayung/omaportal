@@ -158,6 +158,7 @@ root = Path(os.environ["LAB"])
 args = sys.argv[1:]
 if args[0] == "-G":
     print("user sam", *(f"identityfile {key}" for key in os.environ["KEYS"].split()), sep="\\n")
+    print(os.getenv("SSH_CONFIG", ""))
     sys.exit()
 host, command = args[args.index("--") + 1:]
 mac = root / host.rpartition("@")[2]
@@ -200,15 +201,22 @@ class Lab(unittest.TestCase):
         self.script(tools / "ssh", SSH)
         self.script(tools / "ssh-copy-id", """#!/bin/bash
             if [[ $1 == -f ]]; then shift; else [[ -f ${2%.pub} ]] || exit 1; fi
-            [[ $1 == -i && $(<"$2") == *'test-key'* ]] || exit 1
+            [[ $1 == -i && $(<"$2") == ssh-ed25519* ]] || exit 1
             echo "copied $3" >> "$LAB/events"
+            echo "${2##*/}" >> "$LAB/copied"
             file="$LAB/${3#*@}/state"; sed -i 1d "$file"
         """)
         self.script(tools / "ssh-keygen", """#!/bin/bash
             key=${*: -1}
             if [[ $1 == -y ]]; then
-                [[ $(<"$key") == private || $2 != -P ]] || exit 1
-                echo 'ssh-ed25519 test-key'
+                read -r kind name < "$key"
+                [[ $kind != locked || $2 != -P ]] || kind=forgotten
+                case $kind in
+                    private | locked) echo "ssh-ed25519 ${name:-test-key}" ;;
+                    forgotten) echo "Load key \\"$key\\": incorrect passphrase supplied to decrypt private key" >&2 ;;
+                    *) echo "Load key \\"$key\\": invalid format" >&2 ;;
+                esac
+                [[ $kind == private || $kind == locked ]]
                 exit
             fi
             [[ ! -e $key ]] || { echo "$key already exists. Overwrite (y/n)?"; exit 1; }
@@ -216,8 +224,12 @@ class Lab(unittest.TestCase):
             echo "made $key" >> "$LAB/events"
         """)
         self.script(tools / "ssh-add", """#!/bin/bash
-            [[ -e $LAB/agent ]] || { echo 'Could not open a connection to your authentication agent.' >&2; exit 2; }
-            if [[ $1 == -L ]]; then cat "$LAB/agent"; else echo "ssh-ed25519 test-key $1" >> "$LAB/agent"; fi
+            agent=$SSH_AUTH_SOCK
+            [[ -e $agent ]] || { echo 'Could not open a connection to your authentication agent.' >&2; exit 2; }
+            if [[ $1 == -L ]]; then cat "$agent"; exit; fi
+            read -r kind name < "$1"
+            [[ $kind != forgotten ]] || { echo "Bad passphrase, try again for $1:" >&2; exit 1; }
+            echo "ssh-ed25519 ${name:-test-key} $1" >> "$agent"
         """)
         self.script(self.lib / "frostlight-launcher", """#!/bin/bash
             echo "launcher $*" >> "$LAB/events"
@@ -228,7 +240,7 @@ class Lab(unittest.TestCase):
         shutil.copy(ROOT / "linux/frostlight-setup", self.lib)
         subprocess.run([ROOT / "scripts/alpha-source", "archive", self.lib / "source.tar.gz"], check=True)
         env = dict(HOME=str(self.home), LAB=str(self.root), PATH=f"{tools}:{os.environ['PATH']}",
-                   KEYS="~/.ssh/id_rsa ~/.ssh/id_ed25519",
+                   KEYS="~/.ssh/id_rsa ~/.ssh/id_ed25519", SSH_AUTH_SOCK=str(self.root / "agent"),
                    XDG_CONFIG_HOME=str(self.home / ".config"), XDG_CACHE_HOME=str(self.home / ".cache"))
         patcher = patch.dict(os.environ, env)
         patcher.start()
@@ -331,6 +343,7 @@ class Lab(unittest.TestCase):
         (self.root / "events").unlink()
         named = folder / "mac.pub"
         named.write_text("ssh-ed25519 test-key sam\n")
+        (self.root / "agent").write_text("ssh-ed25519 test-key somewhere\n")
         for names in ("~/.ssh/mac", "~/.ssh/mac.pub"):
             (self.studio / "state").write_text("rejected\nready")
             with patch.dict(os.environ, KEYS=names):
@@ -341,6 +354,72 @@ class Lab(unittest.TestCase):
         (self.studio / "state").write_text("rejected\nready")
         with patch.dict(os.environ, KEYS="%d/.ssh/mac"):
             self.assertIn("Hand the Mac the key %d/.ssh/mac", self.run_tool("setup", "studio", code=1))
+
+    def test_only_a_key_that_this_computer_has(self):
+        folder = self.home / ".ssh"
+        folder.mkdir()
+
+        def handed_over(*said, code=0):
+            (self.studio / "state").write_text("rejected\nready")
+            (self.root / "copied").write_text("")
+            text = self.run_tool("setup", "studio", code=code)
+            for part in said:
+                self.assertIn(part, text)
+            return (self.root / "copied").read_text().split()
+
+        # From another computer. Whoever has the rest of it would get into the Mac.
+        foreign = folder / "id_rsa.pub"
+        foreign.write_text("ssh-ed25519 foreign sam@elsewhere\n")
+        (folder / "id_ed25519").write_text("private own")
+        self.assertEqual(handed_over(), ["id_ed25519.pub"])
+        self.assertIn("own", (folder / "id_ed25519.pub").read_text())
+        # Nor do two halves count that don't belong together.
+        (folder / "id_rsa").write_text("private another")
+        self.assertEqual(handed_over(), ["id_ed25519.pub"])
+        # Or one that nobody can read, as long as there is a good one.
+        for useless in ("forgotten", "garbage"):
+            (folder / "id_rsa").write_text(useless)
+            self.assertEqual(handed_over(), ["id_ed25519.pub"])
+            foreign.unlink(missing_ok=True)
+        self.assertNotIn("passphrase", self.run_tool("setup", "studio"))
+        # Without one, it says what is wrong. It never makes another in the place of these.
+        for path in folder.glob("id_ed25519*"):
+            path.unlink()
+        self.assertEqual(handed_over("invalid format", code=1), [])
+        (folder / "id_rsa").write_text("forgotten")
+        self.assertEqual(handed_over("has to keep this key unlocked", code=1), [])
+        (folder / "id_rsa").unlink()
+        alone = folder / "id_ed25519.pub"
+        alone.write_text("ssh-ed25519 foreign sam@elsewhere\n")
+        self.assertEqual(handed_over("doesn't have the key", code=1), [])
+        self.assertIn("foreign", alone.read_text())
+        self.assertEqual([path.name for path in folder.iterdir()], ["id_ed25519.pub"])
+
+    def test_the_agent_of_the_ssh_configuration(self):
+        folder = self.home / ".ssh"
+        folder.mkdir()
+        (folder / "id_ed25519").write_text("locked")
+        (folder / "id_ed25519.pub").write_text("ssh-ed25519 test-key sam\n")
+        other = self.root / "other"
+        other.touch()
+        for named in (f"identityagent {other}", "identityagent $OTHER"):
+            other.write_text("")
+            (self.studio / "state").write_text("rejected\nready")
+            with patch.dict(os.environ, SSH_CONFIG=named, OTHER=str(other)):
+                self.assertIn("Unlock it", self.run_tool("setup", "studio"))
+                self.assertIn("test-key", other.read_text())
+                (self.studio / "state").write_text("rejected\nready")
+                self.assertNotIn("Unlock it", self.run_tool("setup", "studio"))
+        # ssh asks none, so it doesn't help that one is there.
+        (self.root / "agent").touch()
+        for named in ("identityagent none", "identityagent $NOWHERE"):
+            (self.studio / "state").write_text("rejected\nready")
+            with patch.dict(os.environ, SSH_CONFIG=named):
+                self.assertIn("an SSH agent has to keep", self.run_tool("setup", "studio", code=1))
+        # What it added isn't what the Mac would get.
+        (folder / "id_ed25519.pub").write_text("ssh-ed25519 foreign sam@elsewhere\n")
+        (self.studio / "state").write_text("rejected\nready")
+        self.assertIn("belongs to another key", self.run_tool("setup", "studio", code=1))
 
     def test_a_key_with_a_passphrase(self):
         folder = self.home / ".ssh"

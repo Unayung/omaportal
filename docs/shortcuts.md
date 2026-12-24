@@ -49,7 +49,8 @@ and sends Super+Return and Ctrl+Alt+T to the Mac:
 ```
 
 Close the launcher first and open the mirror again afterwards. A shortcut for
-the Mac needs Super, Ctrl or Alt.
+the Mac needs Super, Ctrl or Alt. With `"super+q": "mac"`, Super+Q quits the app
+as on a Mac, instead of only closing the mirror.
 
 ## What your desktop has to support
 

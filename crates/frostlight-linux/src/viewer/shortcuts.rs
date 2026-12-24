@@ -198,15 +198,20 @@ impl Shortcuts {
             .flatten()
             .find(|b| b.held == held && triggers.contains(&b.trigger))
     }
+    /// Whether it isn't for this window, whatever it would mean here.
+    pub fn taken(&self, k: &SDL_KeyboardEvent, held: i32) -> bool {
+        self.wish(k, held).is_some() || self.owner(k, held) == Owner::Linux
+    }
+    fn wish(&self, k: &SDL_KeyboardEvent, held: i32) -> Option<ShortcutOwner> {
+        self.owners.get(&(Trigger::Key(k.key.0), held)).copied()
+    }
     fn owner(&self, k: &SDL_KeyboardEvent, held: i32) -> Owner {
-        let triggers = [Trigger::Key(k.key.0), Trigger::Code(k.raw)];
-        if let Some(owner) = triggers.iter().find_map(|t| self.owners.get(&(*t, held))) {
-            return match owner {
-                ShortcutOwner::Mac => Owner::Mac,
-                ShortcutOwner::Linux => Owner::Linux,
-            };
+        match self.wish(k, held) {
+            Some(ShortcutOwner::Mac) => return Owner::Mac,
+            Some(ShortcutOwner::Linux) => return Owner::Linux,
+            None => {}
         }
-        let bind = self.bind(&triggers, held);
+        let bind = self.bind(&[Trigger::Key(k.key.0), Trigger::Code(k.raw)], held);
         if held != COMMAND {
             // The compositor had first pick, unless another key is the Mac's, or
             // this one followed Super so closely that the shortcuts were still

@@ -15,7 +15,6 @@ use std::{
     io::Write,
     os::fd::AsFd,
     sync::Arc,
-    thread,
     time::{Duration, Instant},
 };
 use wayland_client::{
@@ -123,7 +122,7 @@ impl Dispatch<WlDataSource, Arc<Delivery>> for State {
             // Some ask as soon as the pointer is over them.
             wl_data_source::Event::Send { fd, .. } => {
                 let delivery = delivery.clone();
-                thread::spawn(move || selection::hand(fd, delivery.uris().as_bytes()));
+                selection::hand(fd, move |app| app.write_all(delivery.uris().as_bytes()));
             }
             wl_data_source::Event::DndDropPerformed => state.release(),
             wl_data_source::Event::Cancelled | wl_data_source::Event::DndFinished => {

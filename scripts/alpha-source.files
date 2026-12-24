@@ -47,6 +47,7 @@ crates/frostlight-linux/src/viewer/controls.rs
 crates/frostlight-linux/src/viewer/display.rs
 crates/frostlight-linux/src/viewer/downloads.rs
 crates/frostlight-linux/src/viewer/drag.rs
+crates/frostlight-linux/src/viewer/errands.rs
 crates/frostlight-linux/src/viewer/fonts.rs
 crates/frostlight-linux/src/viewer/front.rs
 crates/frostlight-linux/src/viewer/geometry.rs

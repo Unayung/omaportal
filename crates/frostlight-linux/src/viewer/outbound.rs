@@ -1,6 +1,7 @@
 use super::{
     clipboard,
     downloads::{self, Delivery},
+    errands::ARRIVALS,
     selection::{Newest, Selection},
 };
 use crate::protocol::{
@@ -227,7 +228,7 @@ impl Transfers {
         });
         let publications = publish.clone();
         let target = selection.clone();
-        thread::spawn(move || {
+        ARRIVALS.run(move || {
             while let Some(item) = publications.next() {
                 match item {
                     Publish::Copy(bytes) => {
@@ -255,6 +256,11 @@ impl Transfers {
             copying: Mutex::default(),
             drags: Mutex::default(),
         }
+    }
+    // Once Linux knows what it means. News about a change can overtake the
+    // content of an earlier one.
+    fn hear(&self, change: u32) {
+        self.heard.fetch_max(change, Ordering::Release);
     }
     // A paste right after a copy must not send what Linux had before it.
     fn mac_has_newest(&self) -> bool {
@@ -345,10 +351,10 @@ impl Sender {
     /// Something was copied on the Mac. Its change has a number there.
     pub fn copied(&self, data: Vec<u8>, change: u32) {
         if let Some(t) = &self.transfers {
-            t.heard.store(change, Ordering::Relaxed);
             if let Some(selection) = &t.selection {
                 selection.kept();
             }
+            t.hear(change);
             t.publish.push(Publish::Copy(data));
         }
     }
@@ -450,12 +456,12 @@ impl Sender {
         let Some(t) = &self.transfers else {
             return;
         };
-        t.heard.store(change, Ordering::Relaxed);
         match (&t.selection, why) {
             (Some(selection), KEPT_NOTHING) => selection.lost(),
             (Some(selection), _) => selection.kept(),
             _ => {}
         }
+        t.hear(change);
         if why == KEPT_TOO_LARGE {
             self.notice("Copied on the Mac only. It is larger than 64 MiB.");
         }
@@ -465,13 +471,14 @@ impl Sender {
     pub fn offer(&self) -> Result<()> {
         if let Some(t) = &self.transfers
             && self.state.takes_offers.load(Ordering::Relaxed)
+            // First, so that whatever is copied there meanwhile wins.
+            && let heard = t.heard.load(Ordering::Acquire)
             && let Some((change, newest)) = t.selection.as_ref().map(|s| s.newest())
             && let Newest::Linux { kind, concealed } = newest
             && let Some(kind @ (b'T' | b'I')) = kind
         {
             let kind = if kind == b'T' { TEXT } else { IMAGE };
             let kinds = kind | if concealed { CONCEALED } else { 0 };
-            let heard = t.heard.load(Ordering::Relaxed);
             t.offered.store(change, Ordering::Relaxed);
             // The Mac knows whether it still has the last offer.
             self.send(Command::Offer(kinds, change as u32, heard))?;
@@ -1021,6 +1028,8 @@ mod tests {
         mac.tx.offer()?;
         mac.expect(&["I 7 O 1 1 0", "I 7 O 1 1 0"])?;
         mac.tx.kept(0, 41);
+        // What was copied there before that took longer to arrive.
+        mac.tx.copied(b"Tearlier".to_vec(), 40);
         mac.tx.offer()?;
         mac.expect(&[])?;
         for (kind, concealed, sent) in [

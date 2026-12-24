@@ -603,13 +603,8 @@ impl Controls {
         } else {
             Stroke::Key
         };
-        // With one more key, it may be the desktop's.
-        let longer = flags != COMMAND
-            && self
-                .shortcuts
-                .as_ref()
-                .is_some_and(|s| s.uses(Trigger::Key(k.key.0), flags));
-        if self.bar.app && k.down && k.key == SDLK_Q && flags & COMMAND != 0 && !longer {
+        let taken = self.shortcuts.as_ref().is_some_and(|s| s.taken(&k, flags));
+        if self.bar.app && k.down && k.key == SDLK_Q && flags & COMMAND != 0 && !taken {
             change.action = Some(Disconnect);
         } else if self.shortcut == Some(k.key) {
             if !k.down {
@@ -1138,6 +1133,7 @@ mod tests {
     use super::*;
     use crate::protocol::Size;
     use crate::viewer::{audio::Audio, display::Sdl, stream::Stream};
+    use serde_json::json;
     use std::{
         io::{BufRead, BufReader, Write},
         net::Shutdown,
@@ -1268,12 +1264,11 @@ mod tests {
         let mut c = Controls::new(true, &Options::default(), false);
         c.bar.app = true;
         c.bar.expanded = false;
-        c.shortcuts = Some(Shortcuts::listed(serde_json::json!([
+        c.shortcuts = Some(Shortcuts::listed(json!([
             {"modmask": 64, "key": "RIGHT"},
             {"modmask": 64, "key": "T"},
             {"modmask": 64, "key": "mouse:272", "mouse": true},
             {"modmask": 64, "key": "mouse_up"},
-            {"modmask": 65, "key": "Q"},
         ])));
         let key = |c: &mut Controls, key, down, held| {
             let event = SDL_KeyboardEvent {
@@ -1368,13 +1363,35 @@ mod tests {
         assert!(!c.holds_super() && !holds(&c));
         c.shortcuts.as_mut().unwrap().give("super+shift+y");
         assert!(!c.holds_super() && holds(&c));
-        // The desktop's own one with Q doesn't close the mirror.
-        assert!(key(&mut c, SDLK_Q, true, both)?.action.is_none());
-        key(&mut c, SDLK_Q, false, both)?;
+        // The desktop's own one with Q doesn't close the mirror, unless it lets
+        // the key through. The Mac would log out.
+        for (bind, closes) in [
+            (json!({"modmask": 65, "key": "Q"}), false),
+            (json!({"modmask": 65, "keycode": 8}), false),
+            (
+                json!({"modmask": 65, "key": "Q", "non_consuming": true}),
+                true,
+            ),
+        ] {
+            c.shortcuts = Some(Shortcuts::listed(json!([bind])));
+            assert_eq!(
+                key(&mut c, SDLK_Q, true, both)?.action.is_some(),
+                closes,
+                "{bind}"
+            );
+            if !closes {
+                key(&mut c, SDLK_Q, false, both)?;
+            }
+        }
         key(&mut c, SDLK_LSHIFT, false, SDL_KMOD_LGUI)?;
         assert!(key(&mut c, SDLK_Q, true, SDL_KMOD_LGUI)?.action.is_some());
+        expect("I 1 K 56 1 0 9\nI 1 K 56 0 0 8")?;
+        // Whoever wants to can quit the app.
+        c.shortcuts.as_mut().unwrap().give("super+q");
+        assert!(key(&mut c, SDLK_Q, true, SDL_KMOD_LGUI)?.action.is_none());
+        key(&mut c, SDLK_Q, false, SDL_KMOD_LGUI)?;
         key(&mut c, SDLK_LGUI, false, SDL_KMOD_RGUI)?;
-        expect("I 1 K 56 1 0 9\nI 1 K 56 0 0 8\nI 1 K 55 0 0 0")?;
+        expect("I 1 K 12 1 0 8\nI 1 K 12 0 0 8\nI 1 K 55 0 0 0")?;
         // Tools paste into any window with Shift+Insert or a bare Ctrl+V.
         assert!(!tx.transfers());
         key(&mut c, SDLK_INSERT, true, SDL_KMOD_LSHIFT)?;

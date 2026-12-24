@@ -9,6 +9,8 @@ use std::{
 pub enum Kind {
     /// This computer has no ssh.
     Client,
+    /// ssh doesn't understand its own settings here.
+    Settings,
     /// This computer has no network.
     Offline,
     /// The Mac's name doesn't resolve.
@@ -79,10 +81,17 @@ impl Trouble {
             _ if has("Could not resolve hostname") => Unknown,
             _ if has("Connection refused") => Refused,
             _ if has("Permission denied (") || has("Too many authentication failures") => Rejected,
+            _ if has("Bad owner or permissions on") || has("bad configuration options") => Settings,
             _ if has("timed out") || has("No route to host") || has("not responding") => Silent,
             _ => return None,
         };
-        Some(Self::new(kind, host, last.unwrap_or_default()))
+        // It says what is wrong first, and then only that it gives up.
+        let reason = |line: &&str| line.contains("Bad owner") || line.contains("line ");
+        let detail = match kind {
+            Settings => said.lines().find(reason).or(last),
+            _ => last,
+        };
+        Some(Self::new(kind, host, detail.unwrap_or_default()))
     }
 
     /// What the Mac answered. Older hosts only have the code "failed".
@@ -108,6 +117,7 @@ impl Trouble {
         let mac = self.name();
         match self.kind {
             Client => "This computer has no SSH client".into(),
+            Settings => "This computer’s SSH settings don’t work".into(),
             Offline => "This computer is offline".into(),
             Unknown => format!("Can’t find {mac}"),
             Silent => format!("{mac} doesn’t answer"),
@@ -148,7 +158,7 @@ impl Trouble {
             Asleep => "Wake the Mac to continue.".into(),
             Closed => "It was closed on the Mac.".into(),
             Dropped => String::new(),
-            Unlock | Other | Failed => self.detail.clone(),
+            Settings | Unlock | Other | Failed => self.detail.clone(),
         }
     }
 
@@ -183,7 +193,11 @@ impl Trouble {
 
 impl fmt::Display for Trouble {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}. {}", self.title(), self.hint())?;
+        write!(f, "{}.", self.title())?;
+        let hint = self.hint();
+        if !hint.is_empty() {
+            write!(f, " {hint}")?;
+        }
         match self.remedy() {
             Some((_, command)) => write!(f, " Run: {}", command.join(" ")),
             None => Ok(()),
@@ -316,6 +330,25 @@ mod tests {
             assert_eq!(trouble.kind, kind, "{said}");
             assert!(!trouble.title().contains("me@"));
         }
+        for (said, reason) in [
+            (
+                "Bad owner or permissions on /etc/ssh/ssh_config.d/work.conf",
+                "Bad owner or permissions on /etc/ssh/ssh_config.d/work.conf",
+            ),
+            (
+                "/etc/ssh/ssh_config: line 3: Bad configuration option: hots\n/etc/ssh/ssh_config: terminating, 1 bad configuration options",
+                "/etc/ssh/ssh_config: line 3: Bad configuration option: hots",
+            ),
+        ] {
+            let trouble = Trouble::ssh("m5", Some(255), &format!("a banner\n{said}\n")).unwrap();
+            assert_eq!((trouble.kind, trouble.hint().as_str()), (Settings, reason));
+            assert_eq!(
+                trouble.to_string(),
+                format!("This computer’s SSH settings don’t work. {reason}")
+            );
+        }
+        let dropped = Trouble::new(Dropped, "me@m5", "");
+        assert_eq!(dropped.to_string(), "Lost the connection to m5.");
         // The Mac's own words never pass for a problem of ssh.
         let other = Trouble::ssh("m5", Some(1), "Error: Connection refused").unwrap();
         assert_eq!(

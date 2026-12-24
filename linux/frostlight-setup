@@ -220,51 +220,111 @@ def confirm(host):
         raise Problem("Stopped, because you didn't confirm the Mac's key.")
 
 
-def public_half(key):
-    """The file with the public half of a key, if this computer has the key."""
-    if key.suffix == ".pub":
-        return key if key.is_file() else None
+def half(line):
+    """What tells the public half of a key from all others."""
+    words = line.split()
+    return words[1] if len(words) > 1 else None
+
+
+def agent(config):
+    """The environment for ssh-add, with the agent that ssh itself asks."""
+    named = next((value for word, value in config if word == "identityagent"), "SSH_AUTH_SOCK")
+    if named.startswith("$"):
+        named = os.getenv(named[1:], "none")
+    env = dict(os.environ)
+    if named == "none":
+        env.pop("SSH_AUTH_SOCK", None)
+    elif named != "SSH_AUTH_SOCK":
+        env["SSH_AUTH_SOCK"] = named
+    return env
+
+
+def in_agent(public, env):
+    if not public.is_file():
+        return False
+    listed = subprocess.run(["ssh-add", "-L"], env=env, capture_output=True).stdout.decode(errors="replace")
+    return half(public.read_text()) in set(filter(None, map(half, listed.splitlines())))
+
+
+def unlock(keys, env):
+    """The first of these keys whose passphrase the user knows. The agent has it then."""
+    for key in keys:
+        say(f"\n{key} has a passphrase. Unlock it for this session:")
+        public = Path(f"{key}.pub")
+        if not public.is_file():
+            made = subprocess.run(["ssh-keygen", "-y", "-f", key], stdout=subprocess.PIPE)
+            if made.returncode:
+                continue
+            public.write_bytes(made.stdout)
+        if in_agent(public, env):
+            return key
+        if not subprocess.run(["ssh-add", key], env=env).returncode:
+            if in_agent(public, env):
+                return key
+            raise Problem(f"{public} belongs to another key. Move it away, then repeat this.")
+    raise Problem("Frostlight connects many times, so an SSH agent has to keep this key unlocked. "
+                  "Start one for your session,\nor create a key without a passphrase. Then repeat this.")
+
+
+def create(key):
+    if re.search("[%$]", str(key)):
+        raise Problem(f"Hand the Mac the key {key}, which your SSH configuration names, with ssh-copy-id. "
+                      "Then repeat this.")
     public = Path(f"{key}.pub")
-    if key.is_file() and not public.is_file():
-        # ssh does without this file, but the Mac needs what is in it.
-        made = subprocess.run(["ssh-keygen", "-y", "-f", key], stdout=subprocess.PIPE)
-        if made.returncode:
-            raise Problem(f"Could not read the key {key}.")
-        public.write_bytes(made.stdout)
-    return public if public.is_file() else None
+    if public.exists():
+        raise Problem(f"This computer doesn't have the key that {public} belongs to. If an SSH agent keeps it,\n"
+                      "unlock that one. Otherwise move the file away. Then repeat this.")
+    say(f"\nThis computer needs a key of its own. Creating {key}. A passphrase is optional.")
+    key.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-f", key], check=True)
 
 
 def authorize(host):
     """Hands this computer's key to the Mac. A new one never takes the place of another."""
     config = subprocess.run(["ssh", "-G", "--", host], stdin=subprocess.DEVNULL, capture_output=True).stdout
-    paths = [Path(line.split(" ", 1)[1]).expanduser() for line in config.decode(errors="replace").splitlines()
-             if line.startswith("identityfile ") and line != "identityfile none"]
+    config = [line.split(" ", 1) for line in config.decode(errors="replace").splitlines() if " " in line]
     usual = Path.home() / ".ssh/id_ed25519"
-    public = next(filter(None, map(public_half, paths or [usual])), None)
-    if not public:
-        key = usual if usual in paths or not paths else paths[0]
-        if re.search("[%$]", str(key)):
-            raise Problem(f"Hand the Mac the key {key}, which your SSH configuration names, with ssh-copy-id. "
-                          "Then repeat this.")
-        say(f"\nThis computer needs a key of its own. Creating {key}. A passphrase is optional.")
-        key.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-f", key], check=True)
+    named = [Path(value).expanduser() for word, value in config if word == "identityfile" and value != "none"]
+    keys = [path.with_suffix("") if path.suffix == ".pub" else path for path in named or [usual]]
+    env = agent(config)
+    locked, unusable = [], []
+    # Whoever has the private half gets into the Mac, so make sure that this computer has it.
+    for key in keys:
         public = Path(f"{key}.pub")
-    key = public.with_suffix("")
-    if key.is_file() and subprocess.run(["ssh-keygen", "-y", "-P", "", "-f", key], stdin=subprocess.DEVNULL,
-                                        capture_output=True).returncode:
-        unlocked = subprocess.run(["ssh-add", "-L"], capture_output=True).stdout.decode()
-        if public.read_text().split()[1] not in unlocked:
-            say(f"\n{key} has a passphrase. Unlock it for this session:")
-            if subprocess.run(["ssh-add", key]).returncode:
-                raise Problem("Frostlight connects many times, so an SSH agent has to keep this key unlocked. "
-                              "Start one for your session,\nor create a key without a passphrase. Then repeat this.")
+        if in_agent(public, env):
+            break
+        if not key.is_file():
+            continue
+        opened = subprocess.run(["ssh-keygen", "-y", "-P", "", "-f", key], stdin=subprocess.DEVNULL,
+                                capture_output=True)
+        if opened.returncode:
+            reason = opened.stderr.decode(errors="replace").strip().rpartition("\n")[2]
+            if "incorrect passphrase" in reason:
+                locked.append(key)
+            else:
+                unusable.append(reason)
+        elif not public.is_file():
+            # ssh does without this file, but the Mac needs what is in it.
+            public.write_bytes(opened.stdout)
+            break
+        elif half(public.read_text()) == half(opened.stdout.decode()):
+            break
+        else:
+            unusable.append(f"{public} belongs to another key.")
+    else:
+        if locked:
+            key = unlock(locked, env)
             if reach(host)[0] == "ready":
                 return
+        elif unusable:
+            raise Problem(f"Could not use this computer's key. {unusable[0]}")
+        else:
+            key = usual if usual in keys else keys[0]
+            create(key)
     say("\nNow the Mac has to accept this computer. Type your password for the Mac once:")
     # Without the private half beside it, the key is in an agent.
     force = [] if key.is_file() else ["-f"]
-    subprocess.run(["ssh-copy-id", *force, "-i", public, host], stdout=subprocess.DEVNULL)
+    subprocess.run(["ssh-copy-id", *force, "-i", f"{key}.pub", host], stdout=subprocess.DEVNULL)
 
 
 def connect(host):
