@@ -18,6 +18,21 @@ Super with Mac apps** turns this off.
 **Super+Q** disconnects and leaves the app open. **Shift+Insert** pastes and
 **Ctrl+Insert** copies.
 
+## Find a menu command
+
+The menu bar stays on the Mac's screen. **Ctrl+Shift+P**, or the magnifying
+glass in the toolbar, searches the menus from the mirror. Type a part of the
+name and press Return. The mouse and the arrow keys work, too, and Escape
+leaves. What you used last is at the top.
+
+Next to a command is its shortcut, written as on the Mac: ⌃ is Ctrl, ⌥ is
+Option (Alt), ⇧ is Shift and ⌘ is Command (Super). In app mirrors,
+Super+Shift+/ opens the search as well, as it does in many Mac apps.
+
+The search covers the mirrored app, or the one in front in desktop mode. It
+needs Accessibility on the Mac and Frostlight 0.3 or newer there. With an older
+version, Ctrl+Shift+P goes to the Mac.
+
 ## Give a shortcut to the other side
 
 Add `shortcut_owners` to a Mac's `settings` in

@@ -1,11 +1,12 @@
 use super::{
     Options,
-    display::Display,
+    display::{Display, Overlays},
     keys::{Keyboard, mac_key, mods},
+    menu::{self, Outcome},
     overlay::{Action, Action::*, Bar, BlockedAction, BlockedBanner, BlockedKind},
     shortcuts::{Shortcuts, Trigger, Verdict, modifier},
     stream::Sender,
-    typing::{Caret, Stroke, Typing, string, stroke},
+    typing::{Caret, Draft, Stroke, Typing, string, stroke},
 };
 use crate::protocol::{COMMAND, CONTROL, Command, SHIFT};
 use anyhow::Result;
@@ -202,6 +203,7 @@ pub struct Controls {
     pub bar: Bar,
     pub keyboard: Keyboard,
     pub blocked: Option<BlockedBanner>,
+    pub menu: menu::Menu,
     pub local_cursor: bool,
     pub allowed: bool,
     bench: bool,
@@ -238,6 +240,7 @@ fn shortcut(k: SDL_Keycode, held: i32) -> Option<Action> {
         return None;
     }
     match k {
+        SDLK_P => Some(Menu),
         SDLK_M => Some(Mute),
         SDLK_RETURN => Some(Fullscreen),
         SDLK_ESCAPE | SDLK_F12 => Some(Disconnect),
@@ -283,6 +286,7 @@ impl Controls {
         Self {
             bar: Bar {
                 app,
+                menu: false,
                 expanded: !options.bench && !app,
                 muted,
                 keyboard: settings.keyboard,
@@ -294,6 +298,7 @@ impl Controls {
                 ..Default::default()
             },
             blocked: None,
+            menu: Default::default(),
             local_cursor: false,
             allowed,
             bench: options.bench,
@@ -316,11 +321,29 @@ impl Controls {
         }
     }
     pub fn set_caret(&mut self, d: &Display, caret: Caret) -> bool {
-        self.typing.as_mut().is_some_and(|t| {
+        if let Some(t) = &mut self.typing {
             t.found(caret);
+        }
+        self.show_draft(d);
+        self.typing
+            .as_ref()
+            .is_some_and(|t| !t.draft.text.is_empty())
+    }
+    // Whoever gets the text says where the input method puts its candidates.
+    fn show_draft(&self, d: &Display) {
+        if let Some(list) = self.menu.view() {
+            d.compose(&Draft::default(), list.caret(d.window_size()));
+        } else if let Some(t) = &self.typing {
             d.compose(&t.draft, t.place(d));
-            !t.draft.text.is_empty()
-        })
+        }
+    }
+    pub fn overlays(&self) -> Overlays {
+        Overlays {
+            bar: self.bar,
+            keyboard: self.keyboard,
+            blocked: self.blocked,
+            commands: self.menu.view(),
+        }
     }
     pub fn set_blocked(&mut self, kind: Option<BlockedKind>) -> bool {
         let next = kind.map(|kind| BlockedBanner {
@@ -406,11 +429,13 @@ impl Controls {
         if self.shortcuts.is_some() && !d.shares_shortcuts() {
             self.shortcuts = None;
         }
+        let menu = self.allowed && !self.bench && tx.has_menus();
+        let told = std::mem::replace(&mut self.bar.menu, menu) != menu;
         // An older host has no use for text, so keep the keys coming.
-        let listen = self.typing.is_some() && tx.takes_text();
+        let listen = self.menu.is_open() || self.typing.is_some() && tx.takes_text();
         if d.listening() != listen {
             d.listen(listen);
-            if listen {
+            if listen && !self.menu.is_open() {
                 self.send(tx, Command::Caret)?;
             }
         }
@@ -419,6 +444,7 @@ impl Controls {
         } else {
             Change::default()
         };
+        change.repaint |= told;
         if let Some(s) = &self.shortcuts
             && let Some((_, steps)) = self
                 .desktop_scroll
@@ -481,12 +507,13 @@ impl Controls {
         change: &mut Change,
     ) -> Result<()> {
         let flags = self.key_modifiers(&k);
-        let stroke = match &self.typing {
-            Some(t) if k.down && d.listening() => {
-                let composing = d.sees_used_keys() && !t.draft.text.is_empty();
-                stroke(k.key, flags, d.typed(), composing)
-            }
-            _ => Stroke::Key,
+        let listening = k.down && d.listening();
+        let typed = listening.then(|| d.typed()).flatten();
+        let composing = d.sees_used_keys() && self.composing();
+        let stroke = if listening {
+            stroke(k.key, flags, typed.clone(), composing)
+        } else {
+            Stroke::Key
         };
         if self.bar.app && k.down && k.key == SDLK_Q && flags & COMMAND != 0 {
             change.action = Some(Disconnect);
@@ -496,7 +523,7 @@ impl Controls {
             }
         } else if k.down
             && !k.repeat
-            && let Some(a) = shortcut(k.key, flags)
+            && let Some(a) = shortcut(k.key, flags).filter(|a| *a != Menu || self.bar.menu)
         {
             change.action = Some(a);
             self.shortcut = Some(k.key);
@@ -507,6 +534,27 @@ impl Controls {
             }) == Verdict::Consumed
         {
             // The desktop's, unless it hands the key back.
+        } else if self.menu.is_open() {
+            if k.down && stroke != Stroke::Taken {
+                let outcome = match typed {
+                    Some(text) if flags & !SHIFT == 0 => {
+                        self.menu.insert(&text);
+                        Outcome::Changed
+                    }
+                    _ => self.menu.press(k.key, flags),
+                };
+                self.shortcut = (!self.menu.is_open()).then_some(k.key);
+                self.follow(tx, outcome)?;
+            }
+        } else if k.key == SDLK_SLASH
+            && k.down
+            && flags == COMMAND | SHIFT
+            && self.bar.app
+            && self.bar.menu
+        {
+            // Where a Mac searches its menus, too.
+            change.action = Some(Menu);
+            self.shortcut = Some(k.key);
         } else if k.key == SDLK_INSERT && k.down && matches!(flags, SHIFT | CONTROL) {
             // A Mac has no Insert key. Dictation and clipboard tools use it to
             // paste.
@@ -537,19 +585,39 @@ impl Controls {
         }
         Ok(())
     }
-    fn compose(
-        &mut self,
-        d: &Display,
-        tx: &Sender,
-        text: String,
-        start: i32,
-        length: i32,
-    ) -> Result<()> {
-        if let Some(t) = &mut self.typing {
-            if t.compose(text, start, length) {
-                tx.send(Command::Caret)?;
-            }
-            d.compose(&t.draft, t.place(d));
+    fn composing(&self) -> bool {
+        let list = self.menu.view();
+        let draft = match &list {
+            Some(list) => Some(&list.draft),
+            None => self.typing.as_ref().map(|t| &t.draft),
+        };
+        draft.is_some_and(|draft| !draft.text.is_empty())
+    }
+    fn compose(&mut self, d: &Display, tx: &Sender, draft: Draft) -> Result<()> {
+        if self.menu.is_open() {
+            self.menu.compose(draft);
+        } else if let Some(t) = &mut self.typing
+            && t.compose(draft)
+        {
+            tx.send(Command::Caret)?;
+        }
+        self.show_draft(d);
+        Ok(())
+    }
+    fn open_menu(&mut self, d: &Display, tx: &Sender) -> Result<()> {
+        self.compose(d, tx, Draft::default())?;
+        // Whatever is held down now is let go of here.
+        self.send(tx, Command::Reset)?;
+        self.dragging = false;
+        self.send(tx, Command::Menu(0))?;
+        self.menu.open();
+        Ok(())
+    }
+    fn follow(&mut self, tx: &Sender, outcome: Outcome) -> Result<()> {
+        if let Outcome::Chosen(row) = outcome {
+            // It may be the one that pastes.
+            tx.offer()?;
+            self.send(tx, Command::Menu(row))?;
         }
         Ok(())
     }
@@ -581,6 +649,15 @@ impl Controls {
             self.lent_at = Some(Instant::now());
         }
         if self.local_buttons != 0 {
+            return Ok(());
+        }
+        if let Some(list) = self.menu.view() {
+            self.local_cursor = true;
+            let over = list.contains(size, x, y);
+            self.bar.hover = (!over).then(|| self.bar.hit(size, x, y)).flatten();
+            if let Some(row) = list.hit(size, x, y) {
+                self.menu.point(row);
+            }
             return Ok(());
         }
         let drag = m.state.0 != 0;
@@ -652,6 +729,21 @@ impl Controls {
                     }
                 }
             }
+        } else if b.down
+            && let Some(list) = self.menu.view()
+        {
+            self.local_buttons |= mask;
+            if list.contains(size, x, y) {
+                if b.button == 1
+                    && let Some(row) = list.hit(size, x, y)
+                {
+                    let outcome = self.menu.click(row);
+                    self.follow(tx, outcome)?;
+                }
+            } else {
+                self.menu.close();
+                change.action = action.filter(|a| b.button == 1 && *a != Menu);
+            }
         } else if b.down && (cap.is_some() || action.is_some() || over_banner) {
             self.local_buttons |= mask;
             self.local_cursor = true;
@@ -713,7 +805,9 @@ impl Controls {
         if self.returned() {
             return Ok(());
         }
-        if self.holds_super()
+        if self.menu.is_open() {
+            self.menu.scroll(-w.y);
+        } else if self.holds_super()
             && let Some(s) = &self.shortcuts
             && s.uses(Trigger::Wheel, COMMAND)
         {
@@ -730,7 +824,7 @@ impl Controls {
         Ok(())
     }
     fn handle(&mut self, d: &Display, tx: &Sender, e: SDL_Event) -> Result<Change> {
-        let before = (self.bar, self.keyboard, self.blocked);
+        let before = (self.bar, self.keyboard, self.blocked, self.menu.view());
         let mut change = Change::default();
         // Only read the union member selected by SDL's event tag.
         match SDL_EventType(unsafe { e.r#type }) {
@@ -774,7 +868,8 @@ impl Controls {
                     s.reset();
                 }
                 self.dragging = false;
-                self.compose(d, tx, String::new(), -1, 0)?;
+                self.compose(d, tx, Draft::default())?;
+                self.menu.close();
                 self.local_buttons = 0;
                 if let Some(p) = &mut self.unlock_pointer {
                     p.release_all();
@@ -820,13 +915,18 @@ impl Controls {
                     d.typed();
                 }
             }
-            SDL_EVENT_TEXT_INPUT if self.typing.is_some() => {
-                tx.text(&unsafe { string(e.text.text) })?;
+            SDL_EVENT_TEXT_INPUT => {
+                let text = unsafe { string(e.text.text) };
+                if self.menu.is_open() {
+                    self.menu.insert(&text);
+                } else if self.typing.is_some() {
+                    tx.text(&text)?;
+                }
             }
-            SDL_EVENT_TEXT_EDITING if self.typing.is_some() => {
+            SDL_EVENT_TEXT_EDITING => {
                 let (text, start, length) =
                     unsafe { (string(e.edit.text), e.edit.start, e.edit.length) };
-                self.compose(d, tx, text, start, length)?;
+                self.compose(d, tx, Draft::new(text, start, length))?;
                 change.repaint = true;
             }
             SDL_EVENT_MOUSE_MOTION if !self.bench => {
@@ -855,12 +955,19 @@ impl Controls {
                 self.bar.hover = None;
                 change.repaint = true;
             }
+            Some(Menu) if self.menu.is_open() => self.menu.close(),
+            Some(Menu) => self.open_menu(d, tx)?,
             Some(Refocus) => self.send(tx, Command::Focus)?,
             Some(Mute) => change.repaint = true,
             _ => {}
         }
         self.bar.keyboard = self.keyboard.open;
-        change.repaint |= before != (self.bar, self.keyboard, self.blocked);
+        let list = self.menu.view();
+        if list != before.3 {
+            self.show_draft(d);
+            self.local_cursor |= list.is_some();
+        }
+        change.repaint |= before != (self.bar, self.keyboard, self.blocked, list);
         Ok(change)
     }
 }
@@ -1171,6 +1278,121 @@ mod tests {
         Ok(())
     }
 
+    fn menus_are_searched_here(
+        d: &mut Display,
+        tx: &Sender,
+        expect: &mut impl FnMut(&str) -> Result<()>,
+    ) -> Result<()> {
+        let mut c = Controls::new(true, &Options::default(), false);
+        c.bar.app = true;
+        let key = |key, down, held| SDL_Event {
+            key: SDL_KeyboardEvent {
+                r#type: if down {
+                    SDL_EVENT_KEY_DOWN
+                } else {
+                    SDL_EVENT_KEY_UP
+                },
+                key,
+                down,
+                r#mod: held,
+                ..Default::default()
+            },
+        };
+        let typed = |text: &'static std::ffi::CStr| {
+            let mut e = SDL_Event {
+                text: SDL_TextInputEvent {
+                    r#type: SDL_EVENT_TEXT_INPUT,
+                    text: text.as_ptr(),
+                    ..Default::default()
+                },
+            };
+            assert!(unsafe { SDL_PushEvent(&mut e) });
+        };
+        let search = key(SDLK_P, true, SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT);
+        // Without menus, this is a key like any other.
+        tx.able(&crate::protocol::Abilities::default());
+        c.dispatch(d, tx, Some(search))?;
+        expect("I 1 K 35 1 0 3")?;
+        tx.able(&crate::protocol::Abilities::parse("9.0.0 text menu"));
+        assert!(c.dispatch(d, tx, None)?.repaint && c.bar.menu);
+        expect("I 1 L")?;
+        c.typing = None;
+        c.dispatch(d, tx, None)?;
+        assert!(!d.listening());
+        c.dispatch(d, tx, Some(search))?;
+        assert!(c.menu.is_open());
+        expect("I 1 R 0 0 0 0\nI 1 N 0")?;
+        d.present(Some(c.overlays()))?;
+        let menus = b"\x030\t3\t0\t\tFile\n1\t1\t8\tN\tNew\n1\t1\t8\tS\tSave\n";
+        assert!(c.menu.add(menu::Part::parse(menus)?));
+        // Letting go of the shortcut, and typing, doesn't reach the Mac.
+        c.dispatch(d, tx, Some(key(SDLK_P, false, SDL_KMOD_LCTRL)))?;
+        c.dispatch(d, tx, Some(key(SDLK_LCTRL, false, SDL_KMOD_NONE)))?;
+        assert!(d.listening());
+        typed(c"s");
+        assert!(
+            c.dispatch(d, tx, Some(key(SDLK_S, true, SDL_KMOD_NONE)))?
+                .repaint
+        );
+        c.dispatch(d, tx, Some(key(SDLK_S, false, SDL_KMOD_NONE)))?;
+        d.present(Some(c.overlays()))?;
+        let list = c.menu.view().unwrap();
+        assert_eq!((list.query.as_str(), list.rows.len()), ("s", 1));
+        expect("")?;
+        c.dispatch(d, tx, Some(key(SDLK_RETURN, true, SDL_KMOD_NONE)))?;
+        assert!(!c.menu.is_open());
+        c.dispatch(d, tx, Some(key(SDLK_RETURN, false, SDL_KMOD_NONE)))?;
+        expect("I 1 N 3")?;
+        // The Mac's own shortcut for it, and the mouse.
+        c.dispatch(
+            d,
+            tx,
+            Some(key(SDLK_SLASH, true, SDL_KMOD_LGUI | SDL_KMOD_LSHIFT)),
+        )?;
+        expect("I 1 R 0 0 0 0\nI 1 N 0")?;
+        c.menu.add(menu::Part::parse(menus)?);
+        let size = d.window_size();
+        let at = crate::viewer::overlay::Commands::bounds(size);
+        let x = (at.0 + at.2 / 2.) as f32;
+        let motion = SDL_Event {
+            motion: SDL_MouseMotionEvent {
+                r#type: SDL_EVENT_MOUSE_MOTION,
+                x,
+                y: at.1 as f32 + 110.,
+                ..Default::default()
+            },
+        };
+        assert!(c.handle(d, tx, motion)?.repaint && c.local_cursor);
+        assert_eq!(c.menu.view().unwrap().chosen, 1);
+        // The wheel is for the list, too.
+        let wheel = SDL_Event {
+            wheel: SDL_MouseWheelEvent {
+                r#type: SDL_EVENT_MOUSE_WHEEL,
+                y: -3.,
+                mouse_x: x,
+                mouse_y: at.1 as f32 + 110.,
+                ..Default::default()
+            },
+        };
+        c.handle(d, tx, wheel)?;
+        expect("")?;
+        // What was used last is the first one there.
+        click(&mut c, d, tx, x, at.1 as f32 + 75., x);
+        expect("I 1 N 3")?;
+        c.dispatch(d, tx, Some(search))?;
+        click(&mut c, d, tx, 20., 20., 20.);
+        assert!(!c.menu.is_open());
+        expect("I 1 R 0 0 0 0\nI 1 N 0")?;
+        // Now the pointer is the Mac's again.
+        c.handle(d, tx, motion)?;
+        let (mx, my) = d.pointer(x, at.1 as f32 + 110., false).unwrap();
+        expect(&format!("I 1 M {mx} {my} 0 0"))?;
+        tx.able(&crate::protocol::Abilities::default());
+        c.dispatch(d, tx, None)?;
+        assert!(!c.bar.menu && !d.listening());
+        Ok(())
+    }
+
     #[test]
     fn offscreen_session() -> Result<()> {
         // Never open a visible window or connect to a real user session in tests.
@@ -1235,7 +1457,7 @@ mod tests {
             c.bar.hit(Size(w, h), 1164., mid as f64 - 95.),
             Some(Refocus)
         );
-        d.present(Some((c.bar, c.keyboard, c.blocked)))?;
+        d.present(Some(c.overlays()))?;
         c.handle(
             &d,
             &tx,
@@ -1257,6 +1479,7 @@ mod tests {
         assert!(matches!(c.handle(&d, &tx, quit)?.action, Some(Disconnect)));
         super_is_shared(&d, &tx, &mut expect)?;
         typing_becomes_keys_or_text(&d, &tx, &mut expect)?;
+        menus_are_searched_here(&mut d, &tx, &mut expect)?;
         // Exercise the whole SDL-to-wire path with compositor-only Ctrl.
         // Transfers are disabled here so V is a key, never a clipboard read.
         assert!(!tx.transfers());
@@ -1319,7 +1542,7 @@ mod tests {
         click(&mut c, &d, &tx, 525., 172., 525.);
         click(&mut c, &d, &tx, 575., 172., 575.);
         expect(ty)?;
-        d.present(Some((c.bar, c.keyboard, c.blocked)))?;
+        d.present(Some(c.overlays()))?;
         click(&mut c, &d, &tx, 910., 222., 750.);
         click(&mut c, &d, &tx, 500., 75., 500.);
         click(&mut c, &d, &tx, 260., 272., 260.);
@@ -1333,16 +1556,16 @@ mod tests {
         assert!(!c.keyboard.open);
         click(&mut c, &d, &tx, 1164., mid + 38., 1164.);
         assert!(!c.bar.expanded);
-        d.present(Some((c.bar, c.keyboard, c.blocked)))?;
+        d.present(Some(c.overlays()))?;
         click(&mut c, &d, &tx, 1190., mid, 1190.);
         assert!(c.bar.expanded);
         for action in [Mute, Fullscreen, Disconnect, KeyboardToggle] {
             c.bar.hover = Some(action);
-            d.present(Some((c.bar, c.keyboard, c.blocked)))?;
+            d.present(Some(c.overlays()))?;
         }
         expect("")?;
         assert!(c.set_blocked(Some(BlockedKind::SameApp)));
-        d.present(Some((c.bar, c.keyboard, c.blocked)))?;
+        d.present(Some(c.overlays()))?;
         let crate::viewer::keys::Rect(bx, by, _, _) = BlockedBanner::bounds(Size(w, h));
         click(&mut c, &d, &tx, (bx + 80.) as f32, (by + 48.) as f32, (bx + 80.) as f32);
         expect("I 1 F")?;

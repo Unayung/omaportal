@@ -32,3 +32,5 @@ bool resizeWindow(int w, int h);
 CGRect inputBounds(CGDirectDisplayID display);
 bool deliverInput(CGEventRef event, uint8_t kind, bool down);
 bool sessionLocked(void);
+// The app of the mirrored window, or the one in front on a desktop.
+pid_t mirroredApp(void);

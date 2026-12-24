@@ -63,6 +63,9 @@ void muteAudio(bool mute);
 // One of the PICTURE_ constants. It takes effect with the next frame, which
 // starts a stream of its own.
 void selectPicture(int32_t codec);
+// List the menus of the app as RECORD_MENU, or choose the row with a number
+// from the last list. Returns at once.
+void useMenu(uint32_t number);
 void requestResize(int32_t width, int32_t height);
 _Noreturn void frostlightExit(int32_t code);
 

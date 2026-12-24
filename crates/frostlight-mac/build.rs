@@ -23,6 +23,7 @@ fn main() {
         "Setup",
         "Audio",
         "Input",
+        "Menu",
         "Video",
         "Cursor",
         "Windows",

@@ -46,6 +46,7 @@ crates/frostlight-linux/src/viewer/display.rs
 crates/frostlight-linux/src/viewer/fonts.rs
 crates/frostlight-linux/src/viewer/geometry.rs
 crates/frostlight-linux/src/viewer/keys.rs
+crates/frostlight-linux/src/viewer/menu.rs
 crates/frostlight-linux/src/viewer/metrics.rs
 crates/frostlight-linux/src/viewer/mod.rs
 crates/frostlight-linux/src/viewer/offline.rs
@@ -73,6 +74,7 @@ crates/frostlight-mac/mac/Host.h
 crates/frostlight-mac/mac/Host.m
 crates/frostlight-mac/mac/Info.plist
 crates/frostlight-mac/mac/Input.m
+crates/frostlight-mac/mac/Menu.m
 crates/frostlight-mac/mac/Rate.h
 crates/frostlight-mac/mac/Setup.m
 crates/frostlight-mac/mac/Unlock.m
@@ -149,6 +151,7 @@ tests/install-linux
 tests/manager.py
 tests/manager_fake.py
 tests/manager_fixture.py
+tests/menu.m
 tests/place.m
 tests/rate.c
 tests/run-mac

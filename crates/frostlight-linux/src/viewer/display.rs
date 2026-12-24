@@ -3,7 +3,7 @@ use super::{
     codec::{Frame, Gpu},
     geometry::Geometry,
     keys::{Keyboard, Rect},
-    overlay::{self, Bar, BlockedBanner, Card, DraftStyle},
+    overlay::{self, Bar, BlockedBanner, Card, Commands, DraftStyle},
     shortcuts::Desktop,
     stream::Shape,
 };
@@ -224,6 +224,13 @@ impl<T: Clone + Eq> Layer<T> {
         Ok(())
     }
 }
+/// What is drawn over the picture of the Mac.
+pub struct Overlays {
+    pub bar: Bar,
+    pub keyboard: Keyboard,
+    pub blocked: Option<BlockedBanner>,
+    pub commands: Option<Commands>,
+}
 pub struct Display {
     pub(super) window: *mut SDL_Window,
     renderer: *mut SDL_Renderer,
@@ -241,6 +248,7 @@ pub struct Display {
     grab_error: std::cell::Cell<Option<(std::time::Instant, &'static str)>>,
     notice: Layer<&'static str>,
     card: Layer<Card>,
+    commands: Layer<Commands>,
     composition: Layer<DraftStyle>,
     // What the input method is composing, and where that is drawn.
     pub(super) draft: std::cell::RefCell<Option<(DraftStyle, Rect)>>,
@@ -306,6 +314,7 @@ impl Display {
                 blocked: Layer::new(),
                 notice: Layer::new(),
                 card: Layer::new(),
+                commands: Layer::new(),
                 composition: Layer::new(),
                 draft: Default::default(),
                 grab_error: Default::default(),
@@ -539,14 +548,20 @@ impl Display {
         }
         Ok(())
     }
-    pub fn present(&mut self, ui: Option<(Bar, Keyboard, Option<BlockedBanner>)>) -> Result<()> {
+    pub fn present(&mut self, ui: Option<Overlays>) -> Result<()> {
         let r = self.renderer;
         unsafe {
             ensure!(
                 SDL_RenderClear(r) && SDL_RenderTexture(r, self.texture, null(), null()),
                 error()
             );
-            if let Some((bar, k, banner)) = ui {
+            if let Some(Overlays {
+                bar,
+                keyboard: k,
+                blocked,
+                commands,
+            }) = ui
+            {
                 let Size(w, h) = self.window_size();
                 if w <= 0 || h <= 0 {
                     return Ok(());
@@ -567,7 +582,7 @@ impl Display {
                         overlay::notice,
                         dst(Rect((w as f64 - nw) / 2., 8., nw, nh)),
                     )?;
-                } else if let Some(banner) = banner {
+                } else if let Some(banner) = blocked {
                     self.blocked.draw(
                         r,
                         banner,
@@ -581,6 +596,10 @@ impl Display {
                 }
                 self.bar
                     .draw(r, bar, overlay::toolbar, dst(Bar::bounds(Size(w, h))))?;
+                if let Some(commands) = commands {
+                    let at = dst(Commands::bounds(Size(w, h)));
+                    self.commands.draw(r, commands, overlay::commands, at)?;
+                }
                 set_letterbox(r, self.size)?;
             }
             ensure!(SDL_RenderPresent(r), error());

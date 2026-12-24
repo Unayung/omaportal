@@ -31,6 +31,17 @@ pub const WANTED: [u8; 4] = *b"ask2";
 pub const CARET: [u8; 4] = *b"car2";
 /// Whether the app keeps the Mac's display on, as one byte. It starts out as no.
 pub const AWAKE: [u8; 4] = *b"awk2";
+/// Rows of the app's menus, depth first: a byte that says whether the list
+/// begins or ends here, then a line for each row with its depth, state,
+/// modifiers, key and title between tabs. A key is a character or # and a
+/// virtual key code. Rows are numbered from 1 in the order they come.
+pub const MENU: [u8; 4] = *b"mnu2";
+pub const MENU_BEGIN: u8 = 1;
+pub const MENU_END: u8 = 2;
+pub const MENU_ENABLED: u8 = 1;
+/// The row opens another menu.
+pub const MENU_LEADS: u8 = 2;
+pub const MENU_MARKED: u8 = 4;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Header {

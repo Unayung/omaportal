@@ -72,6 +72,7 @@ struct State {
     max_ack_wait: AtomicU64,
     takes_offers: AtomicBool,
     takes_text: AtomicBool,
+    has_menus: AtomicBool,
 }
 pub struct Sender {
     state: Arc<State>,
@@ -268,6 +269,10 @@ impl Sender {
         let able = |flag: &AtomicBool, word| flag.store(host.has(word), Ordering::Relaxed);
         able(&self.state.takes_offers, Abilities::OFFER);
         able(&self.state.takes_text, Abilities::TEXT);
+        able(&self.state.has_menus, Abilities::MENU);
+    }
+    pub fn has_menus(&self) -> bool {
+        self.state.has_menus.load(Ordering::Relaxed)
     }
     pub fn takes_text(&self) -> bool {
         self.state.takes_text.load(Ordering::Relaxed)

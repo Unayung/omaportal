@@ -194,6 +194,12 @@ static bool focused(void) { return owner.active && acceptsKeys(); }
 
 bool inputFocused(void) { return !mirror.selected || focused(); }
 
+pid_t mirroredApp(void) {
+    NSRunningApplication *app =
+        mirror.selected ? owner : NSWorkspace.sharedWorkspace.frontmostApplication;
+    return app.processIdentifier;
+}
+
 static AXUIElementRef elementAtPoint(CGPoint point, float timeout) {
     AXUIElementRef system = AXUIElementCreateSystemWide();
     if (timeout > 0)

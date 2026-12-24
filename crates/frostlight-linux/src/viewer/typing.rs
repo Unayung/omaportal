@@ -63,6 +63,15 @@ pub struct Draft {
     /// The part being chosen, in characters. Empty where the next one goes.
     pub chosen: Option<(usize, usize)>,
 }
+impl Draft {
+    /// As SDL reports it. Negative numbers stand for nothing.
+    pub fn new(text: String, start: i32, length: i32) -> Self {
+        let chosen = usize::try_from(start)
+            .ok()
+            .map(|start| (start, usize::try_from(length).unwrap_or(0)));
+        Self { text, chosen }
+    }
+}
 
 // Pointer units, as the Mac sends them.
 pub type Caret = [u16; 4];
@@ -94,12 +103,9 @@ impl Typing {
         !std::mem::replace(&mut k.repeat, true)
     }
     /// Returns whether to ask the Mac where this goes.
-    pub fn compose(&mut self, text: String, start: i32, length: i32) -> bool {
-        let began = self.draft.text.is_empty() && !text.is_empty();
-        let chosen = usize::try_from(start)
-            .ok()
-            .map(|start| (start, usize::try_from(length).unwrap_or(0)));
-        self.draft = Draft { text, chosen };
+    pub fn compose(&mut self, draft: Draft) -> bool {
+        let began = self.draft.text.is_empty() && !draft.text.is_empty();
+        self.draft = draft;
         began
     }
     pub fn found(&mut self, caret: Caret) {
@@ -313,13 +319,13 @@ mod tests {
     #[test]
     fn a_composition_asks_for_its_place_once() {
         let mut t = Typing::default();
-        assert!(!t.compose(String::new(), 0, 0));
-        assert!(t.compose("ab".into(), 2, 0));
-        assert!(!t.compose("abc".into(), 0, 3));
+        assert!(!t.compose(Draft::new(String::new(), 0, 0)));
+        assert!(t.compose(Draft::new("ab".into(), 2, 0)));
+        assert!(!t.compose(Draft::new("abc".into(), 0, 3)));
         assert_eq!(t.draft.chosen, Some((0, 3)));
-        assert!(!t.compose(String::new(), -1, -1));
+        assert!(!t.compose(Draft::new(String::new(), -1, -1)));
         assert_eq!(t.draft, Draft::default());
-        assert!(t.compose("d".into(), -1, -1) && t.draft.chosen.is_none());
+        assert!(t.compose(Draft::new("d".into(), -1, -1)) && t.draft.chosen.is_none());
         t.found([1, 2, 0, 40]);
         assert_eq!(t.caret, Some([1, 2, 0, 40]));
         t.found([0; 4]);

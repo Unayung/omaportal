@@ -1,6 +1,7 @@
 use super::{
-    fonts::family,
+    fonts::{KEY_SIGNS, family, key_signs},
     keys::{self, Keyboard, Rect},
+    menu::VISIBLE,
     typing::Draft,
 };
 use crate::protocol::Size;
@@ -104,6 +105,7 @@ pub fn blocked(banner: BlockedBanner) -> Result<ImageSurface> {
 pub enum Action {
     Fullscreen,
     Refocus,
+    Menu,
     Mute,
     KeyboardToggle,
     Fold,
@@ -113,6 +115,8 @@ use Action::*;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Bar {
     pub app: bool,
+    /// The Mac can list the app's menus.
+    pub menu: bool,
     pub expanded: bool,
     pub muted: bool,
     pub keyboard: bool,
@@ -122,8 +126,16 @@ pub struct Bar {
 const ROW: f64 = 38.;
 const PADDING: f64 = 5.;
 const WIDTH: i32 = 256;
-const HEIGHT: i32 = 266;
-const ACTIONS: &[Action] = &[Refocus, Fullscreen, Mute, KeyboardToggle, Fold, Disconnect];
+const HEIGHT: i32 = 304;
+const ACTIONS: &[Action] = &[
+    Refocus,
+    Menu,
+    Fullscreen,
+    Mute,
+    KeyboardToggle,
+    Fold,
+    Disconnect,
+];
 
 impl Bar {
     pub fn bounds(Size(w, h): Size) -> Rect {
@@ -134,11 +146,16 @@ impl Bar {
             HEIGHT as f64,
         )
     }
-    fn actions(&self) -> &'static [Action] {
-        if self.app { ACTIONS } else { &ACTIONS[1..] }
+    fn actions(&self) -> impl Iterator<Item = Action> {
+        let Self { app, menu, .. } = *self;
+        ACTIONS.iter().copied().filter(move |action| match action {
+            Refocus => app,
+            Menu => menu,
+            _ => true,
+        })
     }
     fn half_height(&self) -> f64 {
-        self.actions().len() as f64 * ROW / 2. + PADDING
+        self.actions().count() as f64 * ROW / 2. + PADDING
     }
     pub fn hit(&self, Size(w, h): Size, x: f64, y: f64) -> Option<Action> {
         let dy = y - h as f64 / 2.;
@@ -151,13 +168,13 @@ impl Bar {
             return None;
         }
         let row = ((dy + half - PADDING) / ROW) as usize;
-        let actions = self.actions();
-        Some(actions[row.min(actions.len() - 1)])
+        self.actions().nth(row).or(Some(Disconnect))
     }
 
     fn tooltip(&self, action: Action) -> (&'static str, &'static str) {
         match action {
             Refocus => ("Focus on Mac", ""),
+            Menu => ("Search menus", "Ctrl + Shift + P"),
             Fullscreen => (
                 if self.full {
                     "Exit fullscreen"
@@ -450,6 +467,259 @@ pub fn card(card: Card) -> Result<ImageSurface> {
     Ok(surface)
 }
 
+/// A command in a menu of the Mac app.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct CommandRow {
+    pub title: String,
+    pub path: String,
+    pub keys: String,
+    pub enabled: bool,
+    pub marked: bool,
+}
+/// The search through all of them.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Commands {
+    pub query: String,
+    pub draft: Draft,
+    pub rows: Vec<CommandRow>,
+    pub chosen: usize,
+    /// There are more before or after these.
+    pub above: bool,
+    pub below: bool,
+    pub note: &'static str,
+}
+const LIST_W: f64 = 600.;
+const LIST_ROW: f64 = 34.;
+const FIELD_H: f64 = 50.;
+const LIST_EDGE: f64 = 8.;
+const LIST_H: f64 = FIELD_H + LIST_ROW * VISIBLE as f64 + 3. * LIST_EDGE;
+const FIELD_LEFT: f64 = 52.;
+
+impl Commands {
+    pub fn bounds(Size(w, h): Size) -> Rect {
+        let (w, h) = (f64::from(w), f64::from(h));
+        let scale = (w / LIST_W).min(h / LIST_H).min(1.);
+        let (lw, lh) = (LIST_W * scale, LIST_H * scale);
+        // A little above the middle, so that the first rows are where one looks.
+        Rect(((w - lw) / 2.).round(), ((h - lh) * 0.3).round(), lw, lh)
+    }
+    fn local(size: Size, x: f64, y: f64) -> (f64, f64) {
+        let Rect(left, top, w, _) = Self::bounds(size);
+        let scale = w / LIST_W;
+        ((x - left) / scale, (y - top) / scale)
+    }
+    fn height(&self) -> f64 {
+        let rows = self.rows.len().max(1) as f64;
+        FIELD_H + rows * LIST_ROW + LIST_EDGE
+    }
+    pub fn contains(&self, size: Size, x: f64, y: f64) -> bool {
+        let (x, y) = Self::local(size, x, y);
+        (LIST_EDGE..=LIST_W - LIST_EDGE).contains(&x)
+            && (LIST_EDGE..=LIST_EDGE + self.height()).contains(&y)
+    }
+    pub fn hit(&self, size: Size, x: f64, y: f64) -> Option<usize> {
+        let (_, inside) = Self::local(size, x, y);
+        let row = (inside - LIST_EDGE - FIELD_H) / LIST_ROW;
+        (self.contains(size, x, y) && row >= 0.)
+            .then_some(row as usize)
+            .filter(|row| *row < self.rows.len())
+    }
+    /// Where typing goes on, for the input method's candidates.
+    pub fn caret(&self, size: Size) -> Rect {
+        let Rect(left, top, w, _) = Self::bounds(size);
+        let scale = w / LIST_W;
+        let typed = canvas(1, 1).and_then(|(_, c)| {
+            c.select_font_face(&family(&self.query), FontSlant::Normal, FontWeight::Normal);
+            c.set_font_size(FIELD_SIZE);
+            Ok(c.text_extents(&self.query)?.x_advance())
+        });
+        let x = FIELD_LEFT + typed.unwrap_or_default().min(LIST_W - FIELD_LEFT - 40.);
+        Rect(
+            left + x * scale,
+            top + (LIST_EDGE + 14.) * scale,
+            1.,
+            22. * scale,
+        )
+    }
+}
+const FIELD_SIZE: f64 = 16.;
+
+pub fn commands(list: Commands) -> Result<ImageSurface> {
+    let (surface, c) = canvas(LIST_W as i32, LIST_H as i32)?;
+    let w = LIST_W - 2. * LIST_EDGE;
+    let font = |text: &str, size: f64| {
+        c.select_font_face(&family(text), FontSlant::Normal, FontWeight::Normal);
+        c.set_font_size(size);
+    };
+    // Returns where the text ends.
+    let write = |text: &str, x: f64, middle: f64| -> Result<f64> {
+        let font = c.font_extents()?;
+        c.move_to(x, middle + (font.ascent() - font.descent()) / 2.);
+        c.show_text(text)?;
+        c.new_path();
+        Ok(x + c.text_extents(text)?.x_advance())
+    };
+    let fit = |text: &str, width: f64| -> Result<String> {
+        Ok(wrap(&c, text, width, 1)?.pop().unwrap_or_default())
+    };
+    panel(&c, Rect(LIST_EDGE, LIST_EDGE, w, list.height()), 14.)?;
+    c.rectangle(LIST_EDGE, LIST_EDGE, w, list.height());
+    c.clip();
+    let line = LIST_EDGE + FIELD_H / 2.;
+    c.save()?;
+    c.translate(32., line);
+    c.set_source_rgb(0.62, 0.68, 0.78);
+    c.set_line_width(1.8);
+    c.new_sub_path();
+    c.arc(-1.5, -1.5, 6., 0., 2. * PI);
+    c.move_to(3., 3.);
+    c.line_to(8., 8.);
+    c.stroke()?;
+    c.restore()?;
+    c.set_source_rgba(1., 1., 1., 0.12);
+    c.rectangle(LIST_EDGE, LIST_EDGE + FIELD_H - 4., w, 1.);
+    c.fill()?;
+
+    // The end of a long text is where typing goes on.
+    let text = format!("{}{}", list.query, list.draft.text);
+    font(&text, FIELD_SIZE);
+    let room = LIST_W - FIELD_LEFT - 32.;
+    let width = c.text_extents(&text)?.x_advance();
+    let left = FIELD_LEFT + (room - width).min(0.);
+    c.save()?;
+    c.rectangle(FIELD_LEFT - 2., LIST_EDGE, room + 4., FIELD_H);
+    c.clip();
+    if text.is_empty() {
+        c.set_source_rgb(0.50, 0.55, 0.64);
+        write("Search menus", FIELD_LEFT + 4., line - 2.)?;
+    } else {
+        c.set_source_rgb(0.97, 0.98, 1.);
+        write(&text, left, line - 2.)?;
+    }
+    let before = |chars: usize| -> Result<f64> {
+        let part: String = list.draft.text.chars().take(chars).collect();
+        Ok(left + c.text_extents(&(list.query.clone() + &part))?.x_advance())
+    };
+    let drafted = list.draft.text.chars().count();
+    if drafted > 0 {
+        let from = before(0)?;
+        c.set_source_rgba(1., 1., 1., 0.6);
+        c.rectangle(from, line + 10., before(drafted)? - from, 1.);
+        c.fill()?;
+    }
+    let at = match list.draft.chosen {
+        Some((start, length)) if length > 0 => {
+            let from = before(start)?;
+            c.set_source_rgba(0.35, 0.6, 1., 0.35);
+            c.rectangle(from, line - 13., before(start + length)? - from, 22.);
+            c.fill()?;
+            start + length
+        }
+        _ => drafted,
+    };
+    c.set_source_rgb(0.42, 0.68, 1.);
+    c.rectangle(before(at)? + 1., line - 12., 1.6, 21.);
+    c.fill()?;
+    c.restore()?;
+
+    let first = LIST_EDGE + FIELD_H;
+    if !list.note.is_empty() {
+        c.set_source_rgb(0.62, 0.67, 0.76);
+        font(list.note, 13.5);
+        write(list.note, 24., first + LIST_ROW / 2.)?;
+    }
+    let signs = key_signs();
+    for (i, row) in list.rows.iter().enumerate() {
+        let top = first + LIST_ROW * i as f64;
+        let middle = top + LIST_ROW / 2.;
+        let chosen = i == list.chosen;
+        if chosen {
+            rounded(&c, Rect(14., top + 1., LIST_W - 28., LIST_ROW - 2.), 8.);
+            c.set_source_rgba(0.24, 0.50, 0.88, if row.enabled { 0.9 } else { 0.35 });
+            c.fill()?;
+        }
+        let shade = |bright: f64| {
+            let dim = if row.enabled { 1. } else { 0.5 };
+            c.set_source_rgba(0.96, 0.97, 1., bright * dim);
+        };
+        // From the right: how to do this without looking for it.
+        let mut right = LIST_W - 26.;
+        shade(if chosen { 0.95 } else { 0.62 });
+        for part in key_parts(&row.keys, signs.is_some()).iter().rev() {
+            match &signs {
+                Some(signs) if part.chars().all(|c| KEY_SIGNS.contains(c)) => {
+                    c.select_font_face(signs, FontSlant::Normal, FontWeight::Normal);
+                    c.set_font_size(13.);
+                }
+                _ => font(part, 13.),
+            }
+            right -= c.text_extents(part)?.x_advance();
+            write(part, right, middle)?;
+        }
+        shade(1.);
+        if row.marked {
+            c.set_line_width(1.6);
+            c.move_to(20., middle);
+            c.line_to(22.5, middle + 3.);
+            c.line_to(27., middle - 3.5);
+            c.stroke()?;
+        }
+        font(&row.title, 14.);
+        let title = fit(&row.title, (right - 48.).max(60.))?;
+        let end = write(&title, 32., middle)? + 14.;
+        if right - end > 70. {
+            shade(if chosen { 0.8 } else { 0.5 });
+            font(&row.path, 12.);
+            write(&fit(&row.path, right - end - 16.)?, end, middle)?;
+        }
+    }
+    // Something half hidden tells that there is more.
+    for (more, y) in [
+        (list.above, first),
+        (list.below, first + LIST_ROW * list.rows.len() as f64 - 1.),
+    ] {
+        if more {
+            c.set_source_rgba(1., 1., 1., 0.28);
+            rounded(&c, Rect(LIST_W / 2. - 14., y, 28., 2.), 1.);
+            c.fill()?;
+        }
+    }
+    Ok(surface)
+}
+
+// The signs come from a font of their own. Without one, words have to do.
+fn key_parts(keys: &str, signs: bool) -> Vec<String> {
+    let mut rest = keys;
+    let mut before = String::new();
+    while let Some(sign) = rest
+        .chars()
+        .next()
+        .filter(|c| "⌃⌥⇧⌘".contains(*c) && rest.chars().count() > 1)
+    {
+        before.push_str(match sign {
+            _ if signs => &rest[..sign.len_utf8()],
+            '⌃' => "Ctrl+",
+            '⌥' => "Alt+",
+            '⇧' => "Shift+",
+            _ => "Super+",
+        });
+        rest = &rest[sign.len_utf8()..];
+    }
+    let key = match rest {
+        "↩" | "⌤" if !signs => "Enter",
+        "⇥" if !signs => "Tab",
+        "⌫" if !signs => "Backspace",
+        "⌦" if !signs => "Delete",
+        "⎋" if !signs => "Esc",
+        "⇞" if !signs => "PgUp",
+        "⇟" if !signs => "PgDn",
+        "↖" if !signs => "Home",
+        "↘" if !signs => "End",
+        key => key,
+    };
+    vec![before, key.into()]
+}
+
 pub const NOTICE_SIZE: (i32, i32) = (308, 84);
 
 pub fn notice(notice: &'static str) -> Result<ImageSurface> {
@@ -527,7 +797,7 @@ pub fn toolbar(bar: Bar) -> Result<ImageSurface> {
     let half = bar.half_height();
     panel(&c, Rect(-24., -half, 48., 2. * half), 24.)?;
     c.translate(0., -half + PADDING + ROW / 2.);
-    for &action in bar.actions() {
+    for action in bar.actions() {
         c.save()?;
         if action != Disconnect {
             c.set_source_rgba(1., 1., 1., 0.15);
@@ -588,6 +858,13 @@ fn icon(c: &Context, bar: Bar, action: Action) -> Result<()> {
             c.stroke()?;
             c.move_to(-9., -3.);
             c.line_to(9., -3.);
+            c.stroke()?;
+        }
+        Menu => {
+            c.new_sub_path();
+            c.arc(-1.5, -1.5, 6., 0., 2. * PI);
+            c.move_to(3., 3.);
+            c.line_to(8.5, 8.5);
             c.stroke()?;
         }
         Mute => {
@@ -651,17 +928,25 @@ fn icon(c: &Context, bar: Bar, action: Action) -> Result<()> {
 #[test]
 fn toolbar_rows() {
     let size = Size(1200, 800);
-    for app in [false, true] {
+    for (app, menu, top, rows) in [
+        (
+            false,
+            false,
+            300,
+            &[Fullscreen, Mute, KeyboardToggle, Fold, Disconnect][..],
+        ),
+        (false, true, 281, &ACTIONS[1..]),
+        (true, true, 262, ACTIONS),
+    ] {
         let bar = Bar {
             app,
+            menu,
             expanded: true,
             muted: false,
             keyboard: false,
             full: false,
             hover: None,
         };
-        let top = if app { 281 } else { 300 };
-        let rows = if app { ACTIONS } else { &ACTIONS[1..] };
         for y in 0..800 {
             let expected = if (top..=800 - top).contains(&y) {
                 let row = ((y - top - 5) / 38) as usize;
@@ -705,6 +990,56 @@ fn blocked_banner_hits_and_renders() {
     let s1 = blocked(same).unwrap();
     let s2 = blocked(other).unwrap();
     assert_eq!((s1.width(), s1.height()), (s2.width(), s2.height()));
+}
+
+#[test]
+fn commands_fit_their_window() -> Result<()> {
+    let row = |title: &str| CommandRow {
+        title: title.into(),
+        path: "檔案 › 輸出".into(),
+        keys: "⇧⌘S".into(),
+        enabled: true,
+        marked: true,
+    };
+    let mut list = Commands {
+        query: "存".into(),
+        rows: vec![row("儲存為…"), row(&"Very long ".repeat(40)), row("")],
+        ..Commands::default()
+    };
+    for size in [Size(1200, 800), Size(300, 200)] {
+        let Rect(x, y, w, h) = Commands::bounds(size);
+        assert!(x >= 0. && y >= 0. && x + w <= size.0 as f64 && y + h <= size.1 as f64);
+        let scale = w / LIST_W;
+        let at = |inside: f64| y + (LIST_EDGE + inside) * scale;
+        let middle = x + w / 2.;
+        assert_eq!(list.hit(size, middle, at(20.)), None);
+        assert_eq!(list.hit(size, middle, at(FIELD_H + 2.)), Some(0));
+        assert_eq!(
+            list.hit(size, middle, at(FIELD_H + 2.5 * LIST_ROW)),
+            Some(2)
+        );
+        assert_eq!(list.hit(size, middle, at(FIELD_H + 3.5 * LIST_ROW)), None);
+        assert!(list.contains(size, middle, at(20.)));
+        assert!(!list.contains(size, middle, at(FIELD_H + 3.5 * LIST_ROW)));
+        assert_eq!(list.hit(size, x + 1., at(FIELD_H + 2.)), None);
+        let caret = list.caret(size);
+        assert!(caret.0 > x + FIELD_LEFT * scale && caret.0 < x + w);
+    }
+    let caret = |list: &Commands| list.caret(Size(1200, 800)).0;
+    let short = caret(&list);
+    list.query = "a long search ".repeat(20);
+    assert!(caret(&list) > short && caret(&list) < 900.);
+    list.draft.text = "嘸蝦米".into();
+    for chosen in [None, Some((0, 0)), Some((1, 1)), Some((9, 9))] {
+        list.draft.chosen = chosen;
+        assert_eq!(commands(list.clone())?.width(), 2 * LIST_W as i32);
+    }
+    assert_eq!(key_parts("⌃⌥⇧⌘E", false).concat(), "Ctrl+Alt+Shift+Super+E");
+    assert_eq!(key_parts("⌥↩", false), ["Alt+", "Enter"]);
+    assert_eq!(key_parts("⇧⌘S", true), ["⇧⌘", "S"]);
+    assert_eq!(key_parts("⌘", true), ["", "⌘"]);
+    assert_eq!(key_parts("", true), ["", ""]);
+    Ok(())
 }
 
 #[test]

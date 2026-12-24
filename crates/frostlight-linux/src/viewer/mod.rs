@@ -9,6 +9,7 @@ mod display;
 mod fonts;
 mod geometry;
 mod keys;
+mod menu;
 mod metrics;
 mod offline;
 mod options;
@@ -713,6 +714,9 @@ fn render(
         if let Some(caret) = update.caret {
             change.repaint |= c.set_caret(d, caret);
         }
+        for part in update.menu {
+            change.repaint |= c.menu.add(part);
+        }
         d.update_cursor(update.cursor, c.local_cursor, o.machine.settings.cursor);
         let new_frame = update.frame.is_some();
         if let Some(frame) = update.frame {
@@ -723,7 +727,7 @@ fn render(
             change.repaint = true;
         }
         if change.repaint && frames.count > 0 {
-            d.present((!o.bench).then_some((c.bar, c.keyboard, c.blocked)))?;
+            d.present((!o.bench).then(|| c.overlays()))?;
             if new_frame {
                 if frames.count == 1 && controls::discard_pending() {
                     return Ok(());

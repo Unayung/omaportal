@@ -30,4 +30,10 @@ enum {
     RECORD_WANTED = FROST_TAG('a', 's', 'k', '2'),
     RECORD_CARET = FROST_TAG('c', 'a', 'r', '2'),
     RECORD_AWAKE = FROST_TAG('a', 'w', 'k', '2'),
+    RECORD_MENU = FROST_TAG('m', 'n', 'u', '2'),
 };
+
+// What a menu record starts with, and the state of a row in it.
+enum { MENU_BEGIN = 1, MENU_END = 2 };
+
+enum { MENU_ENABLED = 1, MENU_LEADS = 2, MENU_MARKED = 4 };

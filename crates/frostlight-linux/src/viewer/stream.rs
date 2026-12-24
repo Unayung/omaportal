@@ -2,7 +2,7 @@ pub use super::outbound::Sender;
 use super::{
     audio::Audio,
     codec::{Decoder, Frame},
-    display,
+    display, menu,
     overlay::BlockedKind,
     typing::Caret,
 };
@@ -199,6 +199,7 @@ pub struct Update {
     pub children: Vec<ChildWindow>,
     pub caret: Option<Caret>,
     pub awake: Option<bool>,
+    pub menu: Vec<menu::Part>,
     pub host: Option<Abilities>,
     pub error: Option<anyhow::Error>,
 }
@@ -271,6 +272,7 @@ impl Stream {
             && pending.blocked.is_none()
             && pending.caret.is_none()
             && pending.awake.is_none()
+            && pending.menu.is_empty()
             && pending.host.is_none()
             && pending.children.is_empty();
         set(&mut pending);
@@ -408,6 +410,10 @@ impl Stream {
                     ensure!(data.len() == 8, "Invalid caret");
                     let part = |i: usize| u16::from_be_bytes([data[2 * i], data[2 * i + 1]]);
                     self.publish(|p| p.caret = Some([0, 1, 2, 3].map(part)));
+                }
+                MENU => {
+                    let part = menu::Part::parse(&read_inline(r, h, CHUNK)?)?;
+                    self.publish(|p| p.menu.push(part));
                 }
                 AWAKE => {
                     let on = read_inline(r, h, 1)? == [1];

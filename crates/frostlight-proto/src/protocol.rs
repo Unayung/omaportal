@@ -49,7 +49,7 @@ pub const HEVC: i32 = 1;
 pub const HEVC_444: i32 = 2;
 
 /// What a host can do beyond FROST2 itself. Older hosts don't say.
-pub const ABILITIES: &str = concat!(env!("CARGO_PKG_VERSION"), " offer text hevc");
+pub const ABILITIES: &str = concat!(env!("CARGO_PKG_VERSION"), " offer text hevc menu");
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Abilities {
@@ -63,6 +63,8 @@ impl Abilities {
     pub const TEXT: &str = "text";
     /// Command::Picture.
     pub const HEVC: &str = "hevc";
+    /// Command::Menu.
+    pub const MENU: &str = "menu";
 
     pub fn parse(text: &str) -> Self {
         let mut words = text.split_ascii_whitespace().map(str::to_owned);
@@ -150,6 +152,9 @@ pub enum Command {
     /// How to compress the picture. Only for a host with that ability. Without
     /// it, H.264 stops at 9.4 megapixels.
     Picture(i32),
+    /// Ask for the app's menus, or choose the row with this number. Only for a
+    /// host with that ability.
+    Menu(i32),
     Move(i32, i32, i32),
     Button(i32, bool, i32, i32),
     Wheel(i32, i32, i32),
@@ -174,6 +179,7 @@ impl fmt::Display for Command {
             }
             Caret => write!(f, "L"),
             Picture(codec) => write!(f, "E {codec}"),
+            Menu(row) => write!(f, "N {row}"),
             Move(x, y, m) => write!(f, "M {x} {y} 0 {m}"),
             Button(b, d, n, m) => write!(f, "B {b} {} {n} {m}", d as u8),
             Wheel(x, y, m) => write!(f, "W {x} {y} 0 {m}"),
@@ -212,6 +218,11 @@ impl std::str::FromStr for Command {
                 let codec = number()?;
                 ensure!((H264..=HEVC_444).contains(&codec));
                 Picture(codec)
+            }
+            Some("N") => {
+                let row = number()?;
+                ensure!(row >= 0);
+                Menu(row)
             }
             Some("D") => DragOut,
             Some("F") => Focus,
@@ -280,7 +291,12 @@ mod tests {
     #[test]
     fn abilities() {
         let able = Abilities::parse(ABILITIES);
-        for word in [Abilities::OFFER, Abilities::TEXT, Abilities::HEVC] {
+        for word in [
+            Abilities::OFFER,
+            Abilities::TEXT,
+            Abilities::HEVC,
+            Abilities::MENU,
+        ] {
             assert!(able.has(word));
         }
         assert_eq!(able.version, env!("CARGO_PKG_VERSION"));
@@ -333,6 +349,8 @@ mod tests {
             Text(Typed::new("中 文").unwrap()),
             Caret,
             Picture(HEVC_444),
+            Menu(0),
+            Menu(2999),
             Move(0, 65535, SHIFT),
             Button(2, false, 1, CONTROL),
             Wheel(-2, 5, OPTION),
@@ -355,6 +373,9 @@ mod tests {
             "E 3",
             "E -1",
             "E 1 1",
+            "N",
+            "N -1",
+            "N 1 1",
             "T",
             "T e",
             "T e4b8",
