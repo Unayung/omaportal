@@ -32,7 +32,7 @@
                     fputc('0' + i, f);
                     fflush(f);
                     // Pausing for longer than files that stopped growing get.
-                    usleep(self.quiet ? 100000 : 250000);
+                    usleep(250000);
                 }
                 fclose(f);
             };

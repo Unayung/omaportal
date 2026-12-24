@@ -1,4 +1,5 @@
 #import "Host.h"
+#include <libproc.h>
 #include <stdatomic.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -189,9 +190,17 @@ static bool keepPromises(NSPasteboard *pb, NSURL *folder) {
     return kept;
 }
 
-// Coordinated reading waits for an app that says when it is done. For others,
-// files that stopped growing have to do. Patience is counted from the last
-// sign of life.
+static bool inUse(NSArray<NSURL *> *files) {
+    pid_t pid;
+    for (NSURL *file in files)
+        if (proc_listpidspath(PROC_ALL_PIDS, 0, file.fileSystemRepresentation, 0, &pid, sizeof pid) > 0)
+            return true;
+    return false;
+}
+
+// Coordinated reading waits for an app that says when it is done. Others are
+// done once the files stopped growing and nobody has them open. Patience is
+// counted from the last sign of life.
 static NSArray<NSURL *> *awaitFiles(NSURL *folder, NSUInteger count, double patience) {
     NSFileManager *fm = NSFileManager.defaultManager;
     NSDate *news = NSDate.date;
@@ -214,7 +223,7 @@ static NSArray<NSURL *> *awaitFiles(NSURL *folder, NSUInteger count, double pati
                                 }];
         if (files.count != known || size != before)
             news = NSDate.date;
-        else if (files.count >= count)
+        else if (files.count >= count && !inUse(files))
             return files;
         before = size;
         usleep(150000);
