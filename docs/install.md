@@ -1,40 +1,10 @@
 # Install Frostlight
 
-Use matching, trusted source on both computers. This is a source alpha.
-The local packages below are for testing. Binary redistribution and the
-dependency license review are pending. A checksum detects corruption only
-when compared with a value you trust independently.
-
-## Mac mini
-
-Use macOS 15 or newer with a signed-in desktop, Xcode Command Line Tools,
-Rust and Cargo 1.99+, Python 3 and Opus. From the source root, run
-
-```sh
-brew install opus
-./build.sh
-open -n "$HOME/Applications/frostlight.app"
-```
-
-For a custom static Opus build, set `OPUS_PREFIX` to its prefix containing
-`include/opus` and `lib/libopus.a`. The script tests and verifies the bundle,
-uses an available Apple Development identity or signs ad hoc, and keeps
-older app paths working. Set `FROSTLIGHT_SIGN=-` to force local ad hoc
-signing. Reuse the same identity on upgrades to help preserve permissions.
-
-1. Allow **Screen & System Audio Recording** for Frostlight. For keyboard
-   and pointer control also allow **Accessibility**. Reopen the app after
-   changing permissions.
-2. In **System Settings → General → Sharing**, enable **Remote Login**
-   for the signed-in account only. This grants shell access to that account.
-   Use a trusted LAN or private VPN. Keep SSH off the public internet.
-3. Note the displayed account and hostname. In Terminal on the Mac, run
-   `./scripts/dev/connect fingerprint` from the source root, or
-   `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. Save the displayed
-   ED25519 fingerprint for the first SSH connection.
-4. Close setup and keep the Mac awake and signed in. For first use, leave it
-   unlocked. Both computers share the Mac's screen, input focus and clipboard.
-   Use a test document without sensitive content.
+You need the source on Linux only. From there, `frostlight setup` connects a
+Mac and installs the matching app on it. This is a source alpha. The local
+packages below are for testing. Binary redistribution and the dependency
+license review are pending. A checksum detects corruption only when compared
+with a value you trust independently.
 
 ## Linux Wayland
 
@@ -142,7 +112,188 @@ connections use direct SSH. For connection reuse, `frostlight manager serve`
 runs in the foreground with a private `XDG_RUNTIME_DIR`. The optional tray
 needs PyGObject, Gio, a session bus and a compatible panel.
 
-## Verify SSH and open an app
+## Connect a Mac
+
+Use macOS 15 or newer with a signed-in desktop. In **System Settings →
+General → Sharing**, enable **Remote Login** for the signed-in account only.
+This grants shell access to that account. Use a trusted LAN or private VPN.
+Keep SSH off the public internet. Then run on Linux
+
+```sh
+frostlight setup sam@studio.local
+```
+
+Use the account and name of your Mac, or an SSH alias. A custom port or key
+belongs in `~/.ssh/config`. The command goes step by step and skips what is
+done already, so you can stop it at any time and run it again.
+
+1. It waits until the Mac answers and says what is in the way.
+2. At the first connection it has you compare the Mac's fingerprint. Stop on a
+   mismatch. It never accepts a changed key.
+3. If the Mac doesn't know this computer yet, it uses your SSH key or creates
+   one, and hands the public half to the Mac with `ssh-copy-id`.
+4. It sends the source of the installed version to the Mac and builds the app
+   there, in `~/Library/Caches/frostlight`. This needs Xcode Command Line Tools
+   (`xcode-select --install`), Rust and Opus. If the last two are missing, it
+   offers to install them with Homebrew. If one of your other Macs with the
+   same processor has everything, that one builds the app.
+5. It replaces `~/Applications/frostlight.app`, or leaves the old one untouched
+   if the new one doesn't work.
+6. It opens setup on the Mac and waits until you have allowed **Screen & System
+   Audio Recording** and **Accessibility** there. Leave out the second one if
+   you only want to watch, and stop the command with Ctrl+C.
+7. It saves the Mac for the launcher.
+
+A log is in `~/.cache/frostlight/setup.log`. Both computers share the Mac's
+screen, input focus and clipboard. For first use, take a test document without
+sensitive content and leave the Mac unlocked.
+
+### Update
+
+```sh
+frostlight update
+```
+
+This gets the newest source if `install-linux` ran in a Git checkout with an
+upstream branch and without changes of your own that are in the way. It installs
+it on this computer, then on every saved Mac. `frostlight update --machine
+studio` takes only that Mac along. Open mirrors reconnect by themselves.
+
+A mirror notifies you when the Mac's version is older or newer, once per
+version. The launcher shows **Update…** until both match. Until then,
+Frostlight uses what both versions know.
+
+### Who signs the app
+
+macOS ties permissions to the app's signature. An installed app keeps its
+signer: your Apple Development identity if it had one, else a key made for this
+purpose on the Mac. It is in `~/Library/Application Support/Frostlight`, can
+sign code only, and no other Mac trusts it. With either one, permissions
+survive updates. The first update of an app that was signed ad hoc has to ask
+for them once more. If an identity needs the login keychain, macOS refuses to
+use it over SSH while that keychain is locked. Then run `./build.sh` on the Mac.
+
+## When a Mac can't be reached
+
+A mirror opens its window after half a second even if the Mac hasn't
+answered yet. If something is wrong, the window names it. The launcher and
+the tray use the same words.
+
+| It says | What helps |
+| --- | --- |
+| This computer is offline | A network connection |
+| Can’t find studio | Check the name. A `.local` name needs multicast DNS and the same network |
+| studio doesn’t answer | Wake the Mac, check the network or VPN |
+| studio refuses connections | Turn on **Remote Login** on the Mac |
+| studio doesn’t accept this computer’s key | **Set up…** runs `frostlight setup studio` |
+| studio hasn’t been confirmed yet | **Set up…** has you compare the fingerprint |
+| studio has a different key than before | Expected after reinstalling macOS. Verify the new fingerprint on the Mac first |
+| Frostlight isn’t installed on studio | **Install…** does that |
+| Frostlight on studio doesn’t match this version | **Update…** runs `frostlight update` |
+| Frostlight can’t see the screen of studio | Allow **Screen & System Audio Recording** on the Mac. **Set up…** opens the right window there |
+| studio is locked | Unlock it there, or [from here](#remote-unlock-optional) |
+| The display of studio is asleep | Wake the Mac |
+| This window is gone | **Open again** opens the app's window anew |
+
+A lost connection only freezes the picture for the first moments. After that,
+the last picture stays, dimmed, until the Mac is back. No click or key reaches
+the Mac while a message is up. The buttons open a terminal with
+`xdg-terminal-exec`. Without it, the message shows the command.
+
+## Remote unlock (optional)
+
+Frostlight includes a clean-room remote unlock helper (`frostlight unlock`)
+that authenticates to macOS's built-in **Screen Sharing** service over an SSH
+tunnel (`-W 127.0.0.1:5900`), creates a HiDPI virtual display sized to your
+Linux monitor, unlocks your Mac login session, and keeps the encrypted Screen
+Sharing control channel open while unlocked.
+
+Because macOS accepts pointer events from Apple Screen Sharing on system
+security prompts, Desktop mode automatically forwards clicks and drags through
+that channel (`$XDG_RUNTIME_DIR/frostlight/unlock-<machine-id>.sock`) whenever
+`frostlight unlock` is running—allowing you to approve or dismiss macOS TCC and
+Gatekeeper dialogs remotely.
+
+1. **On the Mac:** In **System Settings → General → Sharing**, enable
+   **Screen Sharing** for your account only.
+2. **On Linux:** Ensure `systemd --user` and Python GTK 3 bindings
+   (`python3-gi` + `gir1.2-gtk-3.0` on Debian/Ubuntu, `python3-gobject` + `gtk3`
+   on Fedora, `python-gobject` + `gtk3` on Arch) are installed for
+   `frostlight-password`.
+3. **Configure the unlock hook:** In `~/.config/frostlight/machines.json`, add
+   `unlock_command` under your machine's `settings` block (replacing `studio`
+   with your SSH alias or `id:<machine-id>`):
+
+```json
+"unlock_command": ["frostlight", "unlock", "--machine", "studio", "ensure"]
+```
+
+4. **Use it:**
+   - Opening a desktop or app stream while the Mac is locked prompts for your
+     Mac login password and unlocks automatically.
+   - Check status with `frostlight unlock --machine studio status`.
+   - Lock the Mac and tear down the virtual display with
+     `frostlight unlock --machine studio stop`.
+   - Override virtual display resolution with `FROSTLIGHT_UNLOCK_SIZE=WxH`, or
+     disable Screen Sharing click forwarding with `FROSTLIGHT_UNLOCK_INPUT=0`.
+
+## Upgrade, roll back or uninstall
+
+`frostlight update` upgrades [both ends](#update). To roll back, check out the
+previous source and run `./install-linux`, then `frostlight update --macs`.
+Settings stay as they are. Back up the Frostlight config and data directories
+first if they matter to you. By hand, use the same install commands as for the
+first time, and `frostlight manager stop` after streams have ended.
+
+- On Linux run `./install-linux --uninstall` from source or the extracted
+  package with the same HOME and XDG paths. The installer checks its
+  `~/.local/lib/frostlight/.install.json` receipt. It skips changed files,
+  leaves settings, icons, pins, SSH keys and aliases in SSH config intact,
+  and never recursively removes user directories. Unpin apps before removal
+  if desired. If an upgrade reports a collision, inspect and move your edited
+  file to a safe backup, then retry.
+- On the Mac close setup, disconnect clients and let any idle host exit.
+  Move only the installed `~/Applications/frostlight.app` to Trash. Review
+  privacy grants and Remote Login manually. Keep any access still needed for
+  other work.
+
+## Do it by hand
+
+Everything `frostlight setup` does also works step by step. Use matching,
+trusted source on both computers.
+
+### Build the Mac app
+
+Use macOS 15 or newer with a signed-in desktop, Xcode Command Line Tools,
+Rust and Cargo 1.99+, Python 3 and Opus. From the source root on the Mac, run
+
+```sh
+brew install opus
+./build.sh
+open -n "$HOME/Applications/frostlight.app"
+```
+
+For a custom static Opus build, set `OPUS_PREFIX` to its prefix containing
+`include/opus` and `lib/libopus.a`. The script tests and verifies the bundle,
+[signs it](#who-signs-the-app) and replaces the installed app. Set
+`FROSTLIGHT_SIGN` to a signing identity to use that one, or to `-` for ad hoc
+signing, which loses the permissions at every upgrade.
+
+1. Allow **Screen & System Audio Recording** for Frostlight. For keyboard
+   and pointer control also allow **Accessibility**. Reopen the app after
+   changing permissions.
+2. In **System Settings → General → Sharing**, enable **Remote Login**
+   for the signed-in account only. This grants shell access to that account.
+   Use a trusted LAN or private VPN. Keep SSH off the public internet.
+3. Note the displayed account and hostname. In Terminal on the Mac, run
+   `./scripts/dev/connect fingerprint` from the source root, or
+   `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. Save the displayed
+   ED25519 fingerprint for the first SSH connection.
+4. Close setup and keep the Mac awake and signed in. For first use, leave it
+   unlocked. Both computers share the Mac's screen, input focus and clipboard.
+   Use a test document without sensitive content.
+
+### Verify SSH and open an app
 
 With a working, verified SSH alias, skip key creation and use that alias
 in place of `studio`. Otherwise, create a dedicated key on Linux only if the
@@ -212,91 +363,6 @@ FROSTLIGHT_LAUNCHER=sdl frostlight --machine studio launcher
 ```
 
 **Ctrl+Shift+Esc** disconnects and leaves the Mac app open.
-
-## When a Mac can't be reached
-
-A mirror opens its window after half a second even if the Mac hasn't
-answered yet. If something is wrong, the window names it. The launcher and
-the tray use the same words.
-
-| It says | What helps |
-| --- | --- |
-| This computer is offline | A network connection |
-| Can’t find studio | Check the name. A `.local` name needs multicast DNS and the same network |
-| studio doesn’t answer | Wake the Mac, check the network or VPN |
-| studio refuses connections | Turn on **Remote Login** on the Mac |
-| studio doesn’t accept this computer’s key | **Open terminal** runs `ssh-copy-id` |
-| studio hasn’t been confirmed yet | **Open terminal** connects once, so that you can compare the fingerprint |
-| studio has a different key than before | Expected after reinstalling macOS. Verify the new fingerprint on the Mac first |
-| Frostlight isn’t installed on studio | Install the Mac app for the SSH account |
-| Frostlight on studio doesn’t match this version | Update both computers |
-| Frostlight can’t see the screen of studio | Allow **Screen & System Audio Recording** in Frostlight on the Mac |
-| studio is locked | Unlock it there, or [from here](#remote-unlock-optional) |
-| The display of studio is asleep | Wake the Mac |
-| This window is gone | **Open again** opens the app's window anew |
-
-A lost connection only freezes the picture for the first moments. After that,
-the last picture stays, dimmed, until the Mac is back. No click or key reaches
-the Mac while a message is up. **Open terminal** needs `xdg-terminal-exec`.
-Without it, the message shows the command.
-
-## Remote unlock (optional)
-
-Frostlight includes a clean-room remote unlock helper (`frostlight unlock`)
-that authenticates to macOS's built-in **Screen Sharing** service over an SSH
-tunnel (`-W 127.0.0.1:5900`), creates a HiDPI virtual display sized to your
-Linux monitor, unlocks your Mac login session, and keeps the encrypted Screen
-Sharing control channel open while unlocked.
-
-Because macOS accepts pointer events from Apple Screen Sharing on system
-security prompts, Desktop mode automatically forwards clicks and drags through
-that channel (`$XDG_RUNTIME_DIR/frostlight/unlock-<machine-id>.sock`) whenever
-`frostlight unlock` is running—allowing you to approve or dismiss macOS TCC and
-Gatekeeper dialogs remotely.
-
-1. **On the Mac:** In **System Settings → General → Sharing**, enable
-   **Screen Sharing** for your account only.
-2. **On Linux:** Ensure `systemd --user` and Python GTK 3 bindings
-   (`python3-gi` + `gir1.2-gtk-3.0` on Debian/Ubuntu, `python3-gobject` + `gtk3`
-   on Fedora, `python-gobject` + `gtk3` on Arch) are installed for
-   `frostlight-password`.
-3. **Configure the unlock hook:** In `~/.config/frostlight/machines.json`, add
-   `unlock_command` under your machine's `settings` block (replacing `studio`
-   with your SSH alias or `id:<machine-id>`):
-
-```json
-"unlock_command": ["frostlight", "unlock", "--machine", "studio", "ensure"]
-```
-
-4. **Use it:**
-   - Opening a desktop or app stream while the Mac is locked prompts for your
-     Mac login password and unlocks automatically.
-   - Check status with `frostlight unlock --machine studio status`.
-   - Lock the Mac and tear down the virtual display with
-     `frostlight unlock --machine studio stop`.
-   - Override virtual display resolution with `FROSTLIGHT_UNLOCK_SIZE=WxH`, or
-     disable Screen Sharing click forwarding with `FROSTLIGHT_UNLOCK_INPUT=0`.
-
-## Upgrade, roll back or uninstall
-
-Close viewers and the launcher first. If the connection manager is running,
-use `frostlight manager stop` after streams end. Back up the Frostlight
-config and data directories and keep the previous matching source or local
-packages. Upgrade both ends with the same install commands. Re-run the
-diagnostic. To roll back, reinstall the previous pair and restore your
-backup if needed.
-
-- On Linux run `./install-linux --uninstall` from source or the extracted
-  package with the same HOME and XDG paths. The installer checks its
-  `~/.local/lib/frostlight/.install.json` receipt. It skips changed files,
-  leaves settings, icons, pins, SSH keys and aliases in SSH config intact,
-  and never recursively removes user directories. Unpin apps before removal
-  if desired. If an upgrade reports a collision, inspect and move your edited
-  file to a safe backup, then retry.
-- On the Mac close setup, disconnect clients and let any idle host exit.
-  Move only the installed `~/Applications/frostlight.app` to Trash. Review
-  privacy grants and Remote Login manually. Keep any access still needed for
-  other work.
 
 ## Build and check local packages
 

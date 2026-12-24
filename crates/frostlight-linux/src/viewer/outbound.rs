@@ -265,8 +265,9 @@ impl Sender {
         }
     }
     pub fn able(&self, host: &Abilities) {
-        self.state.takes_offers.store(host.offer, Ordering::Relaxed);
-        self.state.takes_text.store(host.text, Ordering::Relaxed);
+        let able = |flag: &AtomicBool, word| flag.store(host.has(word), Ordering::Relaxed);
+        able(&self.state.takes_offers, Abilities::OFFER);
+        able(&self.state.takes_text, Abilities::TEXT);
     }
     pub fn takes_text(&self) -> bool {
         self.state.takes_text.load(Ordering::Relaxed)

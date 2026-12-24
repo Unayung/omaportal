@@ -1,0 +1,453 @@
+#!/usr/bin/env python3
+"""Connect a Mac to this computer, or bring both to the same version."""
+import argparse
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import threading
+import time
+
+LIB = Path(__file__).resolve().parent
+TREE = LIB.parent if (LIB.parent / "scripts/alpha-source").is_file() else None
+FROSTLIGHT = Path.home() / ".local/bin/frostlight"
+OPTIONS = ["-S", "none", *("-o" + option for option in (
+    "ControlMaster=no", "ForwardAgent=no", "ForwardX11=no", "ClearAllForwardings=yes",
+    "PermitLocalCommand=no", "ConnectTimeout=8", "ServerAliveInterval=15"))]
+QUIET = ["-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes"]
+# In this order. A changed key also fails the verification.
+SIGNS = (
+    ("changed", ("IDENTIFICATION HAS CHANGED",)),
+    ("unverified", ("Host key verification failed", "host key is known for")),
+    ("offline", ("Network is unreachable", "Temporary failure in name")),
+    ("unknown", ("Could not resolve hostname",)),
+    ("refused", ("Connection refused",)),
+    ("rejected", ("Permission denied (", "Too many authentication failures")),
+    ("silent", ("timed out", "No route to host", "not responding")),
+)
+# Things that change without another word from here.
+WAITING = {
+    "offline": "This computer is offline. Connect it to the Mac's network.",
+    "unknown": "No computer has this name here. Turn the Mac on, or stop with Ctrl+C and check the name.",
+    "refused": "The Mac refuses connections. On the Mac, open System Settings → General → Sharing "
+               "and turn on Remote Login, for your account only.",
+    "silent": "The Mac doesn't answer. Wake it and check that both computers are in the same network.",
+}
+MINIMUM_RUST = (1, 99)
+
+
+class Problem(Exception):
+    pass
+
+
+def say(text):
+    print(text, flush=True)
+
+
+def agree(question):
+    """A question without an answer means no, for example in a script."""
+    try:
+        return input(f"{question} [Y/n] ").strip().lower() in ("", "y", "yes")
+    except EOFError:
+        print()
+        return False
+
+
+class Progress:
+    """The last line of a long story. The whole story goes to a log."""
+
+    def __init__(self, label):
+        self.label = label
+        folder = Path(os.getenv("XDG_CACHE_HOME") or Path.home() / ".cache") / "frostlight"
+        folder.mkdir(parents=True, exist_ok=True)
+        self.path = folder / "setup.log"
+        self.log = self.path.open("a", encoding="utf-8")
+        self.lines = []
+        self.live = sys.stdout.isatty()
+        if not self.live:
+            say(f"{label}…")
+
+    def line(self, text):
+        text = text.strip()
+        self.log.write(text + "\n")
+        if text:
+            self.lines.append(text)
+        if self.live and text.isprintable():
+            width = max(20, shutil.get_terminal_size().columns - 1)
+            print(f"\r\033[K{f'{self.label}: {text}'[:width]}", end="", flush=True)
+
+    def follow(self, stream):
+        for line in stream:
+            self.line(line.decode(errors="replace"))
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, error, trace):
+        if self.live:
+            print("\r\033[K", end="", flush=True)
+        self.log.close()
+
+
+class Source:
+    """The exact source of the installed programs, for the Mac's half of them."""
+
+    def __init__(self):
+        archive = LIB / "source.tar.gz"
+        if TREE:
+            with tempfile.TemporaryDirectory() as folder:
+                archive = Path(folder) / "source.tar.gz"
+                subprocess.run([TREE / "scripts/alpha-source", "archive", archive], check=True,
+                               stdout=subprocess.DEVNULL)
+                self.archive = archive.read_bytes()
+        elif archive.is_file():
+            self.archive = archive.read_bytes()
+        else:
+            raise Problem("The installed files are incomplete. Install Frostlight on this computer again.")
+        with tarfile.open(fileobj=io.BytesIO(self.archive)) as tar:
+            self.steps = tar.extractfile("packaging/mac-setup").read().decode()
+            manifest = tar.extractfile("Cargo.toml").read().decode()
+            self.id = identify(tar)
+        self.version = re.search(r'^version = "([^"]+)"$', manifest, re.M)[1]
+
+
+def identify(tar):
+    """Names the content, however it is packed."""
+    total = hashlib.sha256()
+    for member in sorted(tar.getmembers(), key=lambda m: m.name):
+        content = hashlib.sha256(tar.extractfile(member).read()).hexdigest()
+        total.update(f"{content} {member.mode & 0o100:o} {member.name}\n".encode())
+    return total.hexdigest()
+
+
+class Mac:
+    def __init__(self, host, source):
+        self.host = host
+        self.name = host.rpartition("@")[2]
+        self.source = source
+
+    def run(self, step, *args, data=b"", progress=None, env=()):
+        """Sends a step to the Mac's bash. The data that follows belongs to it."""
+        words = " ".join(shlex.quote(word) for word in (step, *args))
+        exports = "".join(f"export {key}={shlex.quote(value)}\n" for key, value in env)
+        script = f"{exports}frostlight_step() {{\n{self.source.steps}\n}}\nfrostlight_step {words}; exit\n"
+        command = ["ssh", *OPTIONS, *QUIET, "--", self.host, "/bin/bash -s"]
+        with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE) as ssh:
+            lines = progress.lines if progress else []
+            follow = progress.follow if progress else (
+                lambda stream: lines.extend(line.decode(errors="replace").strip() for line in stream))
+            listener = threading.Thread(target=follow, args=(ssh.stderr,), daemon=True)
+            listener.start()
+
+            def talk():
+                try:
+                    ssh.stdin.write(script.encode() + data)
+                    ssh.stdin.close()
+                except BrokenPipeError:
+                    pass  # It says why on standard error.
+
+            talker = threading.Thread(target=talk, daemon=True)
+            talker.start()
+            output = ssh.stdout.read()
+            code = ssh.wait()
+            listener.join()
+            talker.join()
+        if code:
+            raise Problem("\n".join(line for line in lines[-12:] if line) or f"It stopped with code {code}.")
+        return output
+
+    def facts(self, step, **options):
+        text = self.run(step, **options).decode(errors="replace")
+        return dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
+
+    def probe(self):
+        self.known = known = self.facts("probe")
+        if known.get("system") != "Darwin":
+            raise Problem(f"{self.name} isn't a Mac.")
+        return self
+
+    def missing(self):
+        """What it lacks to build an app."""
+        rust = tuple(int(n) for n in re.findall(r"\d+", self.known.get("cargo", ""))[:2])
+        return [name for name, there in (
+            ("clang", self.known.get("clang")), ("rust", rust >= MINIMUM_RUST), ("opus", self.known.get("opus")),
+        ) if not there]
+
+    def current(self):
+        return self.known.get("source") == self.source.id
+
+    def status(self):
+        words = self.run("status").decode(errors="replace").split()
+        return dict(word.split("=", 1) for word in words if "=" in word)
+
+
+def reach(host):
+    result = subprocess.run(["ssh", *OPTIONS, *QUIET, "--", host, "true"], stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    error = result.stderr.decode(errors="replace")
+    if not result.returncode:
+        return "ready", ""
+    for state, texts in SIGNS:
+        if any(text in error for text in texts):
+            return state, error
+    return "failed", error
+
+
+def confirm(host):
+    say("\nThis is the first connection to this Mac, so check that it is yours. On the Mac, open\n"
+        "Terminal and run\n\n"
+        "    ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub\n\n"
+        "Answer yes below only if the Mac shows the same SHA256 code.\n")
+    # Without a way to sign in, this ends right after the question.
+    subprocess.run(["ssh", *OPTIONS, "-T", "-oStrictHostKeyChecking=ask", "-oHostKeyAlgorithms=ssh-ed25519",
+                    "-oPreferredAuthentications=none", "--", host, "true"], stderr=None)
+    if reach(host)[0] == "unverified":
+        raise Problem("Stopped, because you didn't confirm the Mac's key.")
+
+
+def authorize(host):
+    config = subprocess.run(["ssh", "-G", "--", host], stdin=subprocess.DEVNULL, capture_output=True).stdout
+    paths = [Path(line.split(" ", 1)[1]).expanduser() for line in config.decode(errors="replace").splitlines()
+             if line.startswith("identityfile ")]
+    key = next((path for path in paths if Path(f"{path}.pub").is_file()), None)
+    if not key:
+        key = paths[0] if len(paths) == 1 else Path.home() / ".ssh/id_ed25519"
+        say(f"\nThis computer needs a key of its own. Creating {key}. A passphrase is optional.")
+        key.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-f", key], check=True)
+    locked = subprocess.run(["ssh-keygen", "-y", "-P", "", "-f", key], stdin=subprocess.DEVNULL,
+                            capture_output=True).returncode
+    public = Path(f"{key}.pub").read_text().split()[1]
+    if locked and public not in subprocess.run(["ssh-add", "-L"], capture_output=True).stdout.decode():
+        say(f"\n{key} has a passphrase. Unlock it for this session:")
+        subprocess.run(["ssh-add", key])
+        if reach(host)[0] == "ready":
+            return
+    say("\nNow the Mac has to accept this computer. Type your password for the Mac once:")
+    subprocess.run(["ssh-copy-id", "-i", f"{key}.pub", host], stdout=subprocess.DEVNULL)
+
+
+def connect(host):
+    """Ends when this computer can sign in without a question."""
+    told, tries = None, 0
+    while True:
+        state, error = reach(host)
+        if state == "ready":
+            return
+        if state == "changed":
+            raise Problem(error.strip() + "\n\nThe Mac has another key than before. That is expected after macOS was "
+                          "installed again.\nOtherwise, another computer may pose as your Mac.")
+        if state in WAITING:
+            if told != state:
+                say(WAITING[state] + "\nThis goes on by itself after that.")
+                told = state
+            time.sleep(2)
+        elif state == "unverified":
+            confirm(host)
+        elif state == "rejected" and tries < 3:
+            tries += 1
+            authorize(host)
+        else:
+            raise Problem(error.strip().splitlines()[-1] if error.strip() else "The connection failed.")
+
+
+def get_tools(mac):
+    missing = mac.missing()
+    if "clang" in missing:
+        raise Problem(f"{mac.name} needs Apple's command line tools to build its app. On the Mac, run "
+                      "xcode-select --install in Terminal, then repeat this.")
+    if missing:
+        if not mac.known.get("brew"):
+            raise Problem(f"{mac.name} needs Rust and Opus to build its app. Install Homebrew from brew.sh on the "
+                          "Mac, then repeat this.")
+        if not agree(f"{mac.name} needs Rust and Opus to build its app. Install them there with Homebrew?"):
+            raise Problem("Nothing was installed.")
+        with Progress(f"{mac.name}: installing Rust and Opus") as progress:
+            mac.run("tools", progress=progress)
+        mac.probe()
+        if mac.missing():
+            raise Problem(f"Homebrew on {mac.name} has no recent enough Rust yet. Run brew update there.")
+
+
+def build(mac, sign):
+    with Progress(f"{mac.name}: building its app") as progress:
+        mac.run("unpack", data=mac.source.archive, progress=progress)
+        mac.run("build", mac.source.id, sign, progress=progress)
+    return mac.run("fetch")
+
+
+def install(mac, others=()):
+    """Puts the matching app on the Mac, built there if possible."""
+    if mac.current():
+        say(f"{mac.name}: already has this version.")
+        return
+    signer = mac.known.get("signer", "")
+    # Another Mac's app only fits the same processor.
+    builder = next((m for m in (mac, *others) if not m.missing() and m.known["arch"] == mac.known["arch"]), None)
+    if not builder:
+        get_tools(mac)
+        builder = mac
+    apple = "anchor apple" in signer and builder is mac
+    app = build(builder, "" if apple else "local")
+    try:
+        result = mac.facts("install", data=app)
+    except Problem as problem:
+        if "another signer" not in str(problem):
+            raise
+        if not agree(f"{mac.name}: macOS will ask for Frostlight's permissions again. Continue?"):
+            raise Problem("Kept the installed version.") from None
+        result = mac.facts("install", data=app, env=[("FROSTLIGHT_NEW_SIGNER", "1")])
+    say(f"{mac.name}: installed version {mac.source.version}.")
+    return result
+
+
+def allow(mac):
+    """Waits until macOS lets Frostlight do its work."""
+    wanted = {"capture": "Screen & System Audio Recording", "AX": "Accessibility"}
+    given = mac.status()
+    if all(given.get(key) == "1" for key in wanted):
+        return
+    mac.run("permissions")
+    names = " and ".join(name for key, name in wanted.items() if given.get(key) != "1")
+    say(f"\nOn the Mac, allow {names} in the window that just opened there.\n"
+        "Waiting for that. Ctrl+C stops waiting. You can allow it any time later.")
+    try:
+        while any(given.get(key) != "1" for key in wanted):
+            time.sleep(3)
+            now = mac.status()
+            for key, name in wanted.items():
+                if now.get(key) == "1" != given.get(key):
+                    say(f"{name} is allowed.")
+            given = now
+    except KeyboardInterrupt:
+        print()
+
+
+def machines():
+    folder = Path(os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config")
+    try:
+        return json.loads((folder / "frostlight/machines.json").read_text())["machines"]
+    except (OSError, ValueError, KeyError):
+        return []
+
+
+def setup(args, source):
+    host = args.host
+    while not host:
+        host = input("Which Mac? Its name or address, for example sam@studio.local: ").strip()
+    if not re.fullmatch(r"([A-Za-z0-9_][A-Za-z0-9_.-]{0,63}@)?[A-Za-z0-9_][A-Za-z0-9_.-]{0,252}", host):
+        raise Problem("Expected a name like sam@studio.local. Ports and keys belong in ~/.ssh/config.")
+    connect(host)
+    say(f"Connected to {host}.")
+    mac = Mac(host, source).probe()
+    others = [other for other in reachable(source) if other.host != host] if mac.missing() else []
+    install(mac, others)
+    allow(mac)
+    if not any(machine["host"] == host for machine in machines()):
+        subprocess.run([LIB / "frostlight-launcher", "--add-machine", host], check=True, stdout=subprocess.DEVNULL)
+    say(f"\n{mac.name} is ready. Open its apps with frostlight launcher.")
+
+
+def reachable(source, hosts=None):
+    found = []
+    for host in hosts or [machine["host"] for machine in machines()]:
+        state, _ = reach(host)
+        if state == "ready":
+            try:
+                found.append(Mac(host, source).probe())
+            except Problem as problem:
+                say(f"{host}: {problem}")
+        elif hosts is not None:
+            say(f"{host}: " + WAITING.get(state, "This computer can't sign in. Run frostlight setup " + host))
+    return found
+
+
+def update_here():
+    """Installs the newest source, then goes on with the new version of this program."""
+    note = LIB / "checkout"
+    checkout = Path(note.read_text().strip()) if note.is_file() and note.read_text().strip() else None
+    if TREE or not checkout or not (checkout / "install-linux").is_file():
+        return
+    git = ["git", "-C", checkout]
+    upstream = subprocess.run([*git, "rev-parse", "--abbrev-ref", "@{upstream}"], capture_output=True)
+    if not upstream.returncode:
+        say(f"This computer: looking for a newer version of {checkout}")
+        if subprocess.run([*git, "pull", "--ff-only", "--quiet"]).returncode:
+            say("This computer: could not get it. Using the source as it is.")
+    with tempfile.TemporaryDirectory() as folder:
+        archive = Path(folder) / "source.tar.gz"
+        subprocess.run([checkout / "scripts/alpha-source", "archive", archive], check=True, stdout=subprocess.DEVNULL)
+        with tarfile.open(archive) as new, tarfile.open(LIB / "source.tar.gz") as old:
+            same = identify(new) == identify(old)
+    if same:
+        say("This computer: already has this version.")
+        return
+    with Progress("This computer: building and testing") as progress:
+        with subprocess.Popen([checkout / "install-linux"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT) as installer:
+            progress.follow(installer.stdout)
+        if installer.returncode:
+            raise Problem("\n".join(progress.lines[-12:]) + f"\n\nThis computer: not updated. See {progress.path}")
+    say("This computer: updated.")
+    # Running mirrors reconnect by themselves. The next request starts the new manager.
+    subprocess.run([FROSTLIGHT, "manager", "stop"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    os.execv(sys.executable, [sys.executable, str(LIB / "frostlight-setup"), *sys.argv[1:], "--macs"])
+
+
+def update(args):
+    if not args.macs:
+        update_here()
+    source = Source()
+    saved = machines()
+    hosts = [m["host"] for m in saved if args.machine in (None, m["host"], "id:" + m["id"])]
+    if args.machine and not hosts:
+        raise Problem("This Mac isn't saved. Run frostlight setup with its name first.")
+    if not hosts:
+        say("No Mac to update. Run frostlight setup to add one.")
+        return
+    found = reachable(source, hosts)
+    failed = len(found) < len(hosts)
+    for mac in found:
+        try:
+            if install(mac, [other for other in found if other is not mac]):
+                allow(mac)
+        except Problem as problem:
+            say(f"{mac.name}: {problem}")
+            failed = True
+    if failed:
+        sys.exit(1)
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="frostlight", description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    first = commands.add_parser("setup", help="connect a Mac, from the first SSH connection to its permissions")
+    first.add_argument("host", nargs="?", metavar="USER@MAC")
+    again = commands.add_parser("update", help="bring this computer and its Macs to the same version")
+    again.add_argument("--machine", metavar="HOST", help="only this Mac")
+    again.add_argument("--macs", action="store_true", help="leave this computer as it is")
+    args = parser.parse_args()
+    try:
+        if args.command == "setup":
+            setup(args, Source())
+        else:
+            update(args)
+    except Problem as problem:
+        sys.exit(str(problem))
+    except subprocess.CalledProcessError as error:
+        sys.exit(f"{Path(str(error.cmd[0])).name} failed.")
+    except (KeyboardInterrupt, EOFError):
+        sys.exit("\nStopped. Run the same command to go on.")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,180 @@
+#!/bin/bash
+# The Mac's part of "frostlight setup" and "frostlight update", sent there over
+# SSH. build.sh uses it too. Only building needs more than macOS itself.
+set -euo pipefail
+export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH" COPYFILE_DISABLE=1
+apps="${FROSTLIGHT_APP_DIR:-$HOME/Applications}"
+app="$apps/frostlight.app"
+work="$HOME/Library/Caches/frostlight/build"
+
+fail() { echo "$1" >&2; exit 1; }
+info() { plutil -extract "$2" raw "$1/Contents/Info.plist" 2>/dev/null || true; }
+
+# What the next build has to satisfy to keep the permissions. Nothing if the
+# signature is ad hoc, because that changes with every build.
+requirement() {
+    local text signature
+    text=$(codesign -dr- "$1" 2>&1 | sed -En 's/^(# )?designated => //p')
+    signature=$(codesign -dv "$1" 2>&1 | sed -n 's/^Signature=//p')
+    [[ -n $text ]] || fail "Cannot read the signature of $1"
+    if [[ $text != cdhash\ * && $signature != adhoc ]]; then echo "$text"; fi
+}
+
+probe() {
+    echo "system=$(uname -s)"
+    [[ $(uname -s) == Darwin ]] || return 0
+    echo "macos=$(sw_vers -productVersion)"
+    echo "arch=$(uname -m)"
+    if [[ -d $app ]]; then
+        echo "version=$(info "$app" CFBundleShortVersionString)"
+        echo "source=$(info "$app" FrostlightSource)"
+        echo "signer=$(requirement "$app")"
+    fi
+    # Asking the tools themselves would open an installer on the Mac's screen.
+    if [[ -d $(xcode-select -p 2>/dev/null) ]]; then echo "clang=yes"; fi
+    if command -v cargo >/dev/null; then echo "cargo=$(cargo --version | cut -d' ' -f2)"; fi
+    if command -v brew >/dev/null; then echo "brew=yes"; fi
+    # The same place where build.sh looks.
+    local opus=${OPUS_PREFIX:-$(brew --prefix opus 2>/dev/null || true)}
+    if [[ -f $opus/lib/libopus.a ]]; then echo "opus=$opus"; fi
+}
+
+# A signature of this Mac's own. It outlives updates, and macOS keeps the
+# permissions with it. Without it, every update would ask for them again. The
+# key can't be used for anything else, and only this account can read it.
+identity() {
+    local dir="$HOME/Library/Application Support/Frostlight" keychain temp hash
+    keychain="$dir/signing.keychain-db"
+    if [[ ! -f $keychain || ! -f $dir/signing.password ]]; then
+        (
+            umask 077
+            mkdir -p "$dir"
+            rm -f "$keychain" "$dir/signing.password"
+            temp=$(mktemp -d "$dir/new.XXXXXX")
+            trap 'rm -rf "$temp"' EXIT
+            cat > "$temp/cnf" <<'CNF'
+[req]
+distinguished_name = name
+x509_extensions = extensions
+prompt = no
+[name]
+CN = Frostlight on this Mac
+[extensions]
+basicConstraints = critical,CA:false
+keyUsage = critical,digitalSignature
+extendedKeyUsage = critical,codeSigning
+CNF
+            /usr/bin/openssl rand -hex 24 > "$temp/password"
+            /usr/bin/openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 7300 -config "$temp/cnf" \
+                -keyout "$temp/key" -out "$temp/cert" 2>/dev/null
+            /usr/bin/openssl pkcs12 -export -inkey "$temp/key" -in "$temp/cert" -out "$temp/new.p12" \
+                -passout "file:$temp/password"
+            security create-keychain -p "$(<"$temp/password")" "$temp/signing.keychain-db"
+            security set-keychain-settings "$temp/signing.keychain-db"
+            security unlock-keychain -p "$(<"$temp/password")" "$temp/signing.keychain-db"
+            security import "$temp/new.p12" -k "$temp/signing.keychain-db" -P "$(<"$temp/password")" \
+                -x -T /usr/bin/codesign >/dev/null
+            security set-key-partition-list -S apple-tool:,apple: -s -k "$(<"$temp/password")" \
+                "$temp/signing.keychain-db" >/dev/null 2>&1
+            mv "$temp/password" "$dir/signing.password"
+            mv "$temp/signing.keychain-db" "$keychain"
+        ) >&2
+    fi
+    security unlock-keychain -p "$(<"$dir/signing.password")" "$keychain" >&2
+    hash=$(security find-identity -p codesigning "$keychain" | awk '$2 ~ /^[0-9A-F]+$/ && length($2) == 40 {print $2; exit}')
+    [[ -n $hash ]] || fail "Cannot read $keychain"
+    printf '%s %s\n' "$hash" "$keychain"
+}
+
+# Whose signature the next build gets: the one of the installed app if possible.
+signer() {
+    local needed='' apple
+    case ${FROSTLIGHT_SIGN:-} in
+        '') ;;
+        local) identity; return ;;
+        *) echo "$FROSTLIGHT_SIGN"; return ;;
+    esac
+    if [[ -d $app ]]; then needed=$(requirement "$app"); fi
+    apple=$(security find-identity -v -p codesigning | awk '/"Apple Development:/ {print $2; exit}') || apple=''
+    if [[ -n $apple && ($needed == '' || $needed == *anchor\ apple*) ]]; then echo "$apple"; else identity; fi
+}
+
+# Takes the source archive on standard input.
+unpack() {
+    local file
+    mkdir -p "$work"
+    rm -rf "$work/new"
+    mkdir "$work/new"
+    tar -xzmf - -C "$work/new"
+    if [[ ! -d $work/src ]]; then mv "$work/new" "$work/src"; return; fi
+    # Cargo goes by modification times, so touch only what has changed.
+    (cd "$work/new" && find . -type f) | while IFS= read -r file; do
+        if ! cmp -s "$work/new/$file" "$work/src/$file"; then
+            mkdir -p "$work/src/${file%/*}"
+            rm -f "$work/src/$file"
+            cp "$work/new/$file" "$work/src/$file"
+        fi
+    done
+    (cd "$work/src" && find . -type f) | while IFS= read -r file; do
+        [[ -e $work/new/$file ]] || rm -f "$work/src/$file"
+    done
+    rm -rf "$work/new"
+}
+
+# Builds what unpack left behind, for this Mac or another one.
+build() {
+    export FROSTLIGHT_SOURCE=$1 FROSTLIGHT_SIGN=$2 FROSTLIGHT_TESTS=0
+    export CARGO_TARGET_DIR="$work/target" FROSTLIGHT_APP_DIR="$work/app"
+    rm -rf "$work/app" "$work/frostlight.tar.gz"
+    (cd "$work/src" && ./build.sh </dev/null)
+    tar -czf "$work/frostlight.tar.gz" -C "$work/app" frostlight.app
+    rm -rf "$work/app"
+}
+
+# Replaces the installed app or leaves everything as it was. The new one comes
+# from the given folder or, as an archive, from standard input.
+install() {
+    local new=${1:-} needed permissions=new
+    mkdir -p "$apps"
+    # On the same volume, so that the exchange can't stop halfway.
+    stage=$(mktemp -d "$apps/.frostlight.XXXXXX")
+    trap 'rm -rf "$stage"' EXIT
+    if [[ -n $new ]]; then mv "$new" "$stage/frostlight.app"; else tar -xzf - -C "$stage"; fi
+    new="$stage/frostlight.app"
+    codesign --verify --strict "$new"
+    "$new/Contents/MacOS/frostlight" --bridge capabilities >/dev/null || fail "This build doesn't run on this Mac"
+    [[ ! -L $app ]] || fail "Unrelated symlink at $app"
+    if [[ -e $app ]]; then
+        [[ $(info "$app" CFBundleIdentifier) == com.bgub.beam ]] || fail "Unrelated app at $app"
+        codesign --verify --strict "$app"
+        needed=$(requirement "$app")
+        if [[ -n $needed ]]; then
+            if codesign --verify -R="$needed" "$new" 2>/dev/null; then permissions=kept
+            elif [[ ${FROSTLIGHT_NEW_SIGNER:-} != 1 ]]; then
+                fail "The installed app has another signer. FROSTLIGHT_NEW_SIGNER=1 replaces it. macOS then asks for its permissions again."
+            fi
+        fi
+        mv "$app" "$stage/previous.app"
+    fi
+    if ! mv "$new" "$app"; then
+        if [[ -d $stage/previous.app ]]; then mv "$stage/previous.app" "$app"; fi
+        exit 1
+    fi
+    echo "permissions=$permissions"
+}
+
+case ${1:-} in
+    probe | signer | unpack) "$1" ;;
+    build) build "$2" "$3" ;;
+    install) install "${2:-}" ;;
+    fetch) cat "$work/frostlight.tar.gz" ;;
+    tools) brew install rust opus </dev/null ;;
+    fingerprint) ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub ;;
+    permissions) open -n "$app" ;;
+    status)
+        # A running host keeps what macOS told it at its start.
+        "$app/Contents/MacOS/frostlight" --bridge retire >/dev/null 2>&1 || true
+        "$app/Contents/MacOS/frostlight" --bridge status
+        ;;
+    *) fail "Usage: packaging/mac-setup probe | signer | install [APP]" ;;
+esac

@@ -5,7 +5,7 @@ mod rows;
 mod scroll;
 mod ui;
 
-use frostlight_session::{connection, settings, trouble};
+use frostlight_session::{connection, settings, trouble, versions};
 
 use connection::{LaunchIntent, LaunchTarget};
 use gpui::{prelude::*, *};
@@ -50,6 +50,8 @@ struct State {
     preview_busy: bool,
     status: String,
     trouble: Option<Trouble>,
+    /// Which of the two computers has an older version.
+    older: Option<String>,
     online: bool,
     loading: bool,
     stats: String,
@@ -241,8 +243,11 @@ impl Palette {
                 state.online = status.is_some();
                 state.status = status.unwrap_or_default();
                 state.trouble = None;
+                state.older = None;
                 match result {
                     Ok(c) => {
+                        let host = versions::Abilities::parse(&c.host);
+                        state.older = versions::difference(&s.saved.machines[i], &host);
                         state.catalog = c;
                         if let Some(bundle) = pending {
                             s.activate_app(i, bundle, cx)

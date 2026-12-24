@@ -84,6 +84,8 @@ fn bridge(args: &[String]) -> Result<()> {
             return Ok(());
         }
         ["resident"] => return service::resident(),
+        // The next query sees permissions that changed in the meantime.
+        ["retire"] => return service::retire(),
         ["unlock-console"] => process::exit(unsafe { frostlightUnlockConsole() }),
         ["unlock-finish", sid] => {
             let sid: u64 = sid.parse().context("Invalid session ID")?;

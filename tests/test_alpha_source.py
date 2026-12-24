@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import tarfile
 import tempfile
 import unittest
 
@@ -45,6 +46,19 @@ class Source(unittest.TestCase):
             self.assertEqual((ROOT / name).read_bytes(), (again / name).read_bytes(), name)
             mode = 0o755 if (ROOT / name).stat().st_mode & 0o100 else 0o644
             self.assertEqual((again / name).stat().st_mode & 0o777, mode, name)
+
+    def test_archive_is_reproducible(self):
+        packed = [self.base / name for name in ("one.tar.gz", "two.tar.gz")]
+        run(ROOT, "archive", packed[0])
+        # Neither the place nor the time may matter.
+        for path in self.tree.rglob("*"):
+            os.utime(path, (1, 1))
+        run(self.tree, "archive", packed[1])
+        self.assertEqual(packed[0].read_bytes(), packed[1].read_bytes())
+        with tarfile.open(packed[0]) as tar:
+            self.assertEqual(tar.getnames(), run(ROOT, "list").decode().splitlines())
+            self.assertTrue(tar.getmember("build.sh").mode & 0o100)
+            self.assertEqual(tar.extractfile("README.md").read(), (ROOT / "README.md").read_bytes())
 
     def test_unsafe_sources_and_destinations(self):
         existing = self.base / "existing"

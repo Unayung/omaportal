@@ -130,14 +130,14 @@ impl Trouble {
             Silent => "It may be asleep, off or in another network.".into(),
             Refused => "Turn on Remote Login on the Mac: System Settings, General, Sharing.".into(),
             Rejected => "Copy the key to the Mac once, with your Mac password.".into(),
-            Unverified => "Connect once in a terminal and confirm its key.".into(),
+            Unverified => "Compare its fingerprint once before you connect.".into(),
             Changed => {
                 "Expected after reinstalling macOS. Otherwise, another computer may pose as your Mac."
                     .into()
             }
-            Missing => "Install it there first.".into(),
+            Missing => "It can be installed from here.".into(),
             Mismatch => "Update both computers to the same version.".into(),
-            Capture => "Open Frostlight on the Mac and allow Screen Recording.".into(),
+            Capture => "Allow Screen Recording for Frostlight on the Mac.".into(),
             Locked => "Unlock the Mac to continue.".into(),
             Asleep => "Wake the Mac to continue.".into(),
             Closed => "It was closed on the Mac.".into(),
@@ -146,15 +146,19 @@ impl Trouble {
         }
     }
 
-    /// What to run in a terminal about it.
-    pub fn command(&self) -> Option<Vec<String>> {
-        let program = match self.kind {
-            Rejected => "ssh-copy-id",
+    /// What helps when run in a terminal, and what a button calls it.
+    pub fn remedy(&self) -> Option<(&'static str, Vec<String>)> {
+        let (label, program): (_, &[&str]) = match self.kind {
+            // It also opens the window for the permissions on the Mac.
+            Unverified | Rejected | Capture => ("Set up…", &["frostlight", "setup"]),
+            Missing => ("Install…", &["frostlight", "setup"]),
+            Mismatch => ("Update…", &["frostlight", "update", "--machine"]),
             // ssh explains a changed key better than we could.
-            Unverified | Changed => "ssh",
+            Changed => ("Open terminal", &["ssh"]),
             _ => return None,
         };
-        Some(vec![program.into(), self.host.clone()])
+        let words = program.iter().copied().chain([self.host.as_str()]);
+        Some((label, words.map(str::to_owned).collect()))
     }
 
     /// How long to wait before the next try. Without one, the user decides.
@@ -174,8 +178,8 @@ impl Trouble {
 impl fmt::Display for Trouble {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}. {}", self.title(), self.hint())?;
-        match self.command() {
-            Some(command) => write!(f, " Run: {}", command.join(" ")),
+        match self.remedy() {
+            Some((_, command)) => write!(f, " Run: {}", command.join(" ")),
             None => Ok(()),
         }
     }
@@ -194,18 +198,40 @@ pub fn terminal() -> bool {
         .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(TERMINAL).is_file()))
 }
 
-/// Runs a command in the user's terminal and keeps that open until they have
-/// read the outcome. The arguments never pass through a shell's parser.
-pub fn in_terminal(command: &[String]) -> bool {
-    let script = r#""$@"; echo; read -rp "Press Enter to close this window. " _"#;
-    Command::new(TERMINAL)
-        .args(["bash", "-c", script, "bash"])
+// Keeps the terminal open until the user has read the outcome.
+const RUN: &str =
+    r#"PATH="$HOME/.local/bin:$PATH"; "$@"; echo; read -rp "Press Enter to close this window. " _"#;
+
+// Waits for the answer in a process of its own. Without buttons, it only tells.
+const OFFER: &str = r#"run=$1 title=$2 body=$3 button=$4; shift 4
+if answer=$(notify-send --app-name=Frostlight --action="run=$button" --wait -- "$title" "$body" 2>/dev/null); then
+    [[ $answer != run ]] || exec "$TERMINAL_EXEC" bash -c "$run" bash "$@"
+else
+    notify-send --app-name=Frostlight -- "$title" "$body Run: $*"
+fi"#;
+
+fn detached(program: &str, args: &[&str], command: &[String]) -> bool {
+    Command::new(program)
+        .args(args)
         .args(command)
+        .env("TERMINAL_EXEC", TERMINAL)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
         .is_ok()
+}
+
+/// Runs a command in the user's terminal. The arguments never pass through a
+/// shell's parser.
+pub fn in_terminal(command: &[String]) -> bool {
+    detached(TERMINAL, &["bash", "-c", RUN, "bash"], command)
+}
+
+/// A notification with a button that runs a command in the user's terminal.
+pub fn offer(title: &str, body: &str, button: &str, command: &[String]) -> bool {
+    let args = ["-c", OFFER, "bash", RUN, title, body, button];
+    detached("bash", &args, command)
 }
 
 #[cfg(test)]
@@ -322,7 +348,7 @@ mod tests {
         let trouble = |kind| Trouble::new(kind, "me@m5", "Error: detail");
         assert_eq!(
             trouble(Rejected).to_string(),
-            "m5 doesn’t accept this computer’s key. Copy the key to the Mac once, with your Mac password. Run: ssh-copy-id me@m5"
+            "m5 doesn’t accept this computer’s key. Copy the key to the Mac once, with your Mac password. Run: frostlight setup me@m5"
         );
         assert_eq!(trouble(Other).to_string(), "m5 reports a problem. detail");
         // Never repeat a launch or a refused request without being asked.

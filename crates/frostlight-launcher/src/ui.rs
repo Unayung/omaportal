@@ -214,7 +214,8 @@ impl Palette {
             RowAction::Manage(Manage::Confirm | Manage::Cancel) if matches!(self.editor, Editor::Remove(_)) => "Remove this Mac, its settings and its frostlight launcher entries?".into(),
             RowAction::Manage(_) => {
                 let state = state.unwrap();
-                format!("{}\n\nActive streams · {}", state.status, state.stats)
+                let status = state.older.as_ref().unwrap_or(&state.status);
+                format!("{status}\n\nActive streams · {}", state.stats)
             }
             _ if matches!(thumb, Some((_, None))) => "Preview unavailable".into(),
             _ => r
@@ -472,8 +473,8 @@ impl Palette {
             "No matches".into()
         };
         let fix = (0..self.saved.machines.len())
-            .find(|&i| self.fix(i).is_some())
-            .filter(|_| !online && !loading && trouble::terminal());
+            .find_map(|i| Some((i, self.fix(i)?.0)))
+            .filter(|_| !online && !loading);
         col()
             .size_full()
             .items_center()
@@ -490,7 +491,7 @@ impl Palette {
                         .child(text("Retry", t.accent, 15.)),
                 )
             })
-            .when_some(fix, |d, i| {
+            .when_some(fix, |d, (i, label)| {
                 d.child(
                     line()
                         .id("fix")
@@ -498,14 +499,21 @@ impl Palette {
                         .on_click(cx.listener(move |s, _, _, cx| {
                             let _ = s.manage(Manage::Fix, i, String::new(), cx);
                         }))
-                        .child(text("Open terminal", t.accent, 15.)),
+                        .child(text(label, t.accent, 15.)),
                 )
             })
     }
 
-    fn render_footer(&self, row: Option<&Row>, online: bool, loading: bool) -> Div {
+    fn render_footer(
+        &self,
+        row: Option<&Row>,
+        online: bool,
+        loading: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let t = self.theme;
         let (current, selected, _) = row.map_or((None, None, None), |r| self.row_context(r));
+        let update = row.filter(|_| selected.is_some_and(|s| s.older.is_some()));
         let active_online = selected.map_or(online, |s| s.online);
         let mut foot = line()
             .px(px(18.))
@@ -547,6 +555,17 @@ impl Palette {
                 )
                 .flex_1(),
             );
+        if let Some(i) = update.map(|r| r.machine) {
+            foot = foot.child(
+                line()
+                    .id("update")
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        let _ = s.manage(Manage::Fix, i, String::new(), cx);
+                    }))
+                    .child(text("Update…", t.accent, 13.)),
+            );
+        }
         let action = row.map(|r| r.action);
         if matches!(action, Some(RowAction::App { .. })) {
             foot = foot.child(hint("Ctrl D", "Favorite", t));
@@ -601,6 +620,6 @@ impl Render for Palette {
             .child(self.render_search())
             .child(self.render_tabs(rows.len(), cx))
             .child(body)
-            .child(self.render_footer(selected, online, loading))
+            .child(self.render_footer(selected, online, loading, cx))
     }
 }

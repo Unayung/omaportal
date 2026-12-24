@@ -116,4 +116,5 @@ jobs:
         run: |
           cd "$RUNNER_TEMP/source"
           PATH="/usr/bin:$PATH" tests/tray
+          tests/setup
           tests/install-linux

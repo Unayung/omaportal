@@ -23,6 +23,7 @@ mod typing;
 use crate::helper::{Said, reap_within};
 use crate::protocol::{Command, Size};
 use crate::trouble::{self, Kind, Trouble};
+use crate::versions;
 use anyhow::{Context, Result, ensure};
 use apps::Window;
 use controls::Controls;
@@ -687,6 +688,11 @@ fn render(
         }
         if let Some(on) = update.awake {
             d.keep_awake(on);
+        }
+        if let Some(host) = update.host
+            && o.keeps_company()
+        {
+            versions::tell(&o.machine, &host);
         }
         if let Some(caret) = update.caret {
             change.repaint |= c.set_caret(d, caret);

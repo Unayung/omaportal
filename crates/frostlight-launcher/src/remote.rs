@@ -1,4 +1,5 @@
 use crate::settings::{Machine, home, valid};
+use crate::trouble::{Kind, Trouble};
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use gpui::{Image, ImageFormat};
@@ -38,12 +39,17 @@ pub struct RemoteWindow {
 
 #[derive(Default, Deserialize)]
 pub struct Catalog {
+    /// Its version and abilities. Older ones leave this out.
+    #[serde(default)]
+    pub host: String,
     pub apps: HashMap<String, ApplicationInfo>,
     pub windows: Vec<RemoteWindow>,
 }
 
 pub fn catalog(m: &Machine) -> Result<Catalog> {
+    // Only another version answers with something else.
     parse_catalog(&m.query("catalog")?)
+        .map_err(|e| Trouble::new(Kind::Mismatch, &m.host, &e.to_string()).into())
 }
 
 fn parse_catalog(bytes: &[u8]) -> Result<Catalog> {

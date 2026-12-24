@@ -1,7 +1,7 @@
 // Only bounded, one-reply requests go through this process. A live stream
 // owns its input state, encoder and (possibly) virtual display until EOF.
 use super::{frostlightStatus, testInput, window_ids};
-use crate::protocol::line;
+use crate::protocol::{ABILITIES, line};
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     env,
@@ -279,7 +279,17 @@ fn query(request: &str) -> Result<Vec<u8>> {
             std::ptr::from_mut(&mut reply).cast(),
         )
     };
+    if args[0] == "catalog" {
+        introduce(&mut reply);
+    }
     Ok(reply)
+}
+
+// The launcher compares versions without asking twice. Older ones ignore this.
+fn introduce(catalog: &mut Vec<u8>) {
+    if catalog.starts_with(b"{\"") {
+        catalog.splice(1..1, format!("\"host\":\"{ABILITIES}\",").into_bytes());
+    }
 }
 
 // Setup can ask an existing query host to retire without starting a new one.
@@ -288,7 +298,11 @@ pub(super) fn retire() -> Result<()> {
     let mut socket = UnixStream::connect(endpoint(&env::current_exe()?)?)?;
     check_peer(&socket)?;
     socket.set_write_timeout(Some(Duration::from_secs(1)))?;
+    socket.set_read_timeout(Some(Duration::from_secs(2)))?;
     socket.write_all(b"retire\n")?;
+    // It ignores callers that have hung up, because it can't tell who they were.
+    // Without an answer, the end of the connection is the end of the host.
+    let _ = socket.read(&mut [0]);
     Ok(())
 }
 
@@ -395,6 +409,34 @@ mod tests {
             ]
         );
         Ok(())
+    }
+
+    #[test]
+    fn retiring_waits_for_the_host() -> Result<()> {
+        let path = endpoint(&env::current_exe()?)?;
+        let _ = fs::remove_file(&path);
+        let listener = UnixListener::bind(&path)?;
+        let host = thread::spawn(move || {
+            let (socket, _) = listener.accept()?;
+            // It may be busy when the request arrives.
+            thread::sleep(Duration::from_millis(50));
+            serve(socket)
+        });
+        retire()?;
+        fs::remove_file(path)?;
+        assert!(host.join().unwrap()?);
+        Ok(())
+    }
+
+    #[test]
+    fn the_catalog_tells_the_version() {
+        let mut catalog = b"{\"apps\":{}}".to_vec();
+        introduce(&mut catalog);
+        let expected = format!("{{\"host\":\"{ABILITIES}\",\"apps\":{{}}}}");
+        assert_eq!(catalog, expected.as_bytes());
+        let mut error = b"ERROR no\n".to_vec();
+        introduce(&mut error);
+        assert_eq!(error, b"ERROR no\n");
     }
 
     #[test]

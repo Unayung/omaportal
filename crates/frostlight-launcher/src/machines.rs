@@ -1,5 +1,6 @@
 use super::{
     Machines, Palette, Row, RowAction, Settings, State, Tab, connection, pins, settings, trouble,
+    versions,
 };
 use anyhow::Result;
 use gpui::Context;
@@ -111,10 +112,13 @@ pub(super) fn add_machine(host: String) -> Result<()> {
 }
 
 impl Palette {
-    /// What would bring this Mac back, if a command can.
-    pub(super) fn fix(&self, machine: usize) -> Option<Vec<String>> {
-        let state = self.states.get(&self.saved.machines.get(machine)?.id)?;
-        state.trouble.as_ref()?.command()
+    /// What to do about this Mac in a terminal, and how a button calls it.
+    pub(super) fn fix(&self, machine: usize) -> Option<(&'static str, Vec<String>)> {
+        let machine = self.saved.machines.get(machine)?;
+        let state = self.states.get(&machine.id)?;
+        let update = || ("Update…", versions::update(machine));
+        let trouble = state.trouble.as_ref().and_then(|t| t.remedy());
+        trouble.or_else(|| state.older.as_ref().map(|_| update()))
     }
     pub(super) fn edit(&mut self, index: Option<usize>) {
         self.query = index
@@ -176,8 +180,8 @@ impl Palette {
             }
             Editor::Actions(i) => {
                 let i = *i;
-                if let Some(command) = self.fix(i) {
-                    add(i, "Open terminal", &command.join(" "), Fix);
+                if let Some((label, command)) = self.fix(i) {
+                    add(i, label, &command[..command.len().min(2)].join(" "), Fix);
                 }
                 add(i, "Test connection", "Check permissions", Test);
                 add(i, "Stream defaults", "Settings", Defaults);
@@ -226,11 +230,13 @@ impl Palette {
             Cancel => self.switch(Tab::Machines, cx),
             Test => self.fetch(i, None, cx),
             Fix => {
-                if self
-                    .fix(i)
-                    .is_some_and(|command| trouble::in_terminal(&command))
-                {
+                let Some((_, command)) = self.fix(i) else {
+                    return Ok(());
+                };
+                if trouble::terminal() && trouble::in_terminal(&command) {
                     cx.quit()
+                } else {
+                    self.message = format!("Run {}", command.join(" "));
                 }
             }
             Defaults | Cycle => {

@@ -4,7 +4,7 @@ mod manager;
 mod viewer;
 
 use frostlight_proto::{protocol, quic};
-use frostlight_session::{connection, settings, trouble};
+use frostlight_session::{connection, settings, trouble, versions};
 
 pub(crate) fn hyprland_window_rule(name: &str, class: &str, size: Option<&str>) {
     if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_none() {
@@ -91,6 +91,7 @@ fn main() -> anyhow::Result<()> {
         Some("doctor") => return exec_sibling("doctor", &args[1..]),
         Some("manager") => return manager::run(),
         Some("unlock") => return exec_sibling("frostlight-unlock", &args[1..]),
+        Some("setup" | "update") => return exec_sibling("frostlight-setup", &args),
         Some("launcher") => return run_launcher(&args[1..]),
         Some("pick") if args.len() == 1 => return run_launcher(&["--windows".into()]),
         Some("--machine") if args.get(2).and_then(|a| a.to_str()) == Some("launcher") => {

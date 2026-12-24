@@ -12,43 +12,17 @@ pointer. Copy and paste can replace either clipboard.
 [Docs](https://frostlight.bgub.dev) · [Install and uninstall](docs/install.md) ·
 [Compatibility](docs/compatibility.md) · [Security](SECURITY.md)
 
-## Install with an agent
+## Install
 
-No prebuilt binaries yet—the fastest way to set up both machines is to point
-your coding agent at this repo:
+You need the source only on Linux. `frostlight setup` brings the Mac's half
+to the Mac, builds it there and says what is left for you to do.
 
-> Clone `https://github.com/bgub/frostlight` and install Frostlight on my Mac
-> and Linux machine following `README.md` and `docs/install.md`. Pause and
-> tell me when I need to approve macOS Screen Recording, Accessibility,
-> Remote Login, or verify the SSH host key fingerprint. Finish by running
-> `frostlight doctor`.
+### 1. Let Linux reach the Mac
 
-## Try your first app
-
-Use the same source revision on both computers. Run these commands from
-the project root. For this walkthrough, leave the Mac unlocked with a blank
-TextEdit document open.
-
-### 1. Set up the Mac
-
-Use macOS 15 or later, Xcode Command Line Tools, Rust and Cargo 1.99+,
-Python 3 and Opus. With Homebrew installed, run
-
-```sh
-brew install opus
-./build.sh
-open -n ~/Applications/frostlight.app
-```
-
-The build tests and signs the app locally. No developer account is required.
-
-1. In **frostlight Host**, allow **Screen & System Audio Recording**.
-   Grant **Accessibility** if you want to control apps.
-2. In **System Settings → General → Sharing**, enable **Remote Login**
-   for your account only. This grants SSH shell access.
-3. Note your username and hostname. Run `./scripts/dev/connect fingerprint` on
-   the Mac and save the SSH fingerprint. Reopen Frostlight to recheck
-   permissions, then close setup. Keep the Mac awake.
+On the Mac, use macOS 15 or later. In **System Settings → General →
+Sharing**, enable **Remote Login** for your account only. This grants SSH
+shell access. If the Mac has no developer tools yet, run
+`xcode-select --install` in its Terminal.
 
 ### 2. Install on Linux
 
@@ -57,35 +31,47 @@ The app palette uses Vulkan. For a desktop without working Vulkan, use
 the SDL window picker below. Install as your own user.
 
 ```sh
+git clone https://github.com/bgub/frostlight && cd frostlight
 ./install-linux
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
 Keep that directory on your PATH in new terminals, too.
 
-### 3. Check SSH
+### 3. Connect them
 
-On Linux, use your existing SSH alias in place of `studio`. If you don't
-have one, [set up an SSH key and alias](docs/install.md#verify-ssh-and-open-an-app).
-Compare the full ED25519 fingerprint with the one from the Mac before
-trusting the host. Stop on a mismatch.
+Use your account and the Mac's name, or an SSH alias that you already have.
 
-Load the key into your desktop SSH agent. Run `frostlight doctor studio`
-to check SSH access and Mac capture permissions.
+```sh
+frostlight setup sam@studio.local
+```
 
-### 4. Open TextEdit
+It creates an SSH key if you have none, has you compare the Mac's fingerprint,
+installs the app and opens a window on the Mac. There, allow **Screen & System
+Audio Recording** and **Accessibility**. No developer account is required.
+[What it does in detail](docs/install.md#connect-a-mac), also for doing it by
+hand.
 
-**With the app palette**, run `frostlight launcher` and enter your alias
-on first launch. In **Apps**, search for **TextEdit** and press **Enter**.
+A mirror says when one of the computers has an older Frostlight. Then this
+brings both to the same version:
+
+```sh
+frostlight update
+```
+
+## Try your first app
+
+For this walkthrough, leave the Mac unlocked with a blank TextEdit document
+open.
+
+**With the app palette**, run `frostlight launcher`. In **Apps**, search for **TextEdit** and press **Enter**.
 Select the window if prompted. Use **Ctrl+P** on an app in **Apps** to
 add or remove its Linux menu shortcut.
 
-**With the SDL picker**, save the Mac once if needed, then select the
-open TextEdit window. Replace `studio` with your verified alias.
+**With the SDL picker**, select the open TextEdit window.
 
 ```sh
-frostlight launcher --add-machine studio
-FROSTLIGHT_LAUNCHER=sdl frostlight --machine studio launcher
+FROSTLIGHT_LAUNCHER=sdl frostlight launcher
 ```
 
 Click inside the mirror to focus TextEdit. With Accessibility granted,

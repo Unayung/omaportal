@@ -1,6 +1,7 @@
 pub mod wire;
 use anyhow::{Result, bail, ensure};
 use std::{
+    cmp::Ordering,
     fmt,
     io::{BufRead, Read},
 };
@@ -46,21 +47,37 @@ pub const ABILITIES: &str = concat!(env!("CARGO_PKG_VERSION"), " offer text");
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Abilities {
     pub version: String,
-    /// Takes Command::Offer and concealed text.
-    pub offer: bool,
-    /// Takes Command::Text and Command::Caret.
-    pub text: bool,
+    words: Vec<String>,
 }
 impl Abilities {
+    /// Command::Offer and concealed text.
+    pub const OFFER: &str = "offer";
+    /// Command::Text and Command::Caret.
+    pub const TEXT: &str = "text";
+
     pub fn parse(text: &str) -> Self {
-        let mut words = text.split_ascii_whitespace();
-        let version = words.next().unwrap_or_default().to_owned();
-        let has = |word| words.clone().any(|w| w == word);
+        let mut words = text.split_ascii_whitespace().map(str::to_owned);
         Self {
-            version,
-            offer: has("offer"),
-            text: has("text"),
+            version: words.next().unwrap_or_default(),
+            words: words.collect(),
         }
+    }
+    pub fn has(&self, word: &str) -> bool {
+        self.words.iter().any(|w| w == word)
+    }
+    /// Less means that the host is older than this program.
+    pub fn compared(&self) -> Ordering {
+        let this = Self::parse(ABILITIES);
+        let number = |v: &str| -> Vec<u32> {
+            v.split('.').map(|n| n.parse().unwrap_or(0)).collect()
+        };
+        let lacks = |a: &Self, b: &Self| b.words.iter().any(|word| !a.has(word));
+        number(&self.version)
+            .cmp(&number(&this.version))
+            .then_with(|| match (lacks(self, &this), lacks(&this, self)) {
+                (true, _) => Ordering::Less,
+                (false, more) => more.cmp(&false),
+            })
     }
 }
 
@@ -245,10 +262,21 @@ mod tests {
     #[test]
     fn abilities() {
         let able = Abilities::parse(ABILITIES);
-        assert!(able.offer && able.text && able.version == env!("CARGO_PKG_VERSION"));
+        assert!(able.has(Abilities::OFFER) && able.has(Abilities::TEXT));
+        assert_eq!(able.version, env!("CARGO_PKG_VERSION"));
+        assert_eq!(able.compared(), Ordering::Equal);
         assert_eq!(Abilities::parse(""), Abilities::default());
-        let other = Abilities::parse("9.1.0 something-new text");
-        assert!(!other.offer && other.text);
+        let other = Abilities::parse("99.10.0 something-new text");
+        assert!(!other.has(Abilities::OFFER) && other.has(Abilities::TEXT));
+        assert_eq!(other.compared(), Ordering::Greater);
+        for (words, expected) in [
+            ("", Ordering::Less),
+            ("0.1.99 something-new", Ordering::Less),
+            (env!("CARGO_PKG_VERSION"), Ordering::Less),
+            (&format!("{ABILITIES} something-new"), Ordering::Greater),
+        ] {
+            assert_eq!(Abilities::parse(words).compared(), expected, "{words}");
+        }
     }
     #[test]
     fn text_fits_key_events() {

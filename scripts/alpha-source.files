@@ -96,6 +96,7 @@ crates/frostlight-session/src/lib.rs
 crates/frostlight-session/src/manager/client.rs
 crates/frostlight-session/src/settings.rs
 crates/frostlight-session/src/trouble.rs
+crates/frostlight-session/src/versions.rs
 crates/frostlight-unlock/Cargo.toml
 crates/frostlight-unlock/src/auth.rs
 crates/frostlight-unlock/src/channel.rs
@@ -123,9 +124,11 @@ install-linux
 linux/frostlight-drop
 linux/frostlight-manager.service
 linux/frostlight-password
+linux/frostlight-setup
 linux/frostlight-tray
 linux/frostlight.desktop
 packaging/doctor
+packaging/mac-setup
 packaging/macos
 scripts/alpha-source
 scripts/alpha-source.files
@@ -147,6 +150,7 @@ tests/manager_fake.py
 tests/manager_fixture.py
 tests/rate.c
 tests/run-mac
+tests/setup
 tests/setup.m
 tests/test_alpha_source.py
 tests/test_release_preflight.py

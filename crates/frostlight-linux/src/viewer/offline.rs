@@ -75,21 +75,24 @@ impl Offline {
 
     pub fn explain(&mut self, trouble: &Trouble, o: &Options) {
         let known = o.target.bundle().is_some();
-        let terminal = trouble.command().filter(|_| trouble::terminal());
+        let remedy = trouble.remedy();
+        let terminal = remedy.clone().filter(|_| trouble::terminal());
         let first = match trouble.kind {
             Kind::Locked | Kind::Unlock if o.unlock_command().is_some() => (Unlock, "Unlock"),
             Kind::Closed if known => (Reopen, "Open again"),
             Kind::Closed => (Another, "Choose a window"),
-            _ if terminal.is_some() => (Terminal, "Open terminal"),
-            _ => (Retry, "Try again"),
+            _ => match &terminal {
+                Some((label, _)) => (Terminal, *label),
+                None => (Retry, "Try again"),
+            },
         };
         let buttons = [first, (Close, "Close")];
         let mut hint = trouble.hint();
-        if let (Some(command), None) = (trouble.command(), &terminal) {
+        if let (Some((_, command)), None) = (remedy, &terminal) {
             hint = format!("{hint} Run: {}", command.join(" "));
         }
         self.show(trouble.title(), hint, &buttons);
-        self.command = terminal.unwrap_or_default();
+        self.command = terminal.map(|(_, command)| command).unwrap_or_default();
         self.patient = !matches!(
             trouble.kind,
             Kind::Offline | Kind::Unknown | Kind::Silent | Kind::Refused | Kind::Dropped

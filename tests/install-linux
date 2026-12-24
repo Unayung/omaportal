@@ -18,6 +18,13 @@ test -x "$bin/frostlight-launcher"
 lib="$HOME/.local/lib/frostlight"
 "$bin/frostlight" doctor --help
 "$bin/frostlight" unlock --help
+"$bin/frostlight" setup --help
+"$bin/frostlight" update --help
+# The Mac's half comes from exactly this source. A checkout is where updates come from.
+scripts/alpha-source archive "$root/source.tar.gz"
+cmp "$root/source.tar.gz" "$lib/source.tar.gz"
+if [[ -e .git ]]; then grep -Fx "$PWD" "$lib/checkout"; else grep -Fx '' "$lib/checkout"; fi
+test ! -x "$lib/source.tar.gz"
 test -x "$lib/frostlight-tray"
 test -x "$lib/frostlight-unlock"
 test -x "$lib/frostlight-password"
@@ -56,6 +63,8 @@ cp "$root/backup" "$package/linux/frostlight-drop"
 # Upgrade from the core package.
 "$installer"
 test -x "$lib/doctor"
+cmp "$root/source.tar.gz" "$lib/source.tar.gz"
+grep -Fx '' "$lib/checkout"
 # Simulate a failure committing the receipt after the installer has swapped
 # both executables and links. The previous inodes must all be restored.
 python3 - "$package" <<'PYTEST'
@@ -113,6 +122,7 @@ PYTEST
 "$installer" --uninstall
 for path in "$unit" "$lib/.install.json" "$lib/frostlight" "$lib/frostlight-launcher" \
             "$lib/frostlight-unlock" "$lib/frostlight-password" "$lib/doctor" \
+            "$lib/frostlight-setup" "$lib/source.tar.gz" "$lib/checkout" \
             "$apps/frostlight-launcher.desktop"; do
     test ! -e "$path" && test ! -L "$path" || exit 1
 done

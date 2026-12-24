@@ -18,12 +18,16 @@ import tempfile
 
 VIEWER, LAUNCHER, UNLOCK = "frostlight", "frostlight-launcher", "frostlight-unlock"
 ARCH = os.uname().machine
-EXECUTABLES = (VIEWER, LAUNCHER, UNLOCK, "install-linux", "linux/frostlight-tray",
-               "linux/frostlight-drop", "linux/frostlight-password", "packaging/doctor")
+# The Mac's half is built from the very same source, so it comes along.
+SOURCE = "source.tar.gz"
+SCRIPTS = ("frostlight-tray", "frostlight-drop", "frostlight-password", "frostlight-setup")
+EXECUTABLES = (VIEWER, LAUNCHER, UNLOCK, "install-linux", *("linux/" + name for name in SCRIPTS),
+               "packaging/doctor")
 PAYLOAD = (*EXECUTABLES, "linux/frostlight.desktop", "linux/frostlight-manager.service",
-           "docs/install.md", "docs/decoder.md", "LICENSE", "THIRD_PARTY_NOTICES.md", "ARCH")
-COMMANDS = (VIEWER, LAUNCHER, UNLOCK, "frostlight-tray", "frostlight-drop",
-            "frostlight-password", "doctor")
+           "docs/install.md", "docs/decoder.md", "LICENSE", "THIRD_PARTY_NOTICES.md", "ARCH", SOURCE)
+COMMANDS = (VIEWER, LAUNCHER, UNLOCK, "doctor", *SCRIPTS)
+# Where frostlight update looks for a newer source.
+CHECKOUT = "checkout"
 
 
 class Layout:
@@ -45,7 +49,7 @@ class Layout:
         self.cli = self.bin_dir / "frostlight"
         self.shortcut = self.bin_dir / "frostlight-launcher"
         self.managed = {self.cli, self.shortcut, self.menu, self.palette, self.unit}
-        self.managed.update(self.lib / name for name in COMMANDS)
+        self.managed.update(self.lib / name for name in (*COMMANDS, SOURCE, CHECKOUT))
 
     def _xdg(self, name, fallback):
         path = Path(os.getenv(name, ""))
@@ -119,7 +123,7 @@ def commit(layout, files, links):
                     shutil.copyfile(content, tmp)
                 else:
                     tmp.write_text(content, encoding="utf-8")
-                tmp.chmod(0o755 if path.parent == layout.lib else 0o644)
+                tmp.chmod(0o755 if path.parent == layout.lib and path.name in COMMANDS else 0o644)
             if path in layout.managed:
                 hashes[key(path)] = fingerprint(tmp)
         for path, tmp in pending.items():
@@ -161,7 +165,7 @@ def uninstall(layout, owned):
     reload_systemd(layout)
 
 
-def install_files(layout, owned, viewer, launcher, unlock):
+def install_files(layout, owned, viewer, launcher, unlock, source=None):
     tray = Path("linux/frostlight-tray").read_text(encoding="utf-8")
     text = Path("linux", layout.menu.name).read_text(encoding="utf-8").replace(
         "Exec=frostlight ", f"Exec={desktop_exec(layout.cli)} "
@@ -174,11 +178,15 @@ def install_files(layout, owned, viewer, launcher, unlock):
         layout.lib / "doctor": Path("packaging/doctor"),
         layout.lib / "frostlight-drop": Path("linux/frostlight-drop"),
         layout.lib / "frostlight-password": Path("linux/frostlight-password"),
+        layout.lib / "frostlight-setup": Path("linux/frostlight-setup"),
         layout.lib / "frostlight-tray": tray,
         layout.menu: desktop(layout.menu, text),
         layout.palette: desktop(layout.palette, hidden),
         layout.unit: Path("linux", layout.unit.name).read_text(),
     }
+    if source:
+        files[layout.lib / SOURCE] = source
+        files[layout.lib / CHECKOUT] = f"{Path.cwd() if Path('.git').exists() else ''}\n"
     links = {
         layout.cli: str(layout.lib / VIEWER),
         layout.shortcut: str(layout.lib / LAUNCHER),
@@ -284,12 +292,11 @@ def prebuilt():
         sys.exit("Package checksum mismatch. Extract a fresh copy of the verified archive.")
     if data["ARCH"].strip() != ARCH.encode():
         sys.exit(f"Package architecture does not match {ARCH}. Build from source on this machine.")
-    return {name: Path.cwd() / name for name in (VIEWER, LAUNCHER, UNLOCK)}
+    return {name: Path.cwd() / name for name in (VIEWER, LAUNCHER, UNLOCK, SOURCE)}
 
 
 def validate(programs, stage):
-    for script in ("packaging/doctor", "linux/frostlight-tray", "linux/frostlight-drop",
-                   "linux/frostlight-password"):
+    for script in ("packaging/doctor", *("linux/" + name for name in SCRIPTS)):
         compile(Path(script).read_bytes(), script, "exec")
     # Loading the real binaries catches ABI and loader errors without parsing
     # ldd output. Keep local SDL library paths, but no live session or bus.
@@ -335,13 +342,19 @@ def main():
     if output and not source:
         sys.exit("Packaging requires the source tree.")
     with tempfile.TemporaryDirectory() as tmp:
-        programs = build(bool(output)) if source else prebuilt()
+        if source:
+            programs = build(bool(output))
+            programs[SOURCE] = Path(tmp) / SOURCE
+            subprocess.run(["scripts/alpha-source", "archive", programs[SOURCE]], check=True)
+        else:
+            programs = prebuilt()
         validate(programs, Path(tmp))
         if output:
             make_package(output, programs)
         else:
-            install_files(layout, read_receipt(layout), programs[VIEWER], programs[LAUNCHER], programs[UNLOCK])
-            print("Installed ~/.local/bin/frostlight. Run frostlight doctor SSH_ALIAS or frostlight launcher.")
+            install_files(layout, read_receipt(layout),
+                          *(programs[name] for name in (VIEWER, LAUNCHER, UNLOCK, SOURCE)))
+            print("Installed ~/.local/bin/frostlight. Run frostlight setup to connect a Mac.")
 
 
 if __name__ == "__main__":

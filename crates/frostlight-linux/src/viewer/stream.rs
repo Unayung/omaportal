@@ -199,6 +199,7 @@ pub struct Update {
     pub children: Vec<ChildWindow>,
     pub caret: Option<Caret>,
     pub awake: Option<bool>,
+    pub host: Option<Abilities>,
     pub error: Option<anyhow::Error>,
 }
 #[derive(Default)]
@@ -264,6 +265,7 @@ impl Stream {
             && pending.blocked.is_none()
             && pending.caret.is_none()
             && pending.awake.is_none()
+            && pending.host.is_none()
             && pending.children.is_empty();
         set(&mut pending);
         drop(pending);
@@ -333,12 +335,21 @@ impl Stream {
         );
         let (mut frame_id, mut audio_id, mut pong) = (0, 0, 0);
         let mut last_audio = None::<Instant>;
+        // Older hosts don't introduce themselves before the first picture.
+        let mut introduced = false;
+        let mut introduce = |host| {
+            if !introduced {
+                introduced = true;
+                self.publish(|p| p.host = Some(host));
+            }
+        };
         loop {
             let h = Header::read(r)?;
             self.writer_us
                 .fetch_max(h.wait_us as u64, Ordering::Relaxed);
             match h.kind {
                 VIDEO => {
+                    introduce(Abilities::default());
                     ensure!(h.id == frame_id + 1, "Out-of-order frame");
                     if video.push(h, r)? {
                         frame_id = h.id;
@@ -372,7 +383,9 @@ impl Stream {
                 NAK if tx.transfers() => tx.failed(),
                 ABLE => {
                     let data = read_inline(r, h, 512)?;
-                    tx.able(&Abilities::parse(&String::from_utf8_lossy(&data)));
+                    let host = Abilities::parse(&String::from_utf8_lossy(&data));
+                    tx.able(&host);
+                    introduce(host);
                 }
                 KEPT if tx.transfers() => {
                     tx.kept(read_inline(r, h, 1)? == [KEPT_TOO_LARGE]);

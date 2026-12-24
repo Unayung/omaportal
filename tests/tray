@@ -8,7 +8,7 @@ export HOME="$root" XDG_RUNTIME_DIR="$root" XDG_CONFIG_HOME="$root/config" XDG_D
 unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET HYPRLAND_INSTANCE_SIGNATURE FROSTLIGHT_DEV_DIR DBUS_SESSION_BUS_ADDRESS
 cp install-linux "$root/"
 mkdir "$root/linux" "$root/packaging"
-cp linux/frostlight.desktop linux/frostlight-tray linux/frostlight-drop linux/frostlight-password linux/frostlight-manager.service "$root/linux/"
+cp linux/frostlight.desktop linux/frostlight-tray linux/frostlight-drop linux/frostlight-password linux/frostlight-setup linux/frostlight-manager.service "$root/linux/"
 cp packaging/doctor "$root/packaging/"
 cd "$root"
 cat > frostlight <<'EOF'

@@ -1881,6 +1881,7 @@ name = "frostlight-session"
 version = "0.2.0"
 dependencies = [
  "anyhow",
+ "frostlight-proto",
  "libc",
  "serde",
  "serde_json",
