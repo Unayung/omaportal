@@ -12,6 +12,7 @@ mod options;
 mod outbound;
 mod overlay;
 mod picker;
+mod shortcuts;
 mod stream;
 
 use crate::protocol::{Command, Size};

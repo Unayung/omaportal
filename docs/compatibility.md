@@ -65,8 +65,9 @@ architecture, compositor, GPU, driver, scale, SDL and FFmpeg versions.
 Exclude credentials, titles, hosts and clipboard contents from reports.
 
 1. Test GNOME, Plasma and a tiling compositor separately. Open an app and a
-   desktop. Check focus, physical Ctrl versus Super, shortcut capture, key
-   release on focus changes and both disconnect shortcuts.
+   desktop. Check focus, physical Ctrl versus Super, [shared](shortcuts.md)
+   and captured shortcuts, key release on focus changes and both disconnect
+   shortcuts.
 2. Move between fractional and integer scales. Check pointer alignment at
    the edges, tiling, fullscreen, remote resize and view-only behavior.
 3. Compare software and default rendering. Check audio, mute, clipboard

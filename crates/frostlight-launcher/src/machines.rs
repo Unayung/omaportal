@@ -374,6 +374,8 @@ fn merge_settings(base: &Settings, current: &Settings, desired: &Settings) -> Re
         keyboard,
         omarchy_shortcuts,
         capture_shortcuts,
+        smart_shortcuts,
+        shortcut_owners,
         resize,
         windowed,
         view_only,

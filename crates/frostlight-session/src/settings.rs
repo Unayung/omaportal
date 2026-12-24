@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     env, fs,
     io::Write,
     path::{Path, PathBuf},
@@ -38,6 +38,14 @@ pub fn config() -> PathBuf {
     xdg_home("XDG_CONFIG_HOME", ".config").join("frostlight/settings.json")
 }
 
+/// Who handles a shortcut typed into an app mirror.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ShortcutOwner {
+    Mac,
+    Linux,
+}
+
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(default)]
 pub struct Settings {
@@ -48,6 +56,9 @@ pub struct Settings {
     pub keyboard: bool,
     pub omarchy_shortcuts: bool,
     pub capture_shortcuts: bool,
+    pub smart_shortcuts: bool,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub shortcut_owners: BTreeMap<String, ShortcutOwner>,
     pub resize: bool,
     pub windowed: bool,
     pub view_only: bool,
@@ -67,6 +78,8 @@ impl Default for Settings {
             keyboard: false,
             omarchy_shortcuts: false,
             capture_shortcuts: false,
+            smart_shortcuts: true,
+            shortcut_owners: BTreeMap::new(),
             resize: true,
             windowed: false,
             view_only: false,
@@ -294,6 +307,14 @@ mod tests {
                 enabled
             );
         }
+        let old: Settings = serde_json::from_str("{}")?;
+        assert!(old.smart_shortcuts && old.shortcut_owners.is_empty());
+        assert!(!serde_json::to_string(&old)?.contains("shortcut_owners"));
+        let own = r#"{"smart_shortcuts":false,"shortcut_owners":{"super+j":"linux","super+return":"mac"}}"#;
+        let own: Settings = serde_json::from_str(own)?;
+        assert!(!own.smart_shortcuts);
+        assert_eq!(own.shortcut_owners["super+j"], ShortcutOwner::Linux);
+        assert_eq!(own.shortcut_owners["super+return"], ShortcutOwner::Mac);
         Ok(())
     }
 

@@ -3,6 +3,7 @@ use super::{
     geometry::Geometry,
     keys::{Keyboard, Rect},
     overlay::{self, Bar, BlockedBanner},
+    shortcuts::Desktop,
     stream::Shape,
 };
 use crate::protocol::Size;
@@ -164,7 +165,7 @@ impl<T: Copy + Eq> Layer<T> {
     }
 }
 pub struct Display {
-    window: *mut SDL_Window,
+    pub(super) window: *mut SDL_Window,
     renderer: *mut SDL_Renderer,
     texture: *mut SDL_Texture,
     pub size: Size,
@@ -177,9 +178,12 @@ pub struct Display {
     cursor: *mut SDL_Cursor,
     pub changes: u32,
     pub geometry: Option<Geometry>,
+    // Looked up on first use. None if the compositor has no virtual keyboard.
+    pub(super) desktop: std::cell::RefCell<Option<Option<Desktop>>>,
 }
 impl Drop for Display {
     fn drop(&mut self) {
+        self.desktop.take();
         unsafe {
             SDL_SetCursor(SDL_GetDefaultCursor());
             if !self.cursor.is_null() {
@@ -251,6 +255,7 @@ impl Display {
                 cursor: null_mut(),
                 changes: 0,
                 geometry,
+                desktop: Default::default(),
             };
             ensure!(!d.renderer.is_null(), error());
             eprintln!(
@@ -340,9 +345,10 @@ impl Display {
     pub fn full(&self) -> bool {
         unsafe { SDL_GetWindowFlags(self.window).0 & SDL_WINDOW_FULLSCREEN.0 != 0 }
     }
-    pub fn keyboard_grab(&self, capture: bool) {
+    /// Returns whether the notice about it changed.
+    pub fn keyboard_grab(&self, capture: bool) -> bool {
         if unsafe { SDL_SetWindowKeyboardGrab(self.window, capture) } {
-            self.grab_error.set(None);
+            self.grab_error.take().is_some()
         } else {
             eprintln!("Could not change shortcut capture: {}", error());
             let message = if capture {
@@ -352,6 +358,7 @@ impl Display {
             };
             self.grab_error
                 .set(Some((std::time::Instant::now(), message)));
+            true
         }
     }
     pub fn expire_grab_notice(&self) -> bool {

@@ -50,6 +50,7 @@ crates/frostlight-linux/src/viewer/outbound/pacing_tests.rs
 crates/frostlight-linux/src/viewer/outbound/pacing_tests/ssh.rs
 crates/frostlight-linux/src/viewer/overlay.rs
 crates/frostlight-linux/src/viewer/picker.rs
+crates/frostlight-linux/src/viewer/shortcuts.rs
 crates/frostlight-linux/src/viewer/stream.rs
 crates/frostlight-mac/Cargo.toml
 crates/frostlight-mac/build.rs
@@ -105,6 +106,7 @@ docs/pacing.md
 docs/protocol-assessment.md
 docs/resident-host.md
 docs/sessions.md
+docs/shortcuts.md
 docs/source.md
 docs/transport.md
 docs/tray.md

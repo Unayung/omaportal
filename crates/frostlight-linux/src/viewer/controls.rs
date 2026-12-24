@@ -3,9 +3,10 @@ use super::{
     display::Display,
     keys::{Keyboard, mac_key, mods},
     overlay::{Action, Action::*, Bar, BlockedAction, BlockedBanner, BlockedKind},
+    shortcuts::{Shortcuts, Trigger, Verdict, modifier},
     stream::Sender,
 };
-use crate::protocol::{COMMAND, CONTROL, Command};
+use crate::protocol::{COMMAND, CONTROL, Command, SHIFT};
 use anyhow::Result;
 use sdl3_sys::everything::*;
 use std::{
@@ -15,6 +16,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+// Pointer travel that turns a Super+click into the desktop's window drag.
+const WINDOW_DRAG: f32 = 6.;
 const UNLOCK_POINTER_RETRY: Duration = Duration::from_secs(1);
 const UNLOCK_POINTER_WRITE_TIMEOUT: Duration = Duration::from_millis(50);
 
@@ -207,6 +210,15 @@ pub struct Controls {
     held_modifiers: SDL_Keymod,
     omarchy: bool,
     capture: bool,
+    // Shares Super with the desktop. None if every key we see is the Mac's.
+    shortcuts: Option<Shortcuts>,
+    // The desktop has Super until it is released.
+    yielded: bool,
+    lent_at: Option<Instant>,
+    // A turn of the wheel the desktop will want once it listens again.
+    desktop_scroll: Option<(Instant, i32)>,
+    // A Super+click for the Mac, or the start of the desktop's window drag.
+    super_press: Option<SDL_MouseButtonEvent>,
     grab: Option<bool>,
     unlock_pointer: Option<UnlockPointer>,
 }
@@ -216,8 +228,8 @@ pub struct Change {
     pub repaint: bool,
     pub resized: bool,
 }
-fn shortcut(k: SDL_Keycode, m: SDL_Keymod) -> Option<Action> {
-    if m.0 & SDL_KMOD_CTRL.0 == 0 || m.0 & SDL_KMOD_SHIFT.0 == 0 {
+fn shortcut(k: SDL_Keycode, held: i32) -> Option<Action> {
+    if held & CONTROL == 0 || held & SHIFT == 0 {
         return None;
     }
     match k {
@@ -248,7 +260,9 @@ pub(super) fn closes(e: SDL_Event) -> bool {
     unsafe {
         match SDL_EventType(e.r#type) {
             SDL_EVENT_QUIT | SDL_EVENT_WINDOW_CLOSE_REQUESTED => true,
-            SDL_EVENT_KEY_DOWN => matches!(shortcut(e.key.key, e.key.r#mod), Some(Disconnect)),
+            SDL_EVENT_KEY_DOWN => {
+                matches!(shortcut(e.key.key, mods(e.key.r#mod)), Some(Disconnect))
+            }
             _ => false,
         }
     }
@@ -303,17 +317,20 @@ fn wait_offline(delay: std::time::Duration, offer: bool, resumed: impl Fn() -> b
 }
 impl Controls {
     pub fn new(allowed: bool, options: &Options, muted: bool) -> Self {
+        let settings = &options.machine.settings;
+        let app = options.target.window().is_some();
+        let share = app && allowed && !options.bench && settings.smart_shortcuts;
         Self {
             bar: Bar {
-                app: options.target.window().is_some(),
-                expanded: !options.bench && options.target.window().is_none(),
+                app,
+                expanded: !options.bench && !app,
                 muted,
-                keyboard: options.machine.settings.keyboard,
+                keyboard: settings.keyboard,
                 full: false,
                 hover: None,
             },
             keyboard: Keyboard {
-                open: options.machine.settings.keyboard,
+                open: settings.keyboard,
                 ..Default::default()
             },
             blocked: None,
@@ -326,9 +343,13 @@ impl Controls {
             wheel: WheelMotion::default(),
             shortcut: None,
             held_modifiers: SDL_KMOD_NONE,
-            omarchy: options.machine.settings.omarchy_shortcuts,
-            capture: options.target.window().is_some()
-                && options.machine.settings.capture_shortcuts,
+            omarchy: settings.omarchy_shortcuts,
+            capture: app && settings.capture_shortcuts,
+            shortcuts: (share && !settings.capture_shortcuts).then(|| Shortcuts::new(settings)),
+            yielded: false,
+            lent_at: None,
+            desktop_scroll: None,
+            super_press: None,
             grab: None,
             unlock_pointer: UnlockPointer::new(options, allowed),
         }
@@ -348,24 +369,25 @@ impl Controls {
         true
     }
     fn key_modifiers(&mut self, k: &SDL_KeyboardEvent) -> i32 {
-        let key = match k.key {
-            SDLK_LCTRL => SDL_KMOD_LCTRL,
-            SDLK_RCTRL => SDL_KMOD_RCTRL,
-            SDLK_LGUI => SDL_KMOD_LGUI,
-            SDLK_RGUI => SDL_KMOD_RGUI,
-            _ => SDL_KMOD_NONE,
-        };
+        let key = modifier(k.key).unwrap_or(SDL_KMOD_NONE);
         if k.down {
             self.held_modifiers.0 |= key.0;
         } else {
-            self.held_modifiers.0 &= !key.0;
+            // Focus can arrive with Super held and not say which one.
+            for pair in [SDL_KMOD_SHIFT, SDL_KMOD_CTRL, SDL_KMOD_ALT, SDL_KMOD_GUI] {
+                if key.0 & pair.0 != 0 {
+                    self.held_modifiers.0 &= !pair.0;
+                }
+            }
         }
+        self.yielded &= self.held_modifiers.0 & SDL_KMOD_GUI.0 != 0;
         let mut flags = mods(k.r#mod);
         let super_held = self.held_modifiers.0 & SDL_KMOD_GUI.0 != 0;
         // Omarchy sends Super+A/C/X/V as a Ctrl modifier mask without a
         // Ctrl press. SDL Wayland sets both Ctrl bits for a mask-only Ctrl.
         // Keep physical Ctrl+C (interrupt) and modified chords intact.
-        if self.omarchy
+        // Dictation and clipboard tools paste the same way.
+        if (self.omarchy || self.shortcuts.is_some())
             && self.bar.app
             && matches!(k.key, SDLK_A | SDLK_C | SDLK_X | SDLK_V)
             && self.held_modifiers.0 & SDL_KMOD_CTRL.0 == 0
@@ -376,10 +398,36 @@ impl Controls {
         }
         // Restoring the compositor mask can leave the opposite GUI bit set
         // on the final Super release even though neither key is down.
-        if self.omarchy && self.bar.app && !k.down && key.0 & SDL_KMOD_GUI.0 != 0 && !super_held {
+        if (self.omarchy || self.shortcuts.is_some())
+            && self.bar.app
+            && !k.down
+            && key.0 & SDL_KMOD_GUI.0 != 0
+            && !super_held
+        {
             flags &= !COMMAND;
         }
-        flags
+        flags | self.shared_modifiers()
+    }
+    // Lending the desktop a key leaves SDL with that keyboard's modifiers.
+    fn shared_modifiers(&self) -> i32 {
+        if self.shortcuts.is_some() {
+            mods(self.held_modifiers)
+        } else {
+            0
+        }
+    }
+    fn modifiers(&self) -> i32 {
+        mods(unsafe { SDL_GetModState() }) | self.shared_modifiers()
+    }
+    // Super belongs to us until another modifier joins it or the desktop
+    // starts moving windows with it.
+    fn holds_super(&self) -> bool {
+        !self.yielded && self.shared_modifiers() == COMMAND
+    }
+    // Whatever the desktop makes of a lent button or scroll comes back at once.
+    fn returned(&self) -> bool {
+        self.lent_at
+            .is_some_and(|at| at.elapsed() < Duration::from_millis(100))
     }
     pub fn dispatch(
         &mut self,
@@ -387,19 +435,33 @@ impl Controls {
         tx: &Sender,
         event: Option<SDL_Event>,
     ) -> Result<Change> {
+        if self.shortcuts.is_some() && !d.shares_shortcuts() {
+            self.shortcuts = None;
+        }
         let mut change = if let Some(event) = event {
             self.handle(d, tx, event)?
         } else {
             Change::default()
         };
+        if let Some(s) = &self.shortcuts
+            && let Some((_, steps)) = self
+                .desktop_scroll
+                .take_if(|(at, _)| at.elapsed() > s.scroll_delay())
+        {
+            d.lend_wheel(steps);
+            self.lent_at = Some(Instant::now());
+        }
         // Wayland confirms fullscreen asynchronously. Compositor shortcuts
         // can also change it independently of our fullscreen button.
         let full = d.full();
-        let grab = self.allowed && !self.bench && (self.capture || full);
+        let wanted = match self.shortcuts {
+            Some(_) => self.holds_super(),
+            None => self.capture || full,
+        };
+        let grab = self.allowed && !self.bench && wanted;
         if self.grab != Some(grab) {
-            d.keyboard_grab(grab);
+            change.repaint |= d.keyboard_grab(grab);
             self.grab = Some(grab);
-            change.repaint = true;
         }
         change.repaint |= self.bar.full != full || d.expire_grab_notice();
         self.bar.full = full;
@@ -410,7 +472,7 @@ impl Controls {
             return Ok(false);
         };
         if self.allowed {
-            tx.send(Command::Move(x, y, mods(unsafe { SDL_GetModState() })))?;
+            tx.send(Command::Move(x, y, self.modifiers()))?;
         }
         Ok(true)
     }
@@ -435,9 +497,15 @@ impl Controls {
         }
         Ok(())
     }
-    fn on_key(&mut self, tx: &Sender, k: SDL_KeyboardEvent, change: &mut Change) -> Result<()> {
+    fn on_key(
+        &mut self,
+        d: &Display,
+        tx: &Sender,
+        mut k: SDL_KeyboardEvent,
+        change: &mut Change,
+    ) -> Result<()> {
         let flags = self.key_modifiers(&k);
-        if self.bar.app && k.down && k.key == SDLK_Q && k.r#mod.0 & SDL_KMOD_GUI.0 != 0 {
+        if self.bar.app && k.down && k.key == SDLK_Q && flags & COMMAND != 0 {
             change.action = Some(Disconnect);
         } else if self.shortcut == Some(k.key) {
             if !k.down {
@@ -445,10 +513,29 @@ impl Controls {
             }
         } else if k.down
             && !k.repeat
-            && let Some(a) = shortcut(k.key, k.r#mod)
+            && let Some(a) = shortcut(k.key, flags)
         {
             change.action = Some(a);
             self.shortcut = Some(k.key);
+        } else if let Some(s) = &mut self.shortcuts
+            && !self.yielded
+            && s.route(&mut k, flags, Instant::now(), |raw, held| {
+                d.lend_key(raw, held)
+            }) == Verdict::Consumed
+        {
+            // The desktop's, unless it hands the key back.
+        } else if k.key == SDLK_INSERT && k.down && matches!(flags, SHIFT | CONTROL) {
+            // A Mac has no Insert key. Dictation and clipboard tools use it to
+            // paste.
+            self.shortcut = Some(k.key);
+            if flags == SHIFT && tx.transfers() {
+                tx.paste(None)?;
+            } else {
+                let code = if flags == SHIFT { 9 } else { 8 };
+                for down in [true, false] {
+                    self.send(tx, Command::Key(code, down, false, COMMAND))?;
+                }
+            }
         } else if tx.transfers() && k.key == SDLK_V && k.down && flags == COMMAND {
             self.shortcut = Some(k.key);
             if !k.repeat {
@@ -479,6 +566,13 @@ impl Controls {
         let size = d.window_size();
         let (x, y) = (m.x as f64, m.y as f64);
         self.keyboard.hover = self.keyboard.hit(size, x, y);
+        if let Some(b) = self.super_press
+            && (m.x - b.x).hypot(m.y - b.y) >= WINDOW_DRAG
+        {
+            self.super_press = None;
+            self.yielded = d.lend_button(b.button);
+            self.lent_at = Some(Instant::now());
+        }
         if self.local_buttons != 0 {
             return Ok(());
         }
@@ -497,7 +591,7 @@ impl Controls {
         if let Some((nx, ny)) = mapped {
             let sent_unlock = drag && self.unlock_drag(nx, ny);
             if !sent_unlock && self.allowed {
-                tx.send(Command::Move(nx, ny, mods(unsafe { SDL_GetModState() })))?;
+                tx.send(Command::Move(nx, ny, self.modifiers()))?;
             }
         }
         self.local_cursor = self.bar.hover.is_some()
@@ -519,8 +613,23 @@ impl Controls {
         let action = self.bar.hit(size, x, y);
         let over_banner = self.blocked.is_some_and(|banner| banner.contains(size, x, y));
         let mask = 1u32.checked_shl(b.button as u32).unwrap_or(0);
+        if self.returned() {
+            self.local_buttons &= !mask;
+            return Ok(());
+        }
         if !b.down && self.local_buttons & mask != 0 {
             self.local_buttons &= !mask;
+            if let Some(press) = self.super_press.take_if(|p| p.button == b.button)
+                && let Some((nx, ny)) = d.pointer(press.x, press.y, true)
+            {
+                let button = [0, 0, 2, 1][b.button as usize];
+                tx.send(Command::Move(nx, ny, COMMAND))?;
+                for down in [true, false] {
+                    let clicks = press.clicks as i32;
+                    tx.send(Command::Button(button, down, clicks, COMMAND))?;
+                }
+                return Ok(());
+            }
             if b.button == 1
                 && let Some(pressed) = self.keyboard.pressed.take()
                 && cap == Some(pressed)
@@ -553,6 +662,14 @@ impl Controls {
                     change.action = action;
                 }
             }
+        } else if b.down
+            && self.holds_super()
+            && let Some(s) = &self.shortcuts
+            && s.uses(Trigger::Button(b.button), COMMAND)
+        {
+            // Super+click is the app's. Super+drag moves the window.
+            self.local_buttons |= mask;
+            self.super_press = Some(b);
         } else if let Some((nx, ny)) = d.pointer(b.x, b.y, !b.down)
             && (1..=3).contains(&b.button)
         {
@@ -560,7 +677,7 @@ impl Controls {
                 self.dragging = b.down;
             }
             if !self.unlock_button(b.button, b.down, nx, ny) && self.allowed {
-                let m = mods(unsafe { SDL_GetModState() });
+                let m = self.modifiers();
                 tx.send(Command::Move(nx, ny, m))?;
                 tx.send(Command::Button(
                     [0, 0, 2, 1][b.button as usize],
@@ -578,8 +695,18 @@ impl Controls {
         let over_ui = self.bar.hit(size, x, y).is_some()
             || self.blocked.is_some_and(|banner| banner.contains(size, x, y))
             || self.keyboard.hit(size, x, y).is_some();
-        if !over_ui && self.pointer(d, tx, w.mouse_x, w.mouse_y, false)? {
-            let modifiers = mods(unsafe { SDL_GetModState() });
+        if self.returned() {
+            return Ok(());
+        }
+        if self.holds_super()
+            && let Some(s) = &self.shortcuts
+            && s.uses(Trigger::Wheel, COMMAND)
+        {
+            if w.y != 0. {
+                self.desktop_scroll = Some((Instant::now(), w.y.signum() as i32));
+            }
+        } else if !over_ui && self.pointer(d, tx, w.mouse_x, w.mouse_y, false)? {
+            let modifiers = self.modifiers();
             let (dy, dx) = self.wheel.pixels(w.y, w.x, modifiers);
             if (dy, dx) != (0, 0) {
                 self.send(tx, Command::Wheel(dy, dx, modifiers))?;
@@ -601,7 +728,15 @@ impl Controls {
                 change.resized = true;
                 change.repaint = true;
             }
-            SDL_EVENT_WINDOW_EXPOSED | SDL_EVENT_WINDOW_FOCUS_GAINED => change.repaint = true,
+            SDL_EVENT_WINDOW_EXPOSED => change.repaint = true,
+            SDL_EVENT_WINDOW_FOCUS_GAINED => {
+                if let Some(s) = &mut self.shortcuts {
+                    s.refresh();
+                    // Switching workspaces back and forth keeps Super down.
+                    self.held_modifiers = unsafe { SDL_GetModState() };
+                }
+                change.repaint = true;
+            }
             SDL_EVENT_WINDOW_MOUSE_LEAVE => {
                 self.wheel = WheelMotion::default();
                 self.maybe_drag_out(tx)?;
@@ -614,6 +749,12 @@ impl Controls {
                 self.drops.clear();
                 self.shortcut = None;
                 self.held_modifiers = SDL_KMOD_NONE;
+                self.yielded = false;
+                self.super_press = None;
+                self.desktop_scroll = None;
+                if let Some(s) = &mut self.shortcuts {
+                    s.reset();
+                }
                 self.dragging = false;
                 self.local_buttons = 0;
                 if let Some(p) = &mut self.unlock_pointer {
@@ -649,7 +790,7 @@ impl Controls {
                 tx.paste(Some(std::mem::take(&mut self.drops)))?;
             }
             SDL_EVENT_KEY_DOWN | SDL_EVENT_KEY_UP => {
-                self.on_key(tx, unsafe { e.key }, &mut change)?;
+                self.on_key(d, tx, unsafe { e.key }, &mut change)?;
             }
             SDL_EVENT_MOUSE_MOTION if !self.bench => {
                 self.on_motion(d, tx, unsafe { e.motion })?;
@@ -813,6 +954,112 @@ mod tests {
         );
     }
 
+    // Nothing here can lend a key, so a shortcut left to Linux just vanishes.
+    fn super_is_shared(
+        d: &Display,
+        tx: &Sender,
+        expect: &mut impl FnMut(&str) -> Result<()>,
+    ) -> Result<()> {
+        let mut c = Controls::new(true, &Options::default(), false);
+        c.bar.app = true;
+        c.bar.expanded = false;
+        c.shortcuts = Some(Shortcuts::listed(serde_json::json!([
+            {"modmask": 64, "key": "RIGHT"},
+            {"modmask": 64, "key": "T"},
+            {"modmask": 64, "key": "mouse:272", "mouse": true},
+            {"modmask": 64, "key": "mouse_up"},
+        ])));
+        let key = |c: &mut Controls, key, down, held| {
+            let event = SDL_KeyboardEvent {
+                r#type: if down {
+                    SDL_EVENT_KEY_DOWN
+                } else {
+                    SDL_EVENT_KEY_UP
+                },
+                key,
+                down,
+                r#mod: held,
+                ..Default::default()
+            };
+            c.handle(d, tx, SDL_Event { key: event })
+        };
+        let button = |c: &mut Controls, down| {
+            let event = SDL_MouseButtonEvent {
+                r#type: if down {
+                    SDL_EVENT_MOUSE_BUTTON_DOWN
+                } else {
+                    SDL_EVENT_MOUSE_BUTTON_UP
+                },
+                button: 1,
+                clicks: 1,
+                down,
+                x: 600.,
+                y: 400.,
+                ..Default::default()
+            };
+            c.handle(d, tx, SDL_Event { button: event })
+        };
+        let motion = |c: &mut Controls, x| {
+            let event = SDL_MouseMotionEvent {
+                r#type: SDL_EVENT_MOUSE_MOTION,
+                state: SDL_BUTTON_LMASK,
+                x,
+                y: 400.,
+                ..Default::default()
+            };
+            c.handle(d, tx, SDL_Event { motion: event })
+        };
+        assert!(!c.holds_super());
+        key(&mut c, SDLK_LGUI, true, SDL_KMOD_LGUI)?;
+        assert!(c.holds_super());
+        // SDL can lose Super after another keyboard has spoken.
+        for (k, held) in [
+            (SDLK_T, SDL_KMOD_LGUI),
+            (SDLK_RIGHT, SDL_KMOD_LGUI),
+            (SDLK_T, SDL_KMOD_NONE),
+        ] {
+            key(&mut c, k, true, held)?;
+            key(&mut c, k, false, held)?;
+        }
+        expect("I 1 K 55 1 0 8\nI 1 K 17 1 0 8\nI 1 K 17 0 0 8\nI 1 K 17 1 0 8\nI 1 K 17 0 0 8")?;
+        // Super+click selects in the app, even with an unsteady hand.
+        button(&mut c, true)?;
+        motion(&mut c, 603.)?;
+        expect("")?;
+        button(&mut c, false)?;
+        let (x, y) = d.pointer(600., 400., true).unwrap();
+        expect(&format!("I 1 M {x} {y} 0 8\nI 1 B 0 1 1 8\nI 1 B 0 0 1 8"))?;
+        // Super+drag is the desktop's from start to finish.
+        button(&mut c, true)?;
+        motion(&mut c, 620.)?;
+        assert!(c.super_press.is_none() && c.returned());
+        button(&mut c, false)?;
+        assert_eq!(c.local_buttons, 0);
+        let wheel = SDL_MouseWheelEvent {
+            r#type: SDL_EVENT_MOUSE_WHEEL,
+            y: 1.,
+            mouse_x: 600.,
+            mouse_y: 400.,
+            ..Default::default()
+        };
+        c.lent_at = None;
+        c.handle(d, tx, SDL_Event { wheel })?;
+        assert_eq!(c.desktop_scroll.map(|(_, steps)| steps), Some(1));
+        expect("")?;
+        // A longer shortcut is the desktop's to refuse.
+        key(&mut c, SDLK_LSHIFT, true, SDL_KMOD_LGUI | SDL_KMOD_LSHIFT)?;
+        assert!(!c.holds_super());
+        key(&mut c, SDLK_LSHIFT, false, SDL_KMOD_LGUI)?;
+        key(&mut c, SDLK_LGUI, false, SDL_KMOD_RGUI)?;
+        expect("I 1 K 56 1 0 9\nI 1 K 56 0 0 8\nI 1 K 55 0 0 0")?;
+        // Tools paste into any window with Shift+Insert or a bare Ctrl+V.
+        assert!(!tx.transfers());
+        key(&mut c, SDLK_INSERT, true, SDL_KMOD_LSHIFT)?;
+        key(&mut c, SDLK_INSERT, false, SDL_KMOD_NONE)?;
+        key(&mut c, SDLK_V, true, SDL_KMOD_CTRL)?;
+        expect("I 1 K 9 1 0 8\nI 1 K 9 0 0 8\nI 1 K 9 1 0 8")
+    }
+
     #[test]
     fn offscreen_session() -> Result<()> {
         // Never open a visible window or connect to a real user session in tests.
@@ -908,6 +1155,7 @@ mod tests {
             },
         };
         assert!(matches!(c.handle(&d, &tx, quit)?.action, Some(Disconnect)));
+        super_is_shared(&d, &tx, &mut expect)?;
         // Exercise the whole SDL-to-wire path with compositor-only Ctrl.
         // Transfers are disabled here so V is a key, never a clipboard read.
         assert!(!tx.transfers());
