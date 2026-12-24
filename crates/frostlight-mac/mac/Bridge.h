@@ -45,16 +45,20 @@ void closeWindow(void);
 void watchClipboard(void);
 void beginCopy(void);
 // Call followDrag before the left button goes down or up. If files are dragged
-// in between, a RECORD_FILES says so. exportDrag sends them from a thread of
-// its own, or a RECORD_FILES if that is impossible.
+// in between, a RECORD_FILES says so, and exportDrag returns true. It sends them
+// from a thread of its own, or a RECORD_FILES if that is impossible: one answer
+// for each call, in the same order.
 void followDrag(bool down);
-void exportDrag(void);
+bool exportDrag(void);
 bool importClipboard(const uint8_t *data, size_t length);
-// Promise the Linux clipboard to Mac apps. When one asks, the AppKit thread
-// sends a RECORD_WANTED and waits a few seconds for provideClipboard, so the
-// reader must never wait for AppKit in turn. Length zero means there is none.
-void offerClipboard(uint32_t kinds);
-void provideClipboard(const uint8_t *data, size_t length);
+// Promise the Linux clipboard to Mac apps, unless something was copied here that
+// the viewer hadn't heard of. A change has a number on either side. When an app
+// asks, the AppKit thread sends a RECORD_WANTED and waits for provideClipboard,
+// longer if clipboardArrives says that it is on its way. The reader must never
+// wait for AppKit in turn. Length zero means there is none.
+void offerClipboard(uint32_t kinds, uint32_t change, uint32_t heard);
+void clipboardArrives(void);
+void provideClipboard(uint32_t change, const uint8_t *data, size_t length);
 bool postInput(uint32_t screen, uint8_t kind, int32_t a, int32_t b, int32_t c, int32_t modifiers);
 // Type text that no key stands for, up to 20 UTF-16 units. reportCaret gives
 // the app waitMs to catch up, then sends a RECORD_CARET from its own thread.
@@ -87,6 +91,8 @@ _Noreturn void frostlightExit(int32_t code);
 // pattern. Reconnect must wake the reader without waiting for a socket writer.
 void frostlightRead(uint32_t screen, bool allowed);
 void frostlightReconnect(void);
+// Let go of what the viewer holds down. No more input follows.
+void frostlightRelease(void);
 
 // The resize path advances the atomic generation. Capture snapshots it before
 // asynchronous encoding and returns that same generation with the media.
@@ -98,7 +104,9 @@ uint64_t frostlightGeometry(void);
 void frostlightSend(const uint8_t *bytes, size_t length);
 void frostlightRecord(uint32_t kind, const uint8_t *bytes, size_t length);
 void frostlightMedia(const uint8_t *bytes, size_t length, uint64_t timeUs, uint64_t geometry, bool audio);
-void frostlightClipboard(const uint8_t *bytes, size_t length, bool drag);
+// The clipboard waits for its turn, so never call it on the main thread. The
+// change is its number, and zero for a drag.
+void frostlightClipboard(const uint8_t *bytes, size_t length, uint32_t change, bool drag);
 
 // Only frostlightQuery's serial worker may use out. Rust exclusively owns
 // the reply buffer and copies bytes synchronously, even for binary replies.

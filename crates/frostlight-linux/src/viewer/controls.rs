@@ -546,6 +546,9 @@ impl Controls {
             Ok(())
         }
     }
+    fn let_go(&self, tx: &Sender) -> Result<()> {
+        if self.allowed { tx.let_go() } else { Ok(()) }
+    }
     fn clear_hover(&mut self) {
         self.bar.hover = None;
         if let Some(banner) = &mut self.banner {
@@ -573,13 +576,6 @@ impl Controls {
         self.dragging = false;
         let delivery = tx.drag_out()?;
         let label = self.files.take();
-        if label.is_some() {
-            // The drag goes on here. On the Mac, the files might fall into a
-            // folder at the edge of the window.
-            for down in [true, false] {
-                tx.send(Command::Key(53, down, false, 0))?;
-            }
-        }
         if !label.is_some_and(|label| d.drag_out(&label, &delivery)) {
             delivery.over(true);
         }
@@ -697,7 +693,7 @@ impl Controls {
     fn open_menu(&mut self, d: &Display, tx: &Sender) -> Result<()> {
         self.compose(d, tx, Draft::default())?;
         // Whatever is held down now is let go of here.
-        self.send(tx, Command::Reset)?;
+        self.let_go(tx)?;
         self.dragging = false;
         self.rolling = false;
         self.send(tx, Command::Menu(0))?;
@@ -1099,7 +1095,7 @@ impl Controls {
                 self.keyboard.reset();
             }
             Some(Fullscreen) => {
-                self.send(tx, Command::Reset)?;
+                self.let_go(tx)?;
                 d.toggle()?;
                 self.bar.hover = None;
                 change.repaint = true;
@@ -1715,12 +1711,11 @@ mod tests {
         let press = |down| format!("I 1 M {mx} {my} 0 0\nI 1 B 0 {down} 1 0");
         // With a button held, the Mac's pointer stays at the edge.
         let edge = format!("I 1 M 0 {my} 0 0");
-        let ended = "I 1 D\nI 1 K 53 1 0 0\nI 1 K 53 0 0 0";
-        // An older Mac has to be asked every time, and goes on with its drag.
-        for (able, files, said) in [
-            ("", false, format!("I 1 D\n{edge}")),
-            ("drags", false, edge.clone()),
-            ("drags", true, format!("{ended}\n{edge}")),
+        // An older Mac has to be asked every time.
+        for (able, files, asked) in [
+            ("", false, true),
+            ("drags", false, false),
+            ("drags", true, true),
         ] {
             tx.able(&crate::protocol::Abilities::parse(&format!("9.0.0 {able}")));
             button(&mut c, true)?;
@@ -1740,7 +1735,7 @@ mod tests {
             c.on_motion(d, &tx, motion)?;
             expect(&edge)?;
             leave(&mut c, true)?;
-            expect(&said)?;
+            expect(&format!("{}{edge}", if asked { "I 1 D\n" } else { "" }))?;
             button(&mut c, false)?;
             expect(&press(0))?;
             leave(&mut c, false)?;
@@ -1753,7 +1748,7 @@ mod tests {
         leave(&mut c, true)?;
         expect(&format!("{}\n{edge}", press(1)))?;
         c.drag_files(d, &tx, "a.pdf".into())?;
-        expect(ended)
+        expect("I 1 D")
     }
 
     #[test]

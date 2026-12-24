@@ -79,9 +79,11 @@ app, just as they can run anything else in your Mac account.
   the viewer, with a shortcut or from a menu. It announces other changes
   without their content, and never sends what a password manager marked as
   concealed. Linux content crosses when you paste it, or when an app on the
-  Mac reads the clipboard after you opened a menu there. Verify the
-  selection before pasting and treat received files as untrusted. Disable **Clipboard and files** or use `--no-clipboard`
-  when unnecessary.
+  Mac reads the clipboard after you opened a menu there. That can be one that
+  watches the clipboard. Each such click offers what Linux has at that moment
+  once, and never files. Copying something else on Linux ends the offer.
+  Verify the selection before pasting and treat received files as untrusted.
+  Disable **Clipboard and files** or use `--no-clipboard` when unnecessary.
 - **Notifications.** While connected, the Mac sends the titles and texts of
   the notifications that it shows, over SSH. Linux shows those of apps that you
   used from there, drops the others unless you chose all apps, and stores none.

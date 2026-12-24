@@ -5,8 +5,10 @@
 
 enum { MAX_ROWS = 3000, MAX_DEPTH = 5, MAX_TITLE = 200, MAX_RECORD = 16 * 1024 };
 
-// Seconds for all menus of an app together.
+// Seconds for all menus of an app together, and for one answer. An app that
+// hangs must not keep us for longer.
 static const CFTimeInterval Patience = 3;
+static const float Answer = 0.5;
 
 // Everything here belongs to the menu queue. Number 1 is the first row.
 static NSMutableArray *rows;
@@ -48,6 +50,7 @@ static void visit(id menu, int depth) {
     for (NSUInteger i = depth ? 0 : 1; i < items.count; i++) {
         if (rows.count >= MAX_ROWS || CFAbsoluteTimeGetCurrent() > deadline)
             return;
+        AXUIElementSetMessagingTimeout((__bridge AXUIElementRef)items[i], Answer);
         NSArray *found = values(items[i], names);
         NSString *title = field(value(found, 0, NSString.class));
         // A line between two groups.
@@ -81,8 +84,7 @@ static void list(void) {
     sent = CFAbsoluteTimeGetCurrent();
     deadline = sent + Patience;
     id app = CFBridgingRelease(AXUIElementCreateApplication(mirroredApp()));
-    // An app that hangs must not keep us for longer.
-    AXUIElementSetMessagingTimeout((__bridge AXUIElementRef)app, 0.5);
+    AXUIElementSetMessagingTimeout((__bridge AXUIElementRef)app, Answer);
     id bar = value(values(app, @[ (__bridge id)kAXMenuBarAttribute ]), 0, NSObject.class);
     if (bar && CFGetTypeID((__bridge CFTypeRef)bar) == AXUIElementGetTypeID())
         visit(bar, 0);

@@ -53,7 +53,10 @@ untouched.
 
 When the mirror ends, however it does, the window returns to the place and size
 it had before. If its display is gone by then, it comes to the primary one. A
-window that someone has moved on the Mac in the meantime stays where it is.
+window that someone has moved on the Mac in the meantime stays where it is. If
+the app hangs at that moment, the next mirror of the window puts it back. A
+window that opened during the mirror has no place to go back to, so it keeps the
+size it has.
 
 ### Companion windows and blocked input
 

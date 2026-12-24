@@ -104,6 +104,15 @@ static void dragsFiles(NSPasteboard *pb) {
                                              relativeToURL:nil]
                                  .path]);
     }
+    // Some of the files would look like all of them.
+    mail.quiet = false;
+    mail.names = @[ @"first" ];
+    [mail drag:pb];
+    NSPasteboardItem *missing = [NSPasteboardItem new];
+    [missing setString:@"public.data" forType:Promise];
+    [pb writeObjects:@[ missing ]];
+    assert(!taken(pb, 0.8, &why) && why == KEPT_HERE);
+
     mail.broken = true;
     mail.names = @[ @"lost" ];
     [mail drag:pb];
@@ -129,6 +138,153 @@ static void dragsFiles(NSPasteboard *pb) {
     [pb clearContents];
     assert([pb setString:@"text" forType:NSPasteboardTypeString]);
     assert(!describeDrag(pb) && !taken(pb, 5, &why) && why == KEPT_HERE);
+}
+
+static int fetched;
+static NSData *linux;
+
+static NSData * (^fetch)(void) = ^NSData * {
+    fetched++;
+    return linux;
+};
+
+// Gives the promises their turn on the main thread.
+static void settle(void) { CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.1, false); }
+
+static NSData *utf8(NSString *text) { return [text dataUsingEncoding:NSUTF8StringEncoding]; }
+
+// What an app on this Mac copied, in more than one way.
+static void copyHere(NSPasteboard *pb) {
+    NSPasteboardItem *one = [NSPasteboardItem new], *two = [NSPasteboardItem new];
+    [one setString:@"rich" forType:NSPasteboardTypeRTF];
+    [one setString:@"plain" forType:NSPasteboardTypeString];
+    [one setData:utf8(@"its own") forType:@"com.example.document"];
+    [two setString:@"file:///etc/hosts" forType:NSPasteboardTypeFileURL];
+    [pb clearContents];
+    assert(([pb writeObjects:@[ one, two ]]));
+    assert(![pb.types containsObject:FromLinux]);
+}
+
+static bool isHere(NSPasteboard *pb) {
+    NSArray<NSPasteboardItem *> *items = pb.pasteboardItems;
+    return items.count == 2 && [[items[0] stringForType:NSPasteboardTypeRTF] isEqual:@"rich"] &&
+           [[items[0] stringForType:NSPasteboardTypeString] isEqual:@"plain"] &&
+           [[items[0] dataForType:@"com.example.document"] isEqual:utf8(@"its own")] &&
+           [[items[1] stringForType:NSPasteboardTypeFileURL] isEqual:@"file:///etc/hosts"];
+}
+
+static void offers(NSPasteboard *pb, NSData *text, NSData *png) {
+    uint8_t why;
+    linux = text;
+    fetched = 0;
+    copyHere(pb);
+    known = pb.changeCount;
+    // It is only fetched when something wants it, and once.
+    offer(pb, CLIP_TEXT | CLIP_CONCEALED, 5, 0, fetch);
+    NSInteger change = pb.changeCount;
+    assert(change != known - 1 && known == change);
+    assert([pb.types containsObject:Concealed] && [pb.types containsObject:FromLinux]);
+    offer(pb, CLIP_TEXT | CLIP_CONCEALED, 5, 0, fetch);
+    settle();
+    assert(!fetched && pb.changeCount == change);
+    for (int i = 0; i < 2; i++)
+        assert([[pb stringForType:NSPasteboardTypeString] isEqual:@"frostlight 👋\n"]);
+    settle();
+    offer(pb, CLIP_TEXT | CLIP_CONCEALED, 5, 0, fetch);
+    assert(fetched == 1 && pb.changeCount == change);
+    // Now it is what this Mac has.
+    withdraw(pb);
+    assert(pb.changeCount == change && ![pb dataForType:Before].length);
+    assert([[pb stringForType:NSPasteboardTypeString] isEqual:@"frostlight 👋\n"]);
+
+    // Nothing wanted it, so everything is as it was, however many mirrors
+    // there were in between. No mirror takes that for something new.
+    copyHere(pb);
+    known = pb.changeCount;
+    offer(pb, CLIP_TEXT, 6, 0, fetch);
+    withdraw(pb);
+    assert(fetched == 1 && isHere(pb) && [pb.types containsObject:FromLinux]);
+    offer(pb, CLIP_TEXT, 6, 0, fetch);
+    offered = nil;
+    offer(pb, CLIP_IMAGE, 7, 0, fetch);
+    // Something else was copied on Linux.
+    offer(pb, CLIP_TEXT, 6, 0, fetch);
+    assert([pb.types containsObject:NSPasteboardTypeString]);
+    withdraw(pb);
+    assert(isHere(pb));
+    // Not even a promise that failed stays behind.
+    linux = nil;
+    offer(pb, CLIP_TEXT, 8, 0, fetch);
+    assert(![pb stringForType:NSPasteboardTypeString].length && fetched == 2);
+    change = pb.changeCount;
+    // macOS won't ask for that one again.
+    offer(pb, CLIP_TEXT, 8, 0, fetch);
+    assert(pb.changeCount != change);
+    assert(![pb stringForType:NSPasteboardTypeString].length && fetched == 3);
+    withdraw(pb);
+    assert(isHere(pb));
+    // Too late for the app that asked, but not for the next one.
+    offer(pb, CLIP_TEXT, 8, 0, fetch);
+    assert(![pb stringForType:NSPasteboardTypeString].length && fetched == 4);
+    deliverLate(pb, 7, text);
+    assert(![pb stringForType:NSPasteboardTypeString].length);
+    deliverLate(pb, 8, text);
+    change = pb.changeCount;
+    offer(pb, CLIP_TEXT, 8, 0, fetch);
+    deliverLate(pb, 8, utf8(@"Ttwice"));
+    assert(pb.changeCount == change && [readPasteboard(pb, &why) isEqual:text] && fetched == 4);
+    withdraw(pb);
+    assert(pb.changeCount == change);
+
+    // Linux doesn't know yet that something was copied here.
+    copyHere(pb);
+    change = pb.changeCount;
+    offer(pb, CLIP_TEXT, 9, 0, fetch);
+    assert(pb.changeCount == change);
+    known = change;
+    told = (uint32_t)change;
+    offer(pb, CLIP_TEXT, 9, 0, fetch);
+    assert(pb.changeCount == change);
+    offer(pb, CLIP_TEXT, 9, told, fetch);
+    assert(pb.changeCount != change);
+    // Someone copies something at the Mac.
+    copyHere(pb);
+    change = pb.changeCount;
+    withdraw(pb);
+    assert(pb.changeCount == change);
+
+    // A password must not come back later, when its manager has cleared it.
+    NSPasteboardItem *password = [NSPasteboardItem new];
+    [password setString:@"hunter2" forType:NSPasteboardTypeString];
+    [password setString:@"" forType:Concealed];
+    [pb clearContents];
+    [pb writeObjects:@[ password ]];
+    known = pb.changeCount;
+    offer(pb, CLIP_TEXT, 10, told, fetch);
+    assert(![[pb dataForType:Before] isEqual:NSData.data]);
+    withdraw(pb);
+    assert(!pb.types.count);
+
+    // An image has two types, and the other one doesn't need another fetch.
+    linux = png;
+    fetched = 0;
+    offer(pb, CLIP_IMAGE, 11, told, fetch);
+    assert([pb dataForType:NSPasteboardTypePNG].length);
+    // From here on, it is there without the promise.
+    settle();
+    assert(!offered.packet);
+    withdraw(pb);
+    assert([[NSImage alloc] initWithPasteboard:pb].isValid && fetched == 1);
+    // macOS would make a different one from the PNG.
+    NSData *image = [png subdataWithRange:NSMakeRange(1, png.length - 1)];
+    assert([[pb dataForType:NSPasteboardTypeTIFF]
+        isEqual:[NSBitmapImageRep imageRepWithData:image].TIFFRepresentation]);
+    // Not what was offered.
+    offer(pb, CLIP_TEXT, 12, told, fetch);
+    assert(![pb stringForType:NSPasteboardTypeString].length && fetched == 2);
+    withdraw(pb);
+    assert([[NSImage alloc] initWithPasteboard:pb].isValid);
+    told = 0;
 }
 
 int main(void) {
@@ -176,30 +332,7 @@ int main(void) {
         assert(!readPasteboard(pb, &why) && why == KEPT_TOO_LARGE);
         [NSFileManager.defaultManager removeItemAtURL:sparse error:nil];
 
-        // Linux's clipboard is fetched once, when something wants it.
-        __block int fetched = 0;
-        LinuxClipboard *source = [[LinuxClipboard alloc] initWithSource:^{
-            fetched++;
-            return text;
-        }];
-        assert(promise(pb, CLIP_TEXT | CLIP_CONCEALED, source));
-        assert([pb.types containsObject:Concealed] && [pb.types containsObject:FromLinux]);
-        assert(!fetched);
-        for (int i = 0; i < 2; i++)
-            assert([[pb stringForType:NSPasteboardTypeString] isEqual:@"frostlight 👋\n"]);
-        assert(fetched == 1);
-        source = [[LinuxClipboard alloc] initWithSource:^{
-            return png;
-        }];
-        assert(promise(pb, CLIP_IMAGE, source));
-        assert([[NSImage alloc] initWithPasteboard:pb].isValid);
-        assert([pb dataForType:NSPasteboardTypeTIFF].length > 0);
-        // The viewer has gone, or its clipboard was cleared.
-        source = [[LinuxClipboard alloc] initWithSource:^NSData * {
-            return nil;
-        }];
-        assert(promise(pb, CLIP_TEXT, source));
-        assert(![pb stringForType:NSPasteboardTypeString].length);
+        offers(pb, text, png);
         dragsFiles(pb);
         [pb releaseGlobally];
     }

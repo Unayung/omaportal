@@ -181,8 +181,12 @@ impl Typed {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
     Clipboard,
-    /// Only for a host with that ability. Others end the session.
-    Offer(i32),
+    /// The kind of what was copied on Linux, the number of that change, and the
+    /// last change on the Mac this side has heard of. Only for a host with that
+    /// ability. Others end the session.
+    Offer(i32, u32, u32),
+    /// Asks for the files of the drag that has left the window, which ends on
+    /// the Mac.
     DragOut,
     Focus,
     Group,
@@ -215,7 +219,7 @@ impl fmt::Display for Command {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
             Clipboard => write!(f, "C"),
-            Offer(kinds) => write!(f, "O {kinds}"),
+            Offer(kinds, change, heard) => write!(f, "O {kinds} {change} {heard}"),
             DragOut => write!(f, "D"),
             Focus => write!(f, "F"),
             Group => write!(f, "G"),
@@ -241,20 +245,24 @@ impl fmt::Display for Command {
 impl std::str::FromStr for Command {
     type Err = anyhow::Error;
     fn from_str(line: &str) -> Result<Self> {
-        let mut fields = line.split_ascii_whitespace();
-        let kind = fields.next();
-        let mut number = || -> Result<i32> {
-            Ok(fields
-                .next()
+        fn next<T: std::str::FromStr>(fields: &mut std::str::SplitAsciiWhitespace) -> Result<T>
+        where
+            T::Err: std::error::Error + Send + Sync + 'static,
+        {
+            let field = fields.next();
+            Ok(field
                 .ok_or_else(|| anyhow::anyhow!("missing field"))?
                 .parse()?)
-        };
+        }
+        let mut fields = line.split_ascii_whitespace();
+        let kind = fields.next();
+        let mut number = || next::<i32>(&mut fields);
         let cmd = match kind {
             Some("C") => Clipboard,
             Some("O") => {
                 let kinds = number()?;
                 ensure!(kinds & (TEXT | IMAGE) != 0 && kinds & !(TEXT | IMAGE | CONCEALED) == 0);
-                Offer(kinds)
+                Offer(kinds, next(&mut fields)?, next(&mut fields)?)
             }
             Some("T") => {
                 let hex = fields.next().unwrap_or_default().as_bytes();
@@ -416,7 +424,7 @@ mod tests {
     fn commands() {
         for cmd in [
             Clipboard,
-            Offer(TEXT | CONCEALED),
+            Offer(TEXT | CONCEALED, u32::MAX, 0),
             DragOut,
             Focus,
             Group,

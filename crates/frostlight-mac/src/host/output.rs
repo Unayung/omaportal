@@ -120,6 +120,8 @@ pub(super) struct Output {
     ack_us: AtomicU64,
     queue: Mutex<Queue>,
     ready: Condvar,
+    // The last transfer is through.
+    idle: Condvar,
     writing: Mutex<()>,
 }
 impl Output {
@@ -130,6 +132,7 @@ impl Output {
             ack_us: AtomicU64::new(0),
             queue: Mutex::default(),
             ready: Condvar::new(),
+            idle: Condvar::new(),
             writing: Mutex::new(()),
         }
     }
@@ -176,6 +179,7 @@ impl Output {
                 q.items.push_front(p);
             } else if matches!(h.kind, CLIP | DRAG) {
                 q.bulk = false;
+                self.idle.notify_all();
             } else {
                 q.bytes -= h.total;
             }
@@ -213,12 +217,18 @@ impl Output {
         let bytes = data.to_vec();
         if self.queue.lock().unwrap().push(h, bytes) {
             self.ready.notify_one();
-        } else if matches!(h.kind, CLIP | DRAG) {
-            self.record(NAK, &[]);
         } else {
             // Never silently discard encoded reference frames or ACKs.
             let _ = WIRE.get().unwrap().shutdown(Shutdown::Both);
         }
+    }
+    /// A copy or the files of a drag, after the one that is on its way.
+    pub(super) fn transfer(&self, h: Header, data: &[u8]) {
+        let bytes = data.to_vec();
+        let q = self.queue.lock().unwrap();
+        let mut q = self.idle.wait_while(q, |q| q.bulk).unwrap();
+        q.push(h, bytes);
+        self.ready.notify_one();
     }
 
     // Native callers may exit immediately after CHOOSE, END or ERROR.
@@ -345,6 +355,30 @@ mod tests {
         assert_eq!(feedback.bytes, 4 * 1024 * 1024);
         assert_eq!(feedback.decode_us, feedback.ack_us);
         assert!(out.ack(1, 0).is_none());
+    }
+    #[test]
+    fn transfers_take_turns() {
+        use std::{io::Read, sync::Arc};
+        let (socket, mut peer) = UnixStream::pair().unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let out = Arc::new(Output::new(false));
+        let packet = |kind| Header {
+            kind,
+            ..Default::default()
+        };
+        out.transfer(packet(CLIP), &vec![1; 2 * CHUNK]);
+        let next = out.clone();
+        let drag = thread::spawn(move || next.transfer(packet(DRAG), &[2]));
+        thread::sleep(Duration::from_millis(50));
+        assert!(!drag.is_finished());
+        thread::spawn(move || out.write_loop(&socket));
+        for (kind, len) in [(CLIP, CHUNK), (CLIP, CHUNK), (DRAG, 1)] {
+            let mut head = Header::default().bytes();
+            peer.read_exact(&mut head).unwrap();
+            assert_eq!(head[..4], kind);
+            peer.read_exact(&mut vec![0; len]).unwrap();
+        }
+        drag.join().unwrap();
     }
     #[test]
     fn bounded_priority() {

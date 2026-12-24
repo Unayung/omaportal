@@ -1,9 +1,9 @@
 use super::{
-    Command, acknowledgeFrame,
+    Command, acknowledgeFrame, clipboardArrives,
     output::{GEOMETRY, Output},
 };
 use crate::protocol::{
-    MAX_TRANSFER,
+    MAX_TRANSFER, Phase,
     wire::{Assembly, CHUNK, CLIP, Header},
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -18,8 +18,9 @@ pub(super) struct Incoming {
 pub(super) enum Action {
     Command(Command),
     Paste(Vec<u8>),
-    /// What the Mac asked for. Empty if there is nothing to give.
-    Give(Vec<u8>),
+    /// The change on Linux that the Mac asked for, and what was copied then.
+    /// Empty if there is nothing to give.
+    Give(u32, Vec<u8>),
     Continue,
 }
 fn number(s: &str) -> Result<u64> {
@@ -77,6 +78,7 @@ impl Incoming {
                     ensure!(id > self.transfer);
                     self.transfer = id;
                 }
+                unsafe { clipboardArrives() };
                 self.paste.push(
                     Header {
                         kind: CLIP,
@@ -98,13 +100,20 @@ impl Incoming {
                     return Ok(Action::Paste(bytes));
                 }
             }
-            ["GIVE", "0"] if clipboard => return Ok(Action::Give(vec![])),
-            ["GIVE", id] if clipboard => return Ok(Action::Give(self.paste.finish(number(id)?)?)),
+            ["GIVE", id, change] if clipboard => {
+                let bytes = match number(id)? {
+                    0 => vec![],
+                    id => self.paste.finish(id)?,
+                };
+                return Ok(Action::Give(change.parse()?, bytes));
+            }
             _ => bail!("Invalid stream command"),
         }
         Ok(Action::Continue)
     }
 }
+// A press belongs to the picture it was made on. What has begun has to end
+// whatever became of that, and the viewer waits for the answer to a DragOut.
 fn current_input(cmd: Command, g: u64, actual: u64) -> bool {
     use Command::*;
     g == actual
@@ -117,8 +126,10 @@ fn current_input(cmd: Command, g: u64, actual: u64) -> bool {
                 | Key(_, false, ..)
                 | Button(_, false, ..)
                 | Mute(_)
+                | Wheel(_, _, Phase::Ended | Phase::Rests, _)
                 | Clipboard
-                | Offer(_)
+                | Offer(..)
+                | DragOut
                 | Caret
                 | Picture(_)
                 | Menu(_)
@@ -134,7 +145,11 @@ fn stale_press_and_release() {
     assert!(current_input(Command::Focus, 3, 4));
     assert!(current_input(Command::Group, 3, 4));
     assert!(current_input(Command::Close, 3, 4));
-    assert!(current_input(Command::Offer(1), 3, 4));
+    assert!(current_input(Command::Offer(1, 1, 1), 3, 4));
+    assert!(current_input(Command::DragOut, 3, 4));
+    assert!(current_input(Command::Wheel(0, 0, Phase::Ended, 0), 3, 4));
+    assert!(current_input(Command::Wheel(0, 0, Phase::Rests, 0), 3, 4));
+    assert!(!current_input(Command::Wheel(1, 0, Phase::Moved, 0), 3, 4));
     assert!(current_input(Command::Caret, 3, 4));
     assert!(current_input(Command::Picture(1), 3, 4));
     assert!(current_input(Command::Menu(1), 3, 4));
@@ -159,10 +174,11 @@ fn paste_commit_and_cancel() -> Result<()> {
     parse(&mut input, "X 3 3 0 3")?;
     assert!(matches!(parse(&mut input,"COMMIT 3 1")?,Action::Paste(b) if b==b"abc"));
     // An app waiting for the clipboard gets it whatever the window size.
-    assert!(matches!(parse(&mut input, "GIVE 0")?, Action::Give(b) if b.is_empty()));
+    assert!(matches!(parse(&mut input, "GIVE 0 7")?, Action::Give(7, b) if b.is_empty()));
     parse(&mut input, "X 4 3 0 3")?;
-    assert!(matches!(parse(&mut input, "GIVE 4")?, Action::Give(b) if b == b"abc"));
-    assert!(parse(&mut input, "GIVE 4").is_err());
+    assert!(matches!(parse(&mut input, "GIVE 4 8")?, Action::Give(8, b) if b == b"abc"));
+    assert!(parse(&mut input, "GIVE 4 8").is_err());
+    assert!(parse(&mut input, "GIVE 0").is_err());
     assert!(parse(&mut input, "X 5 67108865 0 16384").is_err());
     assert!(parse(&mut input, "PING 2").is_err());
     parse(&mut input, "PING 1")?;

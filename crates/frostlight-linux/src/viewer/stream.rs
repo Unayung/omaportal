@@ -390,7 +390,12 @@ impl Stream {
                 }
                 CLIP | DRAG if tx.transfers() => {
                     if bulk.push(h, r)? {
-                        tx.publish(bulk.finish(h.id)?, h.kind == DRAG)?;
+                        let data = bulk.finish(h.id)?;
+                        if h.kind == DRAG {
+                            tx.files(data);
+                        } else {
+                            tx.copied(data, h.time_us as u32);
+                        }
                     }
                 }
                 NAK if tx.transfers() => tx.failed(),
@@ -403,9 +408,10 @@ impl Stream {
                     }
                     introduce(host);
                 }
-                KEPT if tx.transfers() => {
-                    tx.kept(read_inline(r, h, 1)? == [KEPT_TOO_LARGE]);
-                }
+                KEPT if tx.transfers() => match read_inline(r, h, 5)?[..] {
+                    [why, a, b, c, d] => tx.kept(why, u32::from_be_bytes([a, b, c, d])),
+                    _ => bail!("Invalid clipboard change"),
+                },
                 FILES if tx.transfers() => match read_inline(r, h, 256)?[..] {
                     [0, why] => tx.no_files(why),
                     [count, ref name @ ..] if count > 0 => {
@@ -418,8 +424,8 @@ impl Stream {
                     _ => bail!("Invalid files"),
                 },
                 WANTED if tx.transfers() => {
-                    read_inline(r, h, 1)?;
-                    tx.give()?;
+                    let change = read_inline(r, h, 4)?;
+                    tx.give(u32::from_be_bytes(change[..].try_into()?));
                 }
                 CARET => {
                     let data = read_inline(r, h, 8)?;

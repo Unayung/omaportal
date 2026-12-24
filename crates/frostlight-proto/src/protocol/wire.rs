@@ -21,11 +21,15 @@ pub const BLOCKED: [u8; 4] = *b"blk2";
 pub const CHILD_WINDOW: [u8; 4] = *b"win2";
 /// The host's version and abilities, once, before the first frame.
 pub const ABLE: [u8; 4] = *b"cap2";
-/// The Mac's clipboard changed and its content isn't coming. One byte why.
+/// The Mac's clipboard changed and its content isn't coming: one byte why, and
+/// the number of that change, which a CLIP has as its time.
 pub const KEPT: [u8; 4] = *b"kpt2";
 pub const KEPT_TOO_LARGE: u8 = 1;
 pub const KEPT_FOLDER: u8 = 2;
-/// Something on the Mac pastes the clipboard Linux offered.
+/// The Mac's clipboard is empty.
+pub const KEPT_NOTHING: u8 = 3;
+/// Something on the Mac pastes the clipboard Linux offered: the number of the
+/// change on Linux.
 pub const WANTED: [u8; 4] = *b"ask2";
 /// Where the Mac types next: x, y, width and height as big-endian u16 in the
 /// units of a pointer move. All zero if the app doesn't say.

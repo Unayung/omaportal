@@ -67,7 +67,10 @@ See [how to reproduce the checks](../CONTRIBUTING.md#linux).
   copied on that Mac, and the Mac's right-click menu can paste from Linux, if
   the compositor has the `wlr-data-control` protocol. Hyprland, Sway and
   Plasma do. On GNOME use **Super+V** or **Ctrl+V**. Files always need the
-  shortcut. Copying from a Mac's menu needs a host with the `offer` ability.
+  shortcut. When a mirror opens, what Linux has counts as the last copy, even if
+  the Mac's is more recent. What the Mac had comes back once the mirror closes,
+  unless an app has taken the offer from Linux. Copying from a Mac's menu needs
+  a host with the `offer` ability.
 - **Typing.** Input methods and layouts [depend on the compositor and the
   host](typing.md#limits).
 - **Login.** Unlock the Mac locally or opt in to remote unlock via

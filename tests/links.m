@@ -1,8 +1,128 @@
 // Where a link goes: to the session of the app it was opened in, or not.
+#import <AppKit/AppKit.h>
 #include <assert.h>
+
+// A Mac of its own. The name of an app is all there is to it.
+static NSMutableDictionary<NSString *, NSURL *> *defaults;
+static NSString *former;
+static NSString *refuses;
+static int questions;
+
+@interface Bundle : NSObject
+@property NSString *bundleIdentifier;
+@property NSURL *bundleURL;
+@property(class, readonly) Bundle *mainBundle;
+@end
+@implementation Bundle
+
++ (Bundle *)bundleWithURL:(NSURL *)url {
+    Bundle *bundle = [Bundle new];
+    bundle.bundleIdentifier = url.lastPathComponent;
+    bundle.bundleURL = url;
+    return bundle;
+}
+
++ (Bundle *)mainBundle {
+    return [self bundleWithURL:[NSURL fileURLWithPath:@"/Links"]];
+}
+
+@end
+
+@interface Notes : NSObject
+@property(class, readonly) Notes *standardUserDefaults;
+@end
+@implementation Notes
+
++ (Notes *)standardUserDefaults {
+    return [Notes new];
+}
+
+- (NSString *)stringForKey:(NSString *)key {
+    return former;
+}
+
+- (void)setObject:(NSString *)value forKey:(NSString *)key {
+    former = value;
+}
+
+@end
+
+@interface Workspace : NSObject
+@property(class, readonly) Workspace *sharedWorkspace;
+@end
+@implementation Workspace
+
++ (Workspace *)sharedWorkspace {
+    return [Workspace new];
+}
+
+- (NSURL *)URLForApplicationToOpenURL:(NSURL *)page {
+    return defaults[page.scheme];
+}
+
+- (NSURL *)URLForApplicationWithBundleIdentifier:(NSString *)name {
+    return [NSURL fileURLWithPath:[@"/" stringByAppendingString:name]];
+}
+
+- (void)setDefaultApplicationAtURL:(NSURL *)app
+              toOpenURLsWithScheme:(NSString *)scheme
+                 completionHandler:(void (^)(NSError *))then {
+    questions++;
+    if ([scheme isEqual:refuses])
+        return then([NSError errorWithDomain:NSCocoaErrorDomain code:1 userInfo:nil]);
+    defaults[scheme] = app;
+    then(nil);
+}
+
+- (void)openURLs:(NSArray<NSURL *> *)urls
+    withApplicationAtURL:(NSURL *)app
+           configuration:(NSWorkspaceOpenConfiguration *)configuration
+       completionHandler:(void (^)(NSRunningApplication *, NSError *))then {
+    abort();
+}
+
+@end
+
+#define NSBundle Bundle
+#define NSUserDefaults Notes
+#define NSWorkspace Workspace
 #define main linksMain
 #include "../crates/frostlight-mac/mac/Links.m"
 #undef main
+
+// Begins with these two apps and returns what is left in the end.
+static NSString *after(NSString *http, NSString *https, bool standard, bool fine) {
+    defaults = [@{@"http" : [NSURL fileURLWithPath:http], @"https" : [NSURL fileURLWithPath:https]}
+        mutableCopy];
+    questions = 0;
+    __block int answers = 0;
+    become(standard, ^(bool done) {
+        assert(done == fine);
+        answers++;
+    });
+    assert(answers == 1);
+    return [NSString stringWithFormat:@"%@ %@", defaults[@"http"].lastPathComponent,
+                                      defaults[@"https"].lastPathComponent];
+}
+
+static void becomesDefault(void) {
+    assert([after(@"/Fox", @"/Fox", true, true) isEqual:@"Links Links"] && [former isEqual:@"Fox"]);
+    assert([after(@"/Links", @"/Links", true, true) isEqual:@"Links Links"] && !questions);
+    assert([former isEqual:@"Fox"]);
+    assert([after(@"/Links", @"/Links", false, true) isEqual:@"Fox Fox"]);
+    // Each can be on its own.
+    assert([after(@"/Links", @"/Bear", false, true) isEqual:@"Fox Bear"] && questions == 1);
+    assert([after(@"/Bear", @"/Links", false, true) isEqual:@"Bear Fox"] && questions == 1);
+    assert([after(@"/Fox", @"/Bear", false, true) isEqual:@"Fox Bear"] && !questions);
+    assert([after(@"/Bear", @"/Links", true, true) isEqual:@"Links Links"]);
+    assert([former isEqual:@"Bear"]);
+    // Whoever says no once has said no to both.
+    refuses = @"http";
+    assert([after(@"/Fox", @"/Bear", true, false) isEqual:@"Fox Bear"]);
+    refuses = @"https";
+    assert([after(@"/Fox", @"/Bear", true, false) isEqual:@"Fox Bear"]);
+    refuses = nil;
+}
 
 static bool stays(NSString *link) { return belongsHere([NSURLComponents componentsWithString:link], 0); }
 
@@ -34,6 +154,7 @@ static int session(NSString *path, NSString *answers, NSMutableArray *offers, di
 
 int main(void) {
     @autoreleasepool {
+        becomesDefault();
         for (NSString *link in @[
                  @"https://example.com/", @"HTTP://example.com", @"https://example.com/?next=a:b",
                  @"https://example.com/?u=https://example.org/%3Fv%3D1", @"https://localhost.example",

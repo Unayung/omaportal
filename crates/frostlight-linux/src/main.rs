@@ -91,6 +91,7 @@ fn main() -> anyhow::Result<()> {
     match args.first().and_then(|a| a.to_str()) {
         Some("doctor") => return exec_sibling("doctor", &args[1..]),
         Some("manager") => return manager::run(),
+        Some(viewer::KEEPER) => return viewer::keep_clipboard(&args[1..]),
         Some("unlock") => return exec_sibling("frostlight-unlock", &args[1..]),
         Some("setup" | "update") => return exec_sibling("frostlight-setup", &args),
         Some("launcher") => return run_launcher(&args[1..]),

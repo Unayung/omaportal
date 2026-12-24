@@ -14,7 +14,7 @@ static const CGRect displays[] = {{{0, 0}, {0, 0}},
 static bool plugged[DISPLAYS];
 static CGRect frame;
 static int moves;
-static bool hangs, staysInside;
+static bool hangs, closed, staysInside;
 
 @interface Notes : NSObject
 @property(class, readonly) Notes *standardUserDefaults;
@@ -75,7 +75,7 @@ CGDirectDisplayID createWindowStage(int w __unused, int h __unused) { return 0; 
 NSScreen *screenForDisplay(CGDirectDisplayID id __unused) { return nil; }
 
 static CFArrayRef windowList(CGWindowListOption option __unused, CGWindowID wid) {
-    return CFBridgingRetain(@[ @{
+    return CFBridgingRetain(closed ? @[] : @[ @{
         (__bridge id)kCGWindowNumber : @(wid),
         (__bridge id)kCGWindowOwnerPID : @(getpid()),
         (__bridge id)kCGWindowBounds : CFBridgingRelease(CGRectCreateDictionaryRepresentation(frame))
@@ -142,6 +142,8 @@ void startReader(CGDirectDisplayID id __unused, bool allowed __unused) {}
 
 bool sessionLocked(void) { return false; }
 
+bool linuxWanted(void) { return false; }
+
 void resizeCapture(int w __unused, int h __unused) {}
 
 void updateGroup(SCContentFilter *filter __unused, CGRect source __unused) {}
@@ -156,7 +158,7 @@ void watchAwake(pid_t app __unused) {}
 static void begin(CGRect at, CGDirectDisplayID stage) {
     for (int i = MAIN; i < DISPLAYS; i++)
         plugged[i] = i != OWN_STAGE;
-    hangs = staysInside = false;
+    hangs = closed = staysInside = false;
     moves = 0;
     [notes removeAllObjects];
     frame = at;
@@ -217,8 +219,21 @@ int main(void) {
         place.stage = OTHER_STAGE;
         assert(home(wide));
 
+        // Its app gives no answer. The next session knows it by the size it
+        // was left with, and nobody has given it another one.
         begin(small, OWN_STAGE);
+        place.placed = frame;
         hangs = true;
+        assert(!bringHome() && !moves && notes.count == 1);
+        frame.origin = CGPointMake(30, 30);
+        rememberHome(frame);
+        assert(CGRectEqualToRect(place.home, small));
+        frame.size.width++;
+        rememberHome(frame);
+        assert(CGRectEqualToRect(place.home, frame));
+
+        begin(small, OWN_STAGE);
+        closed = true;
         assert(bringHome() && !moves);
 
         // In the end, all of it, once.

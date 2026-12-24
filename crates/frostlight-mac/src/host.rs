@@ -14,7 +14,7 @@ use std::{
     net::Shutdown,
     os::unix::net::{UnixListener, UnixStream},
     process,
-    sync::OnceLock,
+    sync::{Mutex, OnceLock, TryLockError},
     thread,
     time::{Duration, Instant},
 };
@@ -47,10 +47,11 @@ unsafe extern "C" {
     fn watchClipboard();
     fn beginCopy();
     fn followDrag(down: bool);
-    fn exportDrag();
+    fn exportDrag() -> bool;
     fn importClipboard(data: *const u8, len: usize) -> bool;
-    fn offerClipboard(kinds: u32);
-    fn provideClipboard(data: *const u8, len: usize);
+    fn offerClipboard(kinds: u32, change: u32, heard: u32);
+    fn clipboardArrives();
+    fn provideClipboard(change: u32, data: *const u8, len: usize);
     fn postInput(screen: u32, kind: u8, a: i32, b: i32, c: i32, m: i32) -> bool;
     fn postText(screen: u32, text: *const u8, len: usize) -> bool;
     fn reportCaret(screen: u32, wait_ms: i32);
@@ -232,13 +233,14 @@ unsafe extern "C" fn frostlightMedia(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn frostlightClipboard(ptr: *const u8, len: usize, drag: bool) {
+unsafe extern "C" fn frostlightClipboard(ptr: *const u8, len: usize, change: u32, drag: bool) {
     use crate::protocol::wire::*;
     let bytes = unsafe { raw_bytes(ptr, len) };
     if !bytes.is_empty() {
-        OUTPUT.get().unwrap().enqueue(
+        OUTPUT.get().unwrap().transfer(
             Header {
                 kind: if drag { DRAG } else { CLIP },
+                time_us: change.into(),
                 ..Default::default()
             },
             bytes,
@@ -255,6 +257,47 @@ struct Input {
     buttons: [bool; 3],
     // Fingers are on a touchpad.
     scrolling: bool,
+}
+
+/// The input of this session, for the reader and for whoever ends it. Without
+/// an Input, nothing gets to the Mac anymore.
+struct Hands {
+    post: Box<dyn Fn(u8, i32, i32, i32, i32) -> bool + Send + Sync>,
+    input: Mutex<Option<Input>>,
+}
+static HANDS: OnceLock<Hands> = OnceLock::new();
+impl Hands {
+    fn apply(&self, cmd: Command) {
+        if let Some(input) = &mut *self.input.lock().unwrap() {
+            input.apply(cmd, &self.post);
+        }
+    }
+    /// Lets go of everything, for good. An app that hangs may keep the reader.
+    fn release(&self, patience: Duration) {
+        let until = Instant::now() + patience;
+        loop {
+            match self.input.try_lock() {
+                Ok(mut input) => {
+                    if let Some(mut input) = input.take() {
+                        input.apply(Command::Reset, &self.post);
+                        // What still coasts would only stop without a word.
+                        input.apply(Command::Wheel(0, 0, Phase::Rests, 0), &self.post);
+                    }
+                    return;
+                }
+                Err(TryLockError::WouldBlock) if Instant::now() < until => {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => return,
+            }
+        }
+    }
+}
+#[unsafe(no_mangle)]
+extern "C" fn frostlightRelease() {
+    if let Some(hands) = HANDS.get() {
+        hands.release(Duration::from_millis(500));
+    }
 }
 impl Input {
     fn apply(&mut self, cmd: Command, mut emit: impl FnMut(u8, i32, i32, i32, i32) -> bool) {
@@ -312,15 +355,17 @@ impl Input {
 #[unsafe(no_mangle)]
 extern "C" fn frostlightRead(screen: u32, allowed: bool) {
     let mut reader = BufReader::new(WIRE.get().unwrap());
-    let mut input = Input {
-        window: screen == 0,
-        ..Input::default()
-    };
-    let emit = |kind, a, b, c, m| unsafe { postInput(screen, kind, a, b, c, m) };
-    let mut clipboard = false;
-    let mut buf = String::new();
     let out = OUTPUT.get().unwrap();
     let allowed = allowed && !out.view;
+    let hands = HANDS.get_or_init(|| Hands {
+        post: Box::new(move |kind, a, b, c, m| unsafe { postInput(screen, kind, a, b, c, m) }),
+        input: Mutex::new(allowed.then(|| Input {
+            window: screen == 0,
+            ..Input::default()
+        })),
+    });
+    let mut clipboard = false;
+    let mut buf = String::new();
     let mut incoming = Incoming::default();
     let mut links: Option<Links> = None;
     while line(&mut reader, &mut buf).is_ok() {
@@ -344,31 +389,43 @@ extern "C" fn frostlightRead(screen: u32, allowed: bool) {
                     }
                 {
                     for down in [true, false] {
-                        input.apply(Command::Key(9, down, false, crate::protocol::COMMAND), emit);
+                        hands.apply(Command::Key(9, down, false, crate::protocol::COMMAND));
                     }
                 } else {
                     out.record(crate::protocol::wire::NAK, &[]);
                 }
             }
-            Action::Give(data) => unsafe { provideClipboard(data.as_ptr(), data.len()) },
+            Action::Give(change, data) => unsafe {
+                provideClipboard(change, data.as_ptr(), data.len())
+            },
             Action::Command(cmd) => match cmd {
                 Command::Clipboard if allowed => {
                     clipboard = true;
                     unsafe { watchClipboard() };
                 }
-                Command::Offer(kinds) if clipboard && allowed => unsafe {
-                    offerClipboard(kinds as u32)
+                Command::Offer(kinds, change, heard) if clipboard && allowed => unsafe {
+                    offerClipboard(kinds as u32, change, heard)
                 },
-                Command::DragOut if clipboard && input.buttons[0] && allowed => unsafe {
-                    exportDrag()
-                },
+                Command::DragOut if clipboard && allowed => {
+                    if unsafe { exportDrag() } {
+                        // The drag goes on over there. Here, the files might
+                        // fall into a folder at the edge of the window.
+                        for down in [true, false] {
+                            hands.apply(Command::Key(53, down, false, 0));
+                        }
+                    }
+                }
                 // Menus and buttons copy when the mouse is released.
                 Command::Key(_, true, ..) | Command::Button(..) if clipboard && allowed => {
                     unsafe { beginCopy() };
                     if let Command::Button(0, down, ..) = cmd {
                         unsafe { followDrag(down) };
                     }
-                    input.apply(cmd, emit);
+                    hands.apply(cmd);
+                }
+                Command::Reset if clipboard && allowed => {
+                    unsafe { followDrag(false) };
+                    hands.apply(cmd);
                 }
                 Command::Text(text) if allowed => unsafe {
                     let text = text.bytes();
@@ -403,15 +460,12 @@ extern "C" fn frostlightRead(screen: u32, allowed: bool) {
                     useMenu(row as u32);
                 },
                 Command::Resize(Size(w, h)) if !out.view => unsafe { requestResize(w, h) },
-                _ if allowed => input.apply(cmd, emit),
+                _ if allowed => hands.apply(cmd),
                 _ => {}
             },
         }
     }
     drop(links);
-    input.apply(Command::Reset, emit);
-    // What still coasts would only stop without a word.
-    input.apply(Command::Wheel(0, 0, Phase::Rests, 0), emit);
     unsafe { frostlightExit(0) }
 }
 
@@ -690,6 +744,34 @@ mod tests {
         assert_eq!(
             events,
             [(b'K', 55, 1), (b'B', 0, 1), (b'K', 55, 0), (b'B', 0, 0)]
+        );
+    }
+
+    #[test]
+    fn whoever_ends_it_lets_go() {
+        let events = std::sync::Arc::<Mutex<Vec<_>>>::default();
+        let log = events.clone();
+        let hands = Hands {
+            post: Box::new(move |kind, a, b, c, _| {
+                log.lock().unwrap().push((kind, a, b, c));
+                true
+            }),
+            input: Mutex::new(Some(Input::default())),
+        };
+        let press = Command::Key(55, true, false, 0);
+        hands.apply(press);
+        // An app that hangs keeps the reader, but not for long.
+        let reader = hands.input.lock().unwrap();
+        hands.release(Duration::from_millis(20));
+        drop(reader);
+        assert_eq!(events.lock().unwrap().len(), 1);
+        for _ in 0..2 {
+            hands.release(Duration::ZERO);
+            hands.apply(press);
+        }
+        assert_eq!(
+            events.lock().unwrap()[1..],
+            [(b'K', 55, 0, 0), (b'W', 0, 0, Phase::Rests as i32)]
         );
     }
 

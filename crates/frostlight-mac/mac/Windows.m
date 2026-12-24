@@ -2,6 +2,7 @@
 #import "WindowGeometry.h"
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #include <libproc.h>
+#include <os/lock.h>
 #include <stdatomic.h>
 #include <time.h>
 #include <unistd.h>
@@ -143,6 +144,12 @@ static id attribute(AXUIElementRef element, CFStringRef key) {
     return CFBridgingRelease(value);
 }
 
+// Apps can answer with anything.
+static bool unpack(id value, AXValueType type, void *data) {
+    return value && CFGetTypeID((__bridge CFTypeRef)value) == AXValueGetTypeID() &&
+           AXValueGetValue((__bridge AXValueRef)value, type, data);
+}
+
 static CGWindowID identifier(AXUIElementRef element) {
     CGWindowID wid = 0;
     if (!element || !_AXUIElementGetWindow || _AXUIElementGetWindow(element, &wid) != kAXErrorSuccess)
@@ -187,8 +194,14 @@ static bool included(AXUIElementRef element) {
 }
 
 static bool acceptsKeys(void) {
-    return mirror.window && !owner.terminated &&
-           included((__bridge AXUIElementRef)attribute(mirror.app, kAXFocusedWindowAttribute));
+    // An app that waits for the Linux clipboard can't say, but it can't change
+    // that either.
+    static _Atomic(bool) before;
+    if (!mirror.window || owner.terminated)
+        return false;
+    if (linuxWanted())
+        return before;
+    return before = included((__bridge AXUIElementRef)attribute(mirror.app, kAXFocusedWindowAttribute));
 }
 
 static bool focused(void) { return owner.active && acceptsKeys(); }
@@ -212,13 +225,22 @@ bool openedByMirror(int32_t pid) {
     return app && proc_pidpath(pid, path, sizeof path) > 0 && [@(path) hasPrefix:app];
 }
 
-static AXUIElementRef elementAtPoint(CGPoint point, float timeout) {
+// Seconds for an app to say what is at a point: while a click waits, and in
+// passing.
+static const float ClickPatience = 0.5, GlancePatience = 0.05;
+
+static AXUIElementRef elementAtPoint(CGPoint point, float patience) {
+    // On this element, a limit goes for all others, too. So take turns, and
+    // leave the usual one behind.
+    static os_unfair_lock turn = OS_UNFAIR_LOCK_INIT;
+    os_unfair_lock_lock(&turn);
     AXUIElementRef system = AXUIElementCreateSystemWide();
-    if (timeout > 0)
-        AXUIElementSetMessagingTimeout(system, timeout);
+    AXUIElementSetMessagingTimeout(system, patience);
     AXUIElementRef hit = NULL;
     AXError err = AXUIElementCopyElementAtPosition(system, point.x, point.y, &hit);
+    AXUIElementSetMessagingTimeout(system, 0);
     CFRelease(system);
+    os_unfair_lock_unlock(&turn);
     return err == kAXErrorSuccess ? hit : NULL;
 }
 
@@ -273,10 +295,24 @@ static void reportHitBlocked(AXUIElementRef element) {
     publishBlocked(2, 0, true);
 }
 
+// The AppKit thread may be waiting for the Linux clipboard, which only this
+// thread can bring. Then it does the work later, and nobody waits for that.
+static bool onMain(dispatch_block_t work) {
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        work();
+        dispatch_semaphore_signal(done);
+    });
+    while (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_MSEC)))
+        if (linuxWanted())
+            return false;
+    return true;
+}
+
 void focusWindow(void) {
     if (!mirror.window)
         return;
-    dispatch_sync(dispatch_get_main_queue(), ^{
+    bool raised = onMain(^{
         if (owner.terminated || identifier(mirror.window) != mirror.selected)
             return;
         [owner activateWithOptions:0];
@@ -285,6 +321,8 @@ void focusWindow(void) {
         AXUIElementSetAttributeValue(mirror.window, kAXFocusedAttribute, kCFBooleanTrue);
         AXUIElementPerformAction(mirror.window, kAXRaiseAction);
     });
+    if (!raised)
+        return;
     // AppKit completes activation asynchronously. Wait on the input queue
     // so a drop followed immediately by paste reaches the intended window.
     for (int i = 0; i < 12 && !focused(); i++)
@@ -320,7 +358,7 @@ void admitBlockedWindow(void) {
 void closeWindow(void) {
     if (!mirror.window || mirror.layer <= 0)
         return;
-    dispatch_sync(dispatch_get_main_queue(), ^{
+    onMain(^{
         if (owner.terminated || identifier(mirror.window) != mirror.selected)
             return;
         id closeBtn = attribute(mirror.window, kAXCloseButtonAttribute);
@@ -359,11 +397,8 @@ static CGRect windowArea(CGRect current) {
 }
 
 static bool elementFrame(AXUIElementRef element, CGRect *frame) {
-    id pos = attribute(element, kAXPositionAttribute);
-    id size = attribute(element, kAXSizeAttribute);
-    return pos && size &&
-           AXValueGetValue((__bridge AXValueRef)pos, kAXValueCGPointType, &frame->origin) &&
-           AXValueGetValue((__bridge AXValueRef)size, kAXValueCGSizeType, &frame->size) &&
+    return unpack(attribute(element, kAXPositionAttribute), kAXValueCGPointType, &frame->origin) &&
+           unpack(attribute(element, kAXSizeAttribute), kAXValueCGSizeType, &frame->size) &&
            !CGRectIsEmpty(*frame);
 }
 
@@ -373,7 +408,7 @@ static CGRect popupRect(CGRect server) {
     if (!mirror.window)
         return server;
     AXUIElementRef hit =
-        elementAtPoint(CGPointMake(CGRectGetMidX(server), CGRectGetMidY(server)), 0.05f);
+        elementAtPoint(CGPointMake(CGRectGetMidX(server), CGRectGetMidY(server)), GlancePatience);
     if (!hit)
         return server;
     CGRect best = CGRectZero;
@@ -418,29 +453,46 @@ static bool onStage(CGRect rect) {
 
 static NSString *homeKey(void) { return [NSString stringWithFormat:@"home of %u", mirror.selected]; }
 
+// Where the window belongs, whose it is, and the size it has if it couldn't be
+// put back.
+static void leaveNote(CGSize left) {
+    NSString *note =
+        [@[ NSStringFromRect(place.home), @(owner.processIdentifier), NSStringFromSize(left) ]
+            componentsJoinedByString:@"|"];
+    [NSUserDefaults.standardUserDefaults setObject:note forKey:homeKey()];
+}
+
 // Another session may have the window already, such as the one before a
-// reconnect. Then only that one saw where it was, and left a note.
+// reconnect. Then only that one saw where it was, and left a note. So did one
+// whose app gave no answer in the end.
 static void rememberHome(CGRect rect) {
-    NSUserDefaults *notes = NSUserDefaults.standardUserDefaults;
-    if (onStage(rect)) {
-        place.home = NSRectFromString([notes stringForKey:homeKey()] ?: @"");
+    NSArray *note =
+        [[NSUserDefaults.standardUserDefaults stringForKey:homeKey()] componentsSeparatedByString:@"|"];
+    bool astray = note.count == 3 && [note[1] intValue] == owner.processIdentifier &&
+                  CGSizeEqualToSize(NSSizeFromString(note[2]), rect.size);
+    if (astray || onStage(rect)) {
+        place.home = NSRectFromString(note.firstObject ?: @"");
         return;
     }
     place.home = rect;
-    [notes setObject:NSStringFromRect(rect) forKey:homeKey()];
+    leaveNote(CGSizeZero);
 }
 
-// False if there is nothing to do, or if the window is no longer this session's
-// to move, since a newer one or a person at the Mac has.
+// Whether the note has served its purpose. It hasn't if the window is no longer
+// this session's to move, since a newer one or a person at the Mac has.
 static bool bringHome(void) {
     CGRect server, current, home = place.home;
     if (CGRectIsEmpty(home))
         return false;
+    if (!serverFrame(&server))
+        return true;
     // Don't wait long for an app that hangs.
     AXUIElementSetMessagingTimeout(mirror.window, 0.5);
-    if (!windowFrame(&current) || !serverFrame(&server) ||
-        [attribute(mirror.window, CFSTR("AXFullScreen")) boolValue])
-        return true;
+    if (!windowFrame(&current) || [attribute(mirror.window, CFSTR("AXFullScreen")) boolValue]) {
+        // The next session may have more luck.
+        leaveNote(place.placed.size);
+        return false;
+    }
     bool staged = place.stage && CGRectIntersectsRect(server, CGDisplayBounds(place.stage));
     if (!staged && !CGRectEqualToRect(current, place.placed))
         return false;
@@ -466,10 +518,9 @@ void restoreWindow(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         [place.lock lock];
-        if (!bringHome())
-            return;
         NSUserDefaults *notes = NSUserDefaults.standardUserDefaults;
-        [notes removeObjectForKey:homeKey()];
+        if (bringHome())
+            [notes removeObjectForKey:homeKey()];
         // Exiting right away would lose that.
         [notes synchronize];
     });
@@ -540,10 +591,7 @@ static CGRect textBounds(AXUIElementRef element, CFStringRef key, CFTypeRef rang
     if (!range ||
         AXUIElementCopyParameterizedAttributeValue(element, key, range, &value) != kAXErrorSuccess)
         return rect;
-    if (CFGetTypeID(value) != AXValueGetTypeID() || !AXValueGetValue(value, kAXValueCGRectType, &rect))
-        rect = CGRectNull;
-    CFRelease(value);
-    return rect;
+    return unpack(CFBridgingRelease(value), kAXValueCGRectType, &rect) ? rect : CGRectNull;
 }
 
 static CGRect characterBounds(AXUIElementRef element, CFIndex start, CFIndex length) {
@@ -559,9 +607,8 @@ static CGRect caretRect(AXUIElementRef app) {
     if (!element)
         return CGRectNull;
     AXUIElementSetMessagingTimeout(element, 0.2);
-    id selection = attribute(element, kAXSelectedTextRangeAttribute);
     CFRange range;
-    if (selection && AXValueGetValue((__bridge AXValueRef)selection, kAXValueCFRangeType, &range)) {
+    if (unpack(attribute(element, kAXSelectedTextRangeAttribute), kAXValueCFRangeType, &range)) {
         CGRect caret = characterBounds(element, range.location, 0);
         if (caret.size.height > 0) {
             CGRect field;
@@ -613,6 +660,10 @@ bool deliverInput(CGEventRef event, uint8_t kind, bool down) {
     }
     if (!mirror.window || owner.terminated)
         return false;
+    // An app that waits for the Linux clipboard sees no pointer. Asking it
+    // about every move would hold up what it waits for.
+    if (linuxWanted() && (kind == 'M' || kind == 'W'))
+        return false;
     bool release = (kind == 'K' || kind == 'B') && !down;
     if (!release && kind == 'K') {
         if (!acceptsKeys()) {
@@ -631,7 +682,7 @@ bool deliverInput(CGEventRef event, uint8_t kind, bool down) {
         }
     }
     if ((kind == 'B' && down) || kind == 'W') {
-        AXUIElementRef element = elementAtPoint(CGEventGetLocation(event), 0);
+        AXUIElementRef element = elementAtPoint(CGEventGetLocation(event), ClickPatience);
         bool hit = included(element) ||
                    included((__bridge AXUIElementRef)attribute(element, kAXWindowAttribute)) ||
                    included((__bridge AXUIElementRef)attribute(element, kAXTopLevelUIElementAttribute));

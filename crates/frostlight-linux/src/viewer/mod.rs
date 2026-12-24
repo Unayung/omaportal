@@ -38,6 +38,7 @@ use offline::{Choice, Offline};
 use options::{Options, Target};
 use overlay::Action;
 use selection::Selection;
+pub use selection::{KEEPER, keep as keep_clipboard};
 use std::{
     env,
     io::{self, BufReader},

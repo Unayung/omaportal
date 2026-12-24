@@ -93,28 +93,46 @@ static void openHere(NSURL *link, void (^then)(void)) {
                         }];
 }
 
-// macOS asks on its screen before it changes the default browser.
+static NSURL *opens(NSString *scheme) {
+    NSURL *page = [NSURL URLWithString:[scheme stringByAppendingString:@"://example.com"]];
+    return [NSWorkspace.sharedWorkspace URLForApplicationToOpenURL:page];
+}
+
+static bool own(NSURL *app) {
+    return app &&
+           [[NSBundle bundleWithURL:app].bundleIdentifier isEqual:NSBundle.mainBundle.bundleIdentifier];
+}
+
+// The app for http and the one for https can differ, so look at each. macOS
+// asks on its screen before it changes the default browser, and one answer is
+// good for both.
 static void become(bool standard, void (^then)(bool)) {
-    NSWorkspace *workspace = NSWorkspace.sharedWorkspace;
-    NSURL *now = [workspace URLForApplicationToOpenURL:[NSURL URLWithString:@"https://example.com"]];
-    NSString *name = now ? [NSBundle bundleWithURL:now].bundleIdentifier : nil;
-    bool already = [name isEqual:NSBundle.mainBundle.bundleIdentifier];
-    if (already == standard)
-        return then(true);
+    NSURL *http = opens(@"http"), *https = opens(@"https");
+    NSURL *former = own(https) ? http : https;
+    NSString *name = former && !own(former) ? [NSBundle bundleWithURL:former].bundleIdentifier : nil;
     if (standard && name)
         [NSUserDefaults.standardUserDefaults setObject:name forKey:Browser];
     NSURL *app = standard ? NSBundle.mainBundle.bundleURL : formerBrowser();
-    void (^change)(NSString *, void (^)(NSError *)) = ^(NSString *scheme, void (^next)(NSError *)) {
-        [NSWorkspace.sharedWorkspace setDefaultApplicationAtURL:app
-                                           toOpenURLsWithScheme:scheme
-                                              completionHandler:next];
-    };
-    // One answer is good for both.
-    change(@"http", ^(NSError *error) {
-        if (error)
+    void (^change)(NSString *, NSURL *, void (^)(bool)) =
+        ^(NSString *scheme, NSURL *to, void (^next)(bool)) {
+            if (own(opens(scheme)) == own(to))
+                return next(true);
+            [NSWorkspace.sharedWorkspace setDefaultApplicationAtURL:to
+                                               toOpenURLsWithScheme:scheme
+                                                  completionHandler:^(NSError *error) {
+                                                      next(!error);
+                                                  }];
+        };
+    change(@"http", app, ^(bool done) {
+        if (!done)
             return then(false);
-        change(@"https", ^(NSError *also) {
-            then(!also);
+        change(@"https", app, ^(bool also) {
+            if (also || !http)
+                return then(also);
+            // Not by halves.
+            change(@"http", http, ^(bool undone __unused) {
+                then(false);
+            });
         });
     });
 }

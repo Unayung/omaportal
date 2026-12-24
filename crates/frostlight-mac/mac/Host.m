@@ -49,9 +49,16 @@ bool sessionLocked(void) {
     return [info[@"CGSSessionScreenIsLocked"] boolValue];
 }
 
+// Any thread gets here when the session can't go on. The first one cleans up.
 _Noreturn void frostlightExit(int32_t code) {
-    restoreWindow();
-    exit(code);
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        frostlightRelease();
+        withdrawClipboard();
+        restoreWindow();
+        exit(code);
+    });
+    abort();
 }
 
 _Noreturn void fail(NSString *reason) {
