@@ -15,13 +15,17 @@ FROST2 uses the same controller for screen, window and synthetic pattern streams
 
 [Video.m](../crates/frostlight-mac/mac/Video.m) applies bitrate on the encoder thread. Live capture keeps one replaceable pending surface with its geometry stamp. A timer submits the last change even if capture stops producing frames. Pacing adds at most one nominal period before scheduling, up to 100 ms, plus any scheduler or slot wait. Pattern motion follows wall time and skips missed ticks. No encoded reference frame is discarded. VideoToolbox controls average bitrate, so instantaneous bursts and actual frame rates outside the target range remain possible.
 
+HEVC uses VideoToolbox's ordinary rate control, since the one for low latency only knows H.264. On its own it exceeds the target several times over while a video plays. So it also gets a limit of one and a half times the target within any second. Large or lively pictures then lose detail before they lose frames.
+
+H.264 up to level 5.2 allows 36,864 blocks of 16 by 16 pixels in a picture, and 2,073,600 a second. VideoToolbox returns no pictures at all beyond that. `fitH264` announces a little less than 60 frames a second for large pictures and scales down what is still too large. HEVC needs neither.
+
 ## Offline checks
 
 Run on macOS from the project root.
 
 ```sh
 stage=$(mktemp -d)
-clang -std=c11 -Wall -Wextra -Werror tests/rate.c -o "$stage/rate" && "$stage/rate"
+clang -std=c11 -Wall -Wextra -Werror tests/rate.c -lm -o "$stage/rate" && "$stage/rate"
 CARGO_TARGET_DIR="$stage/target" cargo test --locked --offline
 tests/check-bridge
 ```
@@ -32,7 +36,7 @@ tests/check-bridge
 
 The host compares frame sizes with 80 ms of the requested bitrate, with a 48 kB minimum threshold. At 8 Mbps this threshold is 80 kB. A window with trimmed mean ACK of at least 150 ms, mean payload above threshold and frame period below 650 ms steps down one level. Three consecutive ACKs taking at least 250 ms each, no more than 650 ms apart, with payloads greater than half threshold go straight to the strongest filter. This handles a group of large frames released together behind a stalled keyframe. Small frames behind one large keyframe do not qualify.
 
-VideoToolbox scales moving images to half or quarter size on each axis, then back to the original dimensions before encoding. This trades fine motion detail for smaller bursts. It keeps the same H.264 stream, keyframe policy, aspect, logical and encoded dimensions, geometry stamps and pointer mapping. The workspace uses an intermediate surface and a pool of full-size outputs. A transfer failure falls back to the original. Six consecutive healthy windows restore one step when mean ACK is under 80 ms, typical payload below half threshold and there is no congestion or excess byte pressure.
+VideoToolbox scales moving images to half or quarter size on each axis, then back to the original dimensions before encoding. This trades fine motion detail for smaller bursts. It keeps the same stream, keyframe policy, aspect, logical and encoded dimensions, geometry stamps and pointer mapping. The workspace uses an intermediate surface and a pool of full-size outputs. A transfer failure falls back to the original. Six consecutive healthy windows restore one step when mean ACK is under 80 ms, typical payload below half threshold and there is no congestion or excess byte pressure.
 
 Live capture checks for adjacent source timestamps under 50 ms apart before coalescing. Sparse changes bypass the filter. After filtered motion the host retains one original and retries on a 50 ms timer until encoder output reaches the first native refresh timestamp. This also covers a dropped submission. It never waits for a slot on that timer. A pending sample cancels the retry and a newer generation invalidates old timers. Three further opportunistic refinements may follow. The synthetic pattern keeps moving and uses wall-clock ticks throughout.
 

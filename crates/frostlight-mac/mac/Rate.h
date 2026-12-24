@@ -1,8 +1,25 @@
 #pragma once
+#include <math.h>
 #include <stdbool.h>
 #include <stddef.h>
 
 enum { FRAME_CREDITS = 4 };
+
+// H.264 ends at level 5.2. Beyond it, VideoToolbox takes every frame and gives
+// none back. Fewer frames cost no detail, so give up size only if there is no
+// other way. HEVC goes further than any window.
+static inline void fitH264(int *width, int *height, int *fps) {
+    enum { MAX_BLOCKS = 36864, MAX_BLOCK_RATE = 2073600 };
+
+    int w = (*width + 15) / 16, h = (*height + 15) / 16;
+    if (w * h > MAX_BLOCKS) {
+        double scale = sqrt((double)MAX_BLOCKS / (w * h));
+        *width = (w = (int)(*width * scale) / 16) * 16;
+        *height = (h = (int)(*height * scale) / 16) * 16;
+    }
+    if (w * h * *fps > MAX_BLOCK_RATE)
+        *fps = MAX_BLOCK_RATE / (w * h);
+}
 
 static inline double spatialBurstLimit(int ceiling) {
     double limit = ceiling * 125000. * 0.08;

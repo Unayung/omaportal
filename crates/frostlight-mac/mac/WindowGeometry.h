@@ -57,6 +57,16 @@ static inline CGRect popupBounds(CGRect server, CGRect ax) {
     return server;
 }
 
+// In pixels, what to send of a window. macOS draws one at twice its size if the
+// picture has room for that, on any display. A larger one comes with the pixels
+// it has, since enlarging would only blur it.
+static inline CGSize pictureSize(CGSize points, CGFloat density, CGFloat limit) {
+    CGFloat room = limit / fmax(points.width, points.height);
+    CGFloat scale = room < 2 ? fmin(room, density) : 2;
+    return CGSizeMake(fmax(2, (int)round(points.width * scale) & ~1),
+                      fmax(2, (int)round(points.height * scale) & ~1));
+}
+
 static inline CGRect groupCaptureRect(CGRect group, CGRect display) {
     CGRect clipped = CGRectIntersection(group, display);
     return CGRectIsEmpty(clipped) ? group : clipped;

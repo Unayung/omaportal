@@ -41,8 +41,15 @@ pub const IMAGE: i32 = 2;
 /// A password. Clipboard managers must not record it.
 pub const CONCEALED: i32 = 4;
 
+// What Command::Picture asks for. The host falls back to a lower one if it has
+// to, so the viewer goes by what arrives.
+pub const H264: i32 = 0;
+pub const HEVC: i32 = 1;
+/// Colors in full resolution, like on the Mac itself.
+pub const HEVC_444: i32 = 2;
+
 /// What a host can do beyond FROST2 itself. Older hosts don't say.
-pub const ABILITIES: &str = concat!(env!("CARGO_PKG_VERSION"), " offer text");
+pub const ABILITIES: &str = concat!(env!("CARGO_PKG_VERSION"), " offer text hevc");
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Abilities {
@@ -54,6 +61,8 @@ impl Abilities {
     pub const OFFER: &str = "offer";
     /// Command::Text and Command::Caret.
     pub const TEXT: &str = "text";
+    /// Command::Picture.
+    pub const HEVC: &str = "hevc";
 
     pub fn parse(text: &str) -> Self {
         let mut words = text.split_ascii_whitespace().map(str::to_owned);
@@ -138,6 +147,9 @@ pub enum Command {
     Text(Typed),
     /// Ask where the Mac will type next.
     Caret,
+    /// How to compress the picture. Only for a host with that ability. Without
+    /// it, H.264 stops at 9.4 megapixels.
+    Picture(i32),
     Move(i32, i32, i32),
     Button(i32, bool, i32, i32),
     Wheel(i32, i32, i32),
@@ -161,6 +173,7 @@ impl fmt::Display for Command {
                 text.bytes().iter().try_for_each(|b| write!(f, "{b:02x}"))
             }
             Caret => write!(f, "L"),
+            Picture(codec) => write!(f, "E {codec}"),
             Move(x, y, m) => write!(f, "M {x} {y} 0 {m}"),
             Button(b, d, n, m) => write!(f, "B {b} {} {n} {m}", d as u8),
             Wheel(x, y, m) => write!(f, "W {x} {y} 0 {m}"),
@@ -195,6 +208,11 @@ impl std::str::FromStr for Command {
                 )?)?)
             }
             Some("L") => Caret,
+            Some("E") => {
+                let codec = number()?;
+                ensure!((H264..=HEVC_444).contains(&codec));
+                Picture(codec)
+            }
             Some("D") => DragOut,
             Some("F") => Focus,
             Some("G") => Group,
@@ -262,7 +280,9 @@ mod tests {
     #[test]
     fn abilities() {
         let able = Abilities::parse(ABILITIES);
-        assert!(able.has(Abilities::OFFER) && able.has(Abilities::TEXT));
+        for word in [Abilities::OFFER, Abilities::TEXT, Abilities::HEVC] {
+            assert!(able.has(word));
+        }
         assert_eq!(able.version, env!("CARGO_PKG_VERSION"));
         assert_eq!(able.compared(), Ordering::Equal);
         assert_eq!(Abilities::parse(""), Abilities::default());
@@ -312,6 +332,7 @@ mod tests {
             Key(8, true, false, COMMAND),
             Text(Typed::new("中 文").unwrap()),
             Caret,
+            Picture(HEVC_444),
             Move(0, 65535, SHIFT),
             Button(2, false, 1, CONTROL),
             Wheel(-2, 5, OPTION),
@@ -330,6 +351,10 @@ mod tests {
             "P 67108865",
             "P 3 extra",
             "U 2",
+            "E",
+            "E 3",
+            "E -1",
+            "E 1 1",
             "T",
             "T e",
             "T e4b8",

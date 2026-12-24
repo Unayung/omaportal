@@ -32,10 +32,12 @@ and resizing on view-only streams. See [Sessions, displays, and remote unlock](d
 for how `frostlight Stage` and the optional Apple Screen Sharing control
 channel work.
 
-[ScreenCaptureKit and VideoToolbox](crates/frostlight-mac/mac/Video.m) produce H.264 video.
+[ScreenCaptureKit and VideoToolbox](crates/frostlight-mac/mac/Video.m) produce
+HEVC video, or H.264 for viewers that don't ask for it.
 [Rate control](docs/adaptive.md) uses frame size, queueing and decode
 acknowledgements. The [FFmpeg decoder](docs/decoder.md) preserves reference
-order. [SDL](crates/frostlight-linux/src/viewer/display.rs) presents the newest frame. The viewer
+order. [OpenGL](crates/frostlight-linux/native/gpu.c) converts pictures where the decoder
+left them and [SDL](crates/frostlight-linux/src/viewer/display.rs) presents the newest. The viewer
 maps input to the presented geometry and the host rejects stale presses.
 Opus carries 48 kHz stereo audio.
 

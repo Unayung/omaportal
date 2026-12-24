@@ -88,7 +88,7 @@ public manifest.
    [MPL §§3.1–3.4](https://www.mozilla.org/en-US/MPL/2.0/), preserve notices,
    keep covered source and modifications available under MPL, and tell
    recipients how to obtain that source when distributing executables.
-2. **FFmpeg.** The Linux H.264 decoder links libavcodec and libavutil.
+2. **FFmpeg.** The Linux video decoder links libavcodec and libavutil.
    Inspect each real library's `*_license()` and `*_configuration()`
    [API](https://ffmpeg.org/doxygen/trunk/group__lavc__core.html).
    The reviewed Linux libraries (63.24.100 and 61.19.100 respectively)

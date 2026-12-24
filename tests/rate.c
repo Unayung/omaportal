@@ -10,6 +10,29 @@ static void feed(AdaptiveRate *r, int count, double interval, int ack, int decod
     }
 }
 
+static void levelTests(void) {
+    struct {
+        int w, h, fps, outW, outH, outFps;
+    } cases[] = {
+        {3024, 1964, 60, 3024, 1964, 60},
+        {4096, 2160, 60, 4096, 2160, 60},
+        // A tall window of 9 megapixels loaded forever.
+        {3410, 2640, 60, 3410, 2640, 58},
+        {3410, 2640, 30, 3410, 2640, 30},
+        // Too many pixels at any rate.
+        {3840, 2560, 60, 3760, 2496, 56},
+        {4096, 4096, 60, 3072, 3072, 56},
+    };
+
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
+        int w = cases[i].w, h = cases[i].h, fps = cases[i].fps;
+        fitH264(&w, &h, &fps);
+        int blocks = ((w + 15) / 16) * ((h + 15) / 16);
+        assert(blocks <= 36864 && blocks * fps <= 2073600);
+        assert(w == cases[i].outW && h == cases[i].outH && fps == cases[i].outFps);
+    }
+}
+
 static void spatialTests(void) {
     AdaptiveRate r = initialRate(8);
     // An isolated keyframe followed by delayed, small updates stays native.
@@ -122,5 +145,6 @@ static void feedbackTests(void) {
 
 int main(void) {
     feedbackTests();
+    levelTests();
     spatialTests();
 }

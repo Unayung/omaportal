@@ -97,7 +97,7 @@ function ScenePreview({ active }: { active: string }) {
     <div class="scene-stage scene-mirror" aria-hidden="true">
       <div class="wayland-bar">
         <span>Hyprland · workspace 2</span>
-        <span>QUIC · H.264 VA-API · 48 kHz Opus</span>
+        <span>QUIC · HEVC VA-API · 48 kHz Opus</span>
       </div>
       <div class="tile-grid">
         <div class="tile tile-linux">

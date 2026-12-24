@@ -396,6 +396,7 @@ fn merge_settings(base: &Settings, current: &Settings, desired: &Settings) -> Re
         mbps,
         cursor,
         muted,
+        sharp,
         keyboard,
         omarchy_shortcuts,
         capture_shortcuts,

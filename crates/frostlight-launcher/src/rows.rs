@@ -212,6 +212,12 @@ fn settings_rows(settings: &Settings) -> Vec<Row> {
             |s| s.mbps = next(&[4, 8, 12, 20, 32, 50], s.mbps),
         ),
         setting(
+            "Sharp colors",
+            toggle(settings.sharp),
+            "Show colored text as crisp as on the Mac. Keeps this computer's processor busier.",
+            |s| s.sharp = !s.sharp,
+        ),
+        setting(
             "Cursor size",
             &format!("{}%", settings.cursor),
             "Scale the Mac pointer independently of window size.",
@@ -306,6 +312,7 @@ fn settings_actions_follow_the_row() {
     }
     assert_eq!((settings.mbps, settings.cursor), (32, 100));
     assert!(settings.muted && settings.windowed && settings.keyboard && settings.view_only);
+    assert!(settings.sharp);
     assert!(settings.omarchy_shortcuts && settings.capture_shortcuts);
     assert!(!settings.smart_shortcuts && !settings.input_method);
     assert!(!settings.resize && !settings.previews && !settings.clipboard);

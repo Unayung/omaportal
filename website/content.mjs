@@ -102,8 +102,8 @@ const pagesSpec = [
     section: "architecture",
     slug: "decoder",
     file: "decoder",
-    navTitle: "H.264 decoding",
-    summary: "Native FFmpeg h264 / VA-API decoding on Linux.",
+    navTitle: "Video decoding",
+    summary: "HEVC and H.264 with native FFmpeg / VA-API decoding on Linux.",
   },
   {
     path: resolve(root, "docs/pacing.md"),

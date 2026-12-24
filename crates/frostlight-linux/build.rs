@@ -1,5 +1,5 @@
 fn main() {
-    println!("cargo:rerun-if-changed=native/codec.c");
+    println!("cargo:rerun-if-changed=native");
     let mut cc = cc::Build::new();
     // Use each package's matching include and link paths. Distros
     // can install FFmpeg under a versioned or multiarch prefix.
@@ -14,5 +14,6 @@ fn main() {
         let lib = config.probe(package).unwrap_or_else(|e| panic!("{e}"));
         cc.includes(lib.include_paths);
     }
-    cc.file("native/codec.c").compile("frostlight_codec");
+    cc.files(["native/codec.c", "native/gpu.c"])
+        .compile("frostlight_codec");
 }

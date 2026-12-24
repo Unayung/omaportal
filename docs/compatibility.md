@@ -3,7 +3,8 @@
 Frostlight targets native Wayland. Check your [distribution's build
 dependencies](install.md) and use a matching Mac host. A working setup needs
 SDL 3.2+ with Wayland support, FFmpeg’s native `h264` decoder and a trusted
-SSH destination. The GPUI palette uses Vulkan. The SDL picker can select
+SSH destination. FFmpeg’s native `hevc` decoder makes mirrors
+[smoother](decoder.md#which-format-a-mirror-uses). The GPUI palette uses Vulkan. The SDL picker can select
 an open Mac window without the palette.
 
 **Fedora 44.** The stock `libavcodec-free` build with OpenH264 alone failed

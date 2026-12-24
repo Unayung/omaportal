@@ -13,6 +13,9 @@ enum { SHIFT = 1, CONTROL = 2, OPTION = 4, COMMAND = 8 };
 
 enum { CLIP_TEXT = 1, CLIP_IMAGE = 2, CLIP_CONCEALED = 4 };
 
+// How the Mac compresses its picture, from what everyone can show to the sharpest.
+enum { PICTURE_H264 = 0, PICTURE_HEVC = 1, PICTURE_HEVC_444 = 2 };
+
 #define FROST_TAG(a, b, c, d)                                                                      \
     (((uint32_t)(uint8_t)(a) << 24) | ((uint32_t)(uint8_t)(b) << 16) |                             \
      ((uint32_t)(uint8_t)(c) << 8) | (uint32_t)(uint8_t)(d))

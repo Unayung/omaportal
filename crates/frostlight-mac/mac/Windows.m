@@ -558,10 +558,18 @@ bool deliverInput(CGEventRef event, uint8_t kind, bool down) {
     return true;
 }
 
-static CGSize pixels(CGSize points) {
-    CGFloat scale = MIN(2., MAX_DIMENSION / MAX(points.width, points.height));
-    return CGSizeMake(MAX(2, (int)round(points.width * scale) & ~1),
-                      MAX(2, (int)round(points.height * scale) & ~1));
+static CGSize pixels(CGRect window) {
+    CGDirectDisplayID display;
+    uint32_t count = 0;
+    CGPoint middle = CGPointMake(CGRectGetMidX(window), CGRectGetMidY(window));
+    CGDisplayModeRef mode = NULL;
+    if (!CGGetDisplaysWithPoint(middle, 1, &display, &count) && count)
+        mode = CGDisplayCopyDisplayMode(display);
+    CGFloat density = 2;
+    if (mode && CGDisplayModeGetWidth(mode))
+        density = (CGFloat)CGDisplayModeGetPixelWidth(mode) / CGDisplayModeGetWidth(mode);
+    CGDisplayModeRelease(mode);
+    return pictureSize(window.size, density, MAX_DIMENSION);
 }
 
 // Scan on-screen windows of the owning app in front-to-back order, updating
@@ -685,7 +693,7 @@ static void setGeometry(CGRect rect, SCContentFilter *filter) {
                                      -mirror.groupDisplay.origin.y);
     updateGroup(filter, crop);
     if (!CGSizeEqualToSize(prior, rect.size)) {
-        CGSize size = pixels(rect.size);
+        CGSize size = pixels(rect);
         resizeCapture(size.width, size.height);
     }
 }
@@ -868,7 +876,7 @@ void startWindow(SCWindow *target, int rate, bool allowed) {
         attachInput();
         stageWindowIfEligible();
     }
-    CGSize size = pixels(shared.bounds.size);
+    CGSize size = pixels(shared.bounds);
     bool control = mirror.window != NULL;
     sendGreeting(size.width, size.height, control, shared.bounds.size);
     startWindowVideo(target, size.width, size.height, rate, !control);

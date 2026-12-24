@@ -92,6 +92,7 @@ change it. Your Linux input method and keyboard layout
 | Pick an existing window | **Windows** in the launcher or `frostlight pick` |
 | See the menu bar, system dialogs or multiple apps | `frostlight desktop` |
 | View without remote input, resize or clipboard | `frostlight desktop --view-only` |
+| Show colored text as crisp as on the Mac | **Settings → Sharp colors** or `--sharp` ([more](docs/decoder.md#which-format-a-mirror-uses)) |
 | Toggle fullscreen or audio | **Ctrl+Shift+Enter** or **Ctrl+Shift+M** |
 | Disconnect if your desktop reserves Escape | **Ctrl+Shift+F12** |
 | Add another Mac or test its connection | **Machines** in the launcher |

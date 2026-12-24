@@ -1183,6 +1183,7 @@ mod tests {
             SDL_SetHintWithPriority(SDL_HINT_AUDIO_DRIVER, c"dummy".as_ptr(), SDL_HINT_OVERRIDE);
         }
         let _sdl = Sdl::init(false)?;
+        crate::viewer::display::colors_are_true()?;
         let mut d = Display::new(Size(2880, 1864), true, true, false, false, None)?;
         let mut c = Controls::new(true, &Options::default(), false);
         let (socket, mut peer) = UnixStream::pair()?;
@@ -1369,7 +1370,8 @@ mod tests {
         audio.play(&[0xf8, 0xff, 0xfe]);
         assert!(audio.toggle());
         assert!(!audio.toggle());
-        let stream = Stream::new(Some(audio));
+        let stream = Stream::new(0);
+        stream.play(Some(audio));
         assert_eq!(stream.toggle_audio(), Some(true));
         use crate::protocol::wire::{END, Header};
         stream.run(

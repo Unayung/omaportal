@@ -477,46 +477,49 @@ fn view(
         clipboard.0 = Selection::open(&o.machine.id);
     }
     let tx = Sender::start(&socket, transfers, clipboard.0.clone())?;
-    let display = match slot {
-        Some(d) => d,
-        None => slot.insert(Display::new(
-            size,
-            allowed,
-            settings.windowed,
-            o.bench,
-            o.floating,
-            geometry::Geometry::for_app(o),
-        )?),
-    };
-    display.expect(size)?;
-    let window = o.target.window();
-    let title = window.map_or_else(|| "frostlight".to_owned(), |target| target.label());
-    display.title(&title, &o.machine.host, allowed)?;
-    if let Some(target) = window {
-        display.icon(&target.icon);
-    }
-
-    let audio = if o.bench && !synthetic {
-        None
-    } else {
-        audio::Audio::open(
-            &o.machine.id,
-            settings.muted && !synthetic,
-            window.map(|t| t.pid),
-        )
-        .inspect_err(|e| eprintln!("Audio unavailable: {e}"))
-        .ok()
-    };
-    let audio_available = audio.is_some();
-    let muted = settings.muted || !audio_available;
-    if muted && !o.bench {
-        tx.send(Command::Mute(true))?;
-    }
-    let stream = Stream::new(audio);
-    let mut controls = Controls::new(allowed, o, muted);
+    let stream = Stream::new(codec::wanted(settings.sharp));
     let mut frames = Frames::default();
-    let (result, stats) = thread::scope(|scope| {
-        let worker = scope.spawn(|| stream.run(reader, &tx));
+    // The first picture is on its way. Have it ready by the time there is a
+    // window to show it.
+    let mut show = || {
+        let settings = &o.machine.settings;
+        let display = match slot {
+            Some(d) => d,
+            None => slot.insert(Display::new(
+                size,
+                allowed,
+                settings.windowed,
+                o.bench,
+                o.floating,
+                geometry::Geometry::for_app(o),
+            )?),
+        };
+        display.expect(size)?;
+        let window = o.target.window();
+        let title = window.map_or_else(|| "frostlight".to_owned(), |target| target.label());
+        display.title(&title, &o.machine.host, allowed)?;
+        if let Some(target) = window {
+            display.icon(&target.icon);
+        }
+
+        let audio = if o.bench && !synthetic {
+            None
+        } else {
+            audio::Audio::open(
+                &o.machine.id,
+                settings.muted && !synthetic,
+                window.map(|t| t.pid),
+            )
+            .inspect_err(|e| eprintln!("Audio unavailable: {e}"))
+            .ok()
+        };
+        let audio_available = audio.is_some();
+        let muted = settings.muted || !audio_available;
+        if muted && !o.bench {
+            tx.send(Command::Mute(true))?;
+        }
+        stream.play(audio);
+        let mut controls = Controls::new(allowed, o, muted);
         let result = render(
             display,
             &mut controls,
@@ -526,14 +529,22 @@ fn view(
             &mut frames,
             started,
         );
+        display.keep_awake(false);
+        // A missing playback device is temporary. Retry the user’s chosen state on reconnect.
+        if !o.bench && audio_available {
+            o.machine.settings.muted = controls.bar.muted;
+        }
+        if o.bench {
+            eprintln!("Cursor updates: {}", display.changes);
+        }
+        result
+    };
+    let (result, stats) = thread::scope(|scope| {
+        let worker = scope.spawn(|| stream.run(reader, &tx));
+        let result = show();
         let _ = socket.shutdown(Shutdown::Both);
         (result, worker.join().unwrap())
     });
-    display.keep_awake(false);
-    // A missing playback device is temporary. Retry the user’s chosen state on reconnect.
-    if !o.bench && audio_available {
-        o.machine.settings.muted = controls.bar.muted;
-    }
     if let Some(start) = frames.start {
         let elapsed = start.elapsed().as_secs_f64();
         eprintln!(
@@ -544,7 +555,6 @@ fn view(
         );
     }
     if o.bench {
-        eprintln!("Cursor updates: {}", display.changes);
         eprintln!(
             "wire={} presented={} {}",
             crate::protocol::wire::CAPS,
@@ -554,6 +564,7 @@ fn view(
     }
     result
 }
+
 #[derive(Default)]
 struct Frames {
     count: u64,

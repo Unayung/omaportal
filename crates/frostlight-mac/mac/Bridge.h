@@ -60,6 +60,9 @@ void reportCaret(uint32_t screen, int32_t waitMs);
 // host's first-chunk send time and complete encoded access unit size.
 void acknowledgeFrame(uint64_t ackUs, uint64_t decodeUs, uint64_t queuedUs, uint32_t bytes);
 void muteAudio(bool mute);
+// One of the PICTURE_ constants. It takes effect with the next frame, which
+// starts a stream of its own.
+void selectPicture(int32_t codec);
 void requestResize(int32_t width, int32_t height);
 _Noreturn void frostlightExit(int32_t code);
 

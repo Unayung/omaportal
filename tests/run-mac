@@ -21,6 +21,7 @@ run rate      -Wall -Wextra -Werror tests/rate.c
 run corners   -Wall -Wextra -Werror tests/corners.c
 run display   -Wall -Wextra -Werror tests/display.c
 run window    -Wall -Wextra -Werror tests/window.c -framework CoreGraphics
+run video     -fobjc-arc -Wall tests/video.m -framework Cocoa -framework CoreMedia -framework CoreVideo -framework IOKit -framework QuartzCore -framework ScreenCaptureKit -framework VideoToolbox
 run setup     -fobjc-arc -Wall tests/setup.m -framework Cocoa -framework SystemConfiguration
 run clipboard -fobjc-arc -Wall tests/clipboard.m -framework Cocoa
 run typing    -fobjc-arc -Wall tests/typing.m -framework Cocoa

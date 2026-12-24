@@ -1,9 +1,35 @@
-# Linux H.264 decoding
+# Linux video decoding
 
 Prefer your distribution’s matching **libavcodec and libavutil runtime and
-development packages** with FFmpeg’s native `h264` decoder enabled. Build
-Frostlight on that system using the [Linux install guide](install.md).
-A command-line FFmpeg executable may use different libraries.
+development packages** with FFmpeg’s native `h264` and `hevc` decoders
+enabled. Build Frostlight on that system using the
+[Linux install guide](install.md). A command-line FFmpeg executable may use
+different libraries.
+
+## Which format a mirror uses
+
+The viewer asks the Mac for HEVC if FFmpeg has a native `hevc` decoder, and
+gets H.264 if either side lacks it. On the Mac, HEVC takes a fraction of the
+time to compress and stays smooth on slow networks. It also has no trouble
+with windows larger than H.264 allows. Set `FROSTLIGHT_CODEC=h264` to do
+without it, for example if a graphics driver decodes it badly.
+
+Both formats usually keep color at half the resolution of brightness. Thin
+colored text gets softer from that. **Settings → Sharp colors** or `--sharp`
+asks for all colors of all pixels. Few graphics chips decode that, so expect
+your processor to do it.
+
+Started from a terminal, the viewer prints what VAAPI decodes, such as
+`HEVC VAAPI decoded 3024x1964`.
+
+## From the decoder to the screen
+
+With VAAPI, a decoded picture stays in graphics memory. The viewer draws it
+from there with OpenGL ES or OpenGL 3 and later, which SDL picks by default.
+If the driver can’t share pictures that way, the viewer copies them. SDL’s
+other renderers work, too, with one more copy.
+
+## Checking your FFmpeg
 
 The installer runs the viewer’s `--test` check without a display, login or
 connection. To repeat it after installation, run
@@ -17,7 +43,8 @@ a synthetic BT.709 frame in software. The viewer needs a picture immediately
 from the first packet so it can acknowledge that frame. On Fedora 44 we saw
 OpenH264 buffer the first frame and lose color metadata. A build offering
 only `libopenh264` cannot pass this check. Forcing software decoding with
-`FROSTLIGHT_DECODER=software` bypasses VAAPI but still needs native `h264`.
+`FROSTLIGHT_DECODER=software` bypasses VAAPI but still needs the native
+decoders.
 
 ## Private software decoder for a local source install
 
@@ -37,7 +64,7 @@ mkdir -p -m 700 "$prefix"
 ./configure --prefix="$prefix" --disable-autodetect --disable-everything \
   --disable-programs --disable-doc --disable-network --disable-avfilter \
   --disable-avformat --disable-avdevice --disable-swscale --disable-swresample \
-  --enable-decoder=h264 --enable-shared --disable-static
+  --enable-decoder=h264,hevc --enable-shared --disable-static
 make -j2 && make install
 ```
 

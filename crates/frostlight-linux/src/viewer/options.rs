@@ -148,6 +148,9 @@ impl Options {
         if self.machine.settings.muted {
             cmd.arg("--mute");
         }
+        if self.machine.settings.sharp {
+            cmd.arg("--sharp");
+        }
         Ok(cmd)
     }
     fn flags(mut self, mut args: impl Iterator<Item = String>) -> Result<(Self, WindowFlags)> {
@@ -174,6 +177,7 @@ impl Options {
                     settings.cursor = pct;
                 }
                 "--mute" => settings.muted = true,
+                "--sharp" => settings.sharp = true,
                 "--window" => settings.windowed = true,
                 "--bench" => self.bench = true,
                 "--bench-pattern" => {
@@ -194,7 +198,7 @@ impl Options {
                     ensure!((1..=100).contains(&settings.mbps), "Expected 1–100 Mbps");
                 }
                 _ => bail!(
-                    "frostlight [--machine HOST] [list | pick | app NAME | window ID | desktop] [--no-resize] [--view-only] [--no-clipboard] [--main | --virtual] [--window] [--mute] [--keyboard] [--cursor-percent N] [--bench | --bench-pattern] [--size WxH] [--mbps N]"
+                    "frostlight [--machine HOST] [list | pick | app NAME | window ID | desktop] [--no-resize] [--view-only] [--no-clipboard] [--main | --virtual] [--window] [--mute] [--sharp] [--keyboard] [--cursor-percent N] [--bench | --bench-pattern] [--size WxH] [--mbps N]"
                 ),
             }
         }

@@ -1,6 +1,6 @@
 # Frostlight stream transport
 
-Frostlight keeps OpenSSH, one capture worker per mirror, H.264 Annex B and Opus stereo at 48 kHz. SSH preserves byte order in each direction. Scheduling can improve application queueing, but it cannot bypass bytes already in the SSH or TCP buffers.
+Frostlight keeps OpenSSH, one capture worker per mirror, H.264 or HEVC in Annex B form and Opus stereo at 48 kHz. SSH preserves byte order in each direction. Scheduling can improve application queueing, but it cannot bypass bytes already in the SSH or TCP buffers.
 
 ## Negotiation and recovery
 
@@ -47,7 +47,7 @@ The reverse side uses newline-delimited commands with a 512-byte line bound. Onl
 | `COMMIT id geometry` | Require full assembly, matching geometry, active controls and target focus before clipboard import. Recheck focus before sending paste. |
 | `GIVE id` | Answer ask2 with a full assembly. `GIVE 0` answers that there is nothing. |
 
-A host only accepts newer commands if cap2 lists them. `offer` stands for `O kinds`, the packet type P and GIVE. `O kinds` puts a promise on the Mac's clipboard: 1 for text or 2 for an image, plus 4 if it is a password. The viewer sends it before a click that may open a menu, if the newest copy was made on Linux. The content follows when an app on the Mac asks for it. `text` stands for `T hex` and `L`. `T hex` types up to 20 UTF-16 units of UTF-8 that no key on a US keyboard would, without control characters. `L` asks for car2, which also follows every T.
+A host only accepts newer commands if cap2 lists them. `offer` stands for `O kinds`, the packet type P and GIVE. `O kinds` puts a promise on the Mac's clipboard: 1 for text or 2 for an image, plus 4 if it is a password. The viewer sends it before a click that may open a menu, if the newest copy was made on Linux. The content follows when an app on the Mac asks for it. `text` stands for `T hex` and `L`. `T hex` types up to 20 UTF-16 units of UTF-8 that no key on a US keyboard would, without control characters. `L` asks for car2, which also follows every T. `hevc` stands for `E kind`: 0 for H.264, 1 for HEVC and 2 for HEVC with all colors of all pixels. The next picture starts a new stream, with parameter sets. If the first one was sent before, it comes again. A Mac that can't encode what was asked for sends the next lower kind, so the viewer goes by what arrives.
 
 A separate worker prepares one paste at a time. Later typing waits behind its barrier. ACKs, pings and releases of already held controls can proceed. Focus reset cancels pending work except for an explicit file drop when the same window already has focus again. A separate bounded worker handles publication. Already running OS clipboard helpers can finish after disconnect. Queued and completed work is scoped to the old sender and cannot be replayed into the new session.
 

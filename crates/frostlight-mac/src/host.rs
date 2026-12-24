@@ -53,6 +53,7 @@ unsafe extern "C" {
     fn reportCaret(screen: u32, wait_ms: i32);
     fn acknowledgeFrame(ack_us: u64, decode_us: u64, queued_us: u64, bytes: u32);
     fn muteAudio(mute: bool);
+    fn selectPicture(codec: i32);
     fn requestResize(width: i32, height: i32);
     fn frostlightExit(code: i32) -> !;
 }
@@ -353,6 +354,7 @@ extern "C" fn frostlightRead(screen: u32, allowed: bool) {
                 Command::Group if allowed => unsafe { admitBlockedWindow() },
                 Command::Close if allowed => unsafe { closeWindow() },
                 Command::Mute(b) => unsafe { muteAudio(b) },
+                Command::Picture(codec) => unsafe { selectPicture(codec) },
                 Command::Resize(Size(w, h)) if !out.view => unsafe { requestResize(w, h) },
                 _ if allowed => input.apply(cmd, emit),
                 _ => {}

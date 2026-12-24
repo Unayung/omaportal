@@ -47,6 +47,17 @@ int main(void) {
     assert(CGRectEqualToRect(groupCaptureRect(CGRectMake(38, 38, 912, 889), display),
                              CGRectMake(38, 38, 912, 889)));
 
+    // On a Retina display and on others.
+    for (int density = 1; density <= 2; density++) {
+        assert(CGSizeEqualToSize(pictureSize(CGSizeMake(1512, 982), density, 4096),
+                                 CGSizeMake(3024, 1964)));
+        assert(CGSizeEqualToSize(pictureSize(CGSizeMake(2048, 701.5), density, 4096),
+                                 CGSizeMake(4096, 1402)));
+        assert(CGSizeEqualToSize(pictureSize(CGSizeMake(8192, 1), density, 4096), CGSizeMake(4096, 2)));
+    }
+    assert(CGSizeEqualToSize(pictureSize(CGSizeMake(3440, 1440), 1, 4096), CGSizeMake(3440, 1440)));
+    assert(CGSizeEqualToSize(pictureSize(CGSizeMake(3440, 1440), 2, 4096), CGSizeMake(4096, 1714)));
+
     // Carets as macOS 27 reports them. In a text view, first on its second line,
     // then in an empty one. In a text area on a web page, with and without text.
     CGRect none = CGRectMake(200, 1010, 0, 0);

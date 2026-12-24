@@ -13,6 +13,12 @@ static dispatch_semaphore_t slots, credits;
 static VTCompressionSessionRef encoder;
 static CGDirectDisplayID targetID;
 static int encodedWidth, encodedHeight;
+// What the viewer asked for, and what the encoder was made for.
+static _Atomic int wantedPicture;
+static int encodedPicture;
+static bool encodesHEVC;
+// Frames that a new encoder took without returning any, or -1 once it has.
+static int swallowed;
 static int currentMbps, ceilingMbps;
 static _Atomic int outstanding;
 static _Atomic int64_t sentPTS, burstStartPTS;
@@ -35,12 +41,24 @@ void acknowledgeFrame(uint64_t ackUs, uint64_t decodeUs, uint64_t queuedUs, uint
     }
 }
 
+// For HEVC the average alone is only a wish. A video would send many times as
+// much. With a limit for every second it holds, and still shows more frames
+// than H.264, which skips them to save bits.
+static NSDictionary *bitrate(int mbps) {
+    NSString *average = (__bridge id)kVTCompressionPropertyKey_AverageBitRate;
+    NSString *limits = (__bridge id)kVTCompressionPropertyKey_DataRateLimits;
+    int bits = mbps * 1000000;
+    return encodesHEVC
+               ? @{average : @(bits),
+                   limits : @[ @(bits / 8 * 3 / 2), @1 ]}
+               : @{average : @(bits)};
+}
+
 static void updateRate(void) {
     int mbps = targetMbps;
     if (!mbps || mbps == currentMbps)
         return;
-    if (!VTSessionSetProperty(encoder, kVTCompressionPropertyKey_AverageBitRate,
-                              (__bridge CFNumberRef) @(mbps * 1000000)))
+    if (!VTSessionSetProperties(encoder, (__bridge CFDictionaryRef)bitrate(mbps)))
         currentMbps = mbps;
 }
 
@@ -49,12 +67,19 @@ static NSData *annexB(CMSampleBufferRef sample) {
     const uint8_t start[] = {0, 0, 0, 1};
     NSArray *info = (__bridge NSArray *)CMSampleBufferGetSampleAttachmentsArray(sample, true);
     if (![info[0][(__bridge NSString *)kCMSampleAttachmentKey_NotSync] boolValue]) {
-        for (int i = 0; i < 2; i++) {
+        CMFormatDescriptionRef format = CMSampleBufferGetFormatDescription(sample);
+        __typeof__(&CMVideoFormatDescriptionGetH264ParameterSetAtIndex) parameters =
+            CMFormatDescriptionGetMediaSubType(format) == kCMVideoCodecType_HEVC
+                ? CMVideoFormatDescriptionGetHEVCParameterSetAtIndex
+                : CMVideoFormatDescriptionGetH264ParameterSetAtIndex;
+        size_t count = 0;
+        if (parameters(format, 0, NULL, NULL, &count, NULL) || !count)
+            fail(@"Encoded frame without parameters");
+        for (size_t i = 0; i < count; i++) {
             const uint8_t *p;
             size_t len;
-            if (CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
-                    CMSampleBufferGetFormatDescription(sample), i, &p, &len, NULL, NULL))
-                frostlightExit(2);
+            if (parameters(format, i, &p, &len, NULL, NULL))
+                fail(@"Encoded frame without parameters");
             [packet appendBytes:start length:4];
             [packet appendBytes:p length:len];
         }
@@ -64,13 +89,13 @@ static NSData *annexB(CMSampleBufferRef sample) {
     packet.length += size;
     uint8_t *p = (uint8_t *)packet.mutableBytes + offset;
     if (CMBlockBufferCopyDataBytes(block, 0, size, p))
-        frostlightExit(2);
+        fail(@"Invalid encoded frame");
     while (size >= 4) {
         uint32_t len;
         memcpy(&len, p, 4);
         len = ntohl(len);
         if (len > size - 4)
-            frostlightExit(2);
+            fail(@"Invalid encoded frame");
         memcpy(p, start, 4);
         p += 4 + len;
         size -= 4 + len;
@@ -85,11 +110,16 @@ static void encoded(void *ctx __unused, void *ref __unused, OSStatus status,
                     VTEncodeInfoFlags flags __unused, CMSampleBufferRef sample) {
     @autoreleasepool {
         if (status)
-            frostlightExit(2);
+            fail([NSString stringWithFormat:@"The video encoder stopped with error %d", status]);
         if (!sample) {
+            // To save bits it may skip some, but never the first one.
+            if (swallowed >= 0 && ++swallowed == 30)
+                fail([NSString stringWithFormat:@"The video encoder returns no picture of %d×%d",
+                                                encodedWidth, encodedHeight]);
             dispatch_semaphore_signal(slots);
             return;
         }
+        swallowed = -1;
         // Limit the number of frames queued inside SSH on a slow link.
         if (dispatch_semaphore_wait(credits, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)))
             frostlightExit(2);
@@ -105,61 +135,110 @@ static void encoded(void *ctx __unused, void *ref __unused, OSStatus status,
     }
 }
 
-// ScreenCaptureKit may deliver old-size buffers after a mode change. Switch
-// encoders on the serial encode queue only when the new pixels arrive.
-static void setupEncoder(int width, int height, bool window) {
-    if (width == encodedWidth && height == encodedHeight)
+static void dropEncoder(void) {
+    if (!encoder)
         return;
-    if (encoder) {
-        VTCompressionSessionCompleteFrames(encoder, kCMTimeInvalid);
-        VTCompressionSessionInvalidate(encoder);
-        CFRelease(encoder);
-        encoder = NULL;
-    }
-    encodedWidth = width;
-    encodedHeight = height;
+    VTCompressionSessionCompleteFrames(encoder, kCMTimeInvalid);
+    VTCompressionSessionInvalidate(encoder);
+    CFRelease(encoder);
+    encoder = NULL;
+}
+
+static OSStatus createEncoder(int picture, int width, int height) {
+    int fps = 60;
+    bool hevc = encodesHEVC = picture != PICTURE_H264;
+    swallowed = 0;
+    if (!hevc)
+        fitH264(&width, &height, &fps);
+    // With its own rate control, HEVC takes a fifth of the time of H.264. The
+    // low-latency one would hold it back just as much.
     NSDictionary *spec = @{
         (__bridge id)kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder : @YES,
-        (__bridge id)kVTVideoEncoderSpecification_EnableLowLatencyRateControl : @YES
+        (__bridge id)kVTVideoEncoderSpecification_EnableLowLatencyRateControl : @(!hevc)
     };
-    NSDictionary *source = nil;
-    if (window)
-        source = @{
-            (__bridge id)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA),
-            (__bridge id)kCVPixelBufferIOSurfacePropertiesKey : @{}
-        };
+    // Left alone, the low-latency encoder changes the range of colors in small
+    // windows, which older viewers refuse.
+    NSDictionary *source = @{
+        (__bridge id)
+        kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange),
+        (__bridge id)kCVPixelBufferIOSurfacePropertiesKey : @{}
+    };
+    // It scales frames that are larger than this.
     OSStatus err = VTCompressionSessionCreate(
-        NULL, width, height, kCMVideoCodecType_H264, (__bridge CFDictionaryRef)spec,
-        (__bridge CFDictionaryRef)source, NULL, encoded, NULL, &encoder);
+        NULL, width, height, hevc ? kCMVideoCodecType_HEVC : kCMVideoCodecType_H264,
+        (__bridge CFDictionaryRef)spec, hevc ? NULL : (__bridge CFDictionaryRef)source, NULL, encoded,
+        NULL, &encoder);
     if (err)
-        fail([NSString stringWithFormat:@"VideoToolbox create %d", err]);
-    NSDictionary *props = @{
+        return err;
+    NSMutableDictionary *props = [@{
         (__bridge id)kVTCompressionPropertyKey_RealTime : @YES,
         (__bridge id)kVTCompressionPropertyKey_AllowFrameReordering : @NO,
-        (__bridge id)kVTCompressionPropertyKey_ExpectedFrameRate : @60,
+        (__bridge id)kVTCompressionPropertyKey_ExpectedFrameRate : @(fps),
         // SSH delivers in order and reconnects start with a fresh encoder.
         // Frequent IDRs steal bits from scrolling text and stall multiplexed audio.
         (__bridge id)kVTCompressionPropertyKey_MaxKeyFrameInterval : @600,
-        (__bridge id)kVTCompressionPropertyKey_YCbCrMatrix :
-            (__bridge id)kCMFormatDescriptionYCbCrMatrix_ITU_R_709_2,
-        (__bridge id)kVTCompressionPropertyKey_AverageBitRate : @(currentMbps * 1000000)
-    };
-    if (VTSessionSetProperties(encoder, (__bridge CFDictionaryRef)props) ||
-        VTCompressionSessionPrepareToEncodeFrames(encoder))
-        fail(@"Encoder setup failed");
+        (__bridge id)
+        kVTCompressionPropertyKey_YCbCrMatrix : (__bridge id)kCMFormatDescriptionYCbCrMatrix_ITU_R_709_2
+    } mutableCopy];
+    [props addEntriesFromDictionary:bitrate(currentMbps)];
+    if (hevc) {
+        // Older systems have no name for the second one, and older Macs refuse it.
+        props[(__bridge id)kVTCompressionPropertyKey_ProfileLevel] =
+            picture == PICTURE_HEVC ? (__bridge id)kVTProfileLevel_HEVC_Main_AutoLevel
+                                    : @"HEVC_Main444_AutoLevel";
+        // The viewer can start over at every keyframe.
+        props[(__bridge id)kVTCompressionPropertyKey_AllowOpenGOP] = @NO;
+    }
+    err = VTSessionSetProperties(encoder, (__bridge CFDictionaryRef)props);
+    return err ?: VTCompressionSessionPrepareToEncodeFrames(encoder);
 }
 
-// Never mutate a ScreenCaptureKit surface. Reuse the encoder's buffers
-// so a frame remains valid while VideoToolbox encodes it asynchronously.
+// ScreenCaptureKit may deliver old-size buffers after a mode change. Switch
+// encoders on the serial encode queue only when the new pixels arrive.
+static void setupEncoder(int width, int height) {
+    int picture = wantedPicture;
+    if (width == encodedWidth && height == encodedHeight && picture == encodedPicture)
+        return;
+    dropEncoder();
+    encodedWidth = width;
+    encodedHeight = height;
+    encodedPicture = picture;
+    OSStatus err;
+    while ((err = createEncoder(picture, width, height))) {
+        dropEncoder();
+        if (picture-- == PICTURE_H264)
+            fail([NSString
+                stringWithFormat:@"The video encoder refuses %d×%d with error %d", width, height, err]);
+    }
+}
+
+static OSStatus createPixelPool(int w, int h, OSType type, CVPixelBufferPoolRef *pool) {
+    NSDictionary *attrs = @{
+        (__bridge id)kCVPixelBufferWidthKey : @(w),
+        (__bridge id)kCVPixelBufferHeightKey : @(h),
+        (__bridge id)kCVPixelBufferPixelFormatTypeKey : @(type),
+        (__bridge id)kCVPixelBufferIOSurfacePropertiesKey : @{}
+    };
+    return CVPixelBufferPoolCreate(NULL, NULL, (__bridge CFDictionaryRef)attrs, pool);
+}
+
+// Never mutate a ScreenCaptureKit surface. The pool keeps a frame valid while
+// VideoToolbox encodes it asynchronously.
 static CVPixelBufferRef copyWindow(CVPixelBufferRef image) {
-    CVPixelBufferPoolRef pool = VTCompressionSessionGetPixelBufferPool(encoder);
+    static CVPixelBufferPoolRef pool;
+    static int width, height;
+    if (width != encodedWidth || height != encodedHeight) {
+        CVPixelBufferPoolRelease(pool);
+        pool = NULL;
+        width = encodedWidth;
+        height = encodedHeight;
+        if (createPixelPool(width, height, kCVPixelFormatType_32BGRA, &pool))
+            pool = NULL;
+    }
     CVPixelBufferRef copy = NULL;
     if (!pool || CVPixelBufferPoolCreatePixelBuffer(NULL, pool, &copy))
         return NULL;
     if (CVPixelBufferGetPixelFormatType(image) != kCVPixelFormatType_32BGRA ||
-        CVPixelBufferGetPixelFormatType(copy) != kCVPixelFormatType_32BGRA ||
-        CVPixelBufferGetWidth(copy) != CVPixelBufferGetWidth(image) ||
-        CVPixelBufferGetHeight(copy) != CVPixelBufferGetHeight(image) ||
         CVPixelBufferLockBaseAddress(image, kCVPixelBufferLock_ReadOnly))
         goto failed;
     if (CVPixelBufferLockBaseAddress(copy, 0)) {
@@ -182,16 +261,6 @@ static CVPixelBufferRef copyWindow(CVPixelBufferRef image) {
 failed:
     CVPixelBufferRelease(copy);
     return NULL;
-}
-
-static OSStatus createPixelPool(int w, int h, OSType type, CVPixelBufferPoolRef *pool) {
-    NSDictionary *attrs = @{
-        (__bridge id)kCVPixelBufferWidthKey : @(w),
-        (__bridge id)kCVPixelBufferHeightKey : @(h),
-        (__bridge id)kCVPixelBufferPixelFormatTypeKey : @(type),
-        (__bridge id)kCVPixelBufferIOSurfacePropertiesKey : @{}
-    };
-    return CVPixelBufferPoolCreate(NULL, NULL, (__bridge CFDictionaryRef)attrs, pool);
 }
 
 // Low-pass only under sustained overload. Keep the original raster and
@@ -261,8 +330,10 @@ static CMTime monotonicPTS(CMTime pts) {
 
 static void encodeImage(CVPixelBufferRef image, CMTime pts, uint64_t geometry) {
     lastPTS = monotonicPTS(pts);
-    if (VTCompressionSessionEncodeFrame(encoder, image, lastPTS, kCMTimeInvalid, NULL, (void *)(uintptr_t)geometry, NULL))
-        frostlightExit(2);
+    OSStatus err = VTCompressionSessionEncodeFrame(encoder, image, lastPTS, kCMTimeInvalid, NULL,
+                                                   (void *)(uintptr_t)geometry, NULL);
+    if (err)
+        fail([NSString stringWithFormat:@"The video encoder refuses a picture with error %d", err]);
 }
 
 static void refine(uint64_t version, int remaining, int64_t originalPTS) {
@@ -300,6 +371,41 @@ static void refine(uint64_t version, int remaining, int64_t originalPTS) {
         CVPixelBufferRelease(still);
         still = NULL;
     });
+}
+
+// ScreenCaptureKit has the first picture sooner than the viewer can say which
+// kind it wants, and no other one of a window that keeps still. So keep it for
+// a moment, to send it again.
+static CVPixelBufferRef opening;
+static uint64_t openingGeometry;
+static bool settled;
+
+static void settle(void) {
+    settled = true;
+    CVPixelBufferRelease(opening);
+    opening = NULL;
+}
+
+static void keepOpening(CVPixelBufferRef image, uint64_t geometry) {
+    if (settled)
+        return;
+    // Older viewers never say anything.
+    if (!opening)
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), encodeQueue, ^{
+            settle();
+        });
+    CVPixelBufferRelease(opening);
+    opening = CVPixelBufferRetain(image);
+    openingGeometry = geometry;
+}
+
+static void resendOpening(void) {
+    if (opening && encodedPicture != wantedPicture) {
+        dispatch_semaphore_wait(slots, DISPATCH_TIME_FOREVER);
+        setupEncoder(encodedWidth, encodedHeight);
+        encodeImage(opening, CMClockGetTime(CMClockGetHostTimeClock()), openingGeometry);
+    }
+    settle();
 }
 
 // The input mapping changes on AppKit before ScreenCaptureKit applies a
@@ -373,7 +479,7 @@ static void submit(SCStream *source, CMSampleBufferRef sample) {
             lastSubmission = CACurrentMediaTime();
         }
         CVPixelBufferRef image = CMSampleBufferGetImageBuffer(next);
-        setupEncoder((int)CVPixelBufferGetWidth(image), (int)CVPixelBufferGetHeight(image), !targetID);
+        setupEncoder((int)CVPixelBufferGetWidth(image), (int)CVPixelBufferGetHeight(image));
         updateRate();
         CVPixelBufferRef copy = targetID ? NULL : copyWindow(image);
         CMTime pts = CMSampleBufferGetPresentationTimeStamp(next);
@@ -389,6 +495,7 @@ static void submit(SCStream *source, CMSampleBufferRef sample) {
             spatialFilterLevel(spatialLevel, moving, &spatialFiltering, burstBytes, ceilingMbps);
         CVPixelBufferRef filtered = filteredImage(copy ?: image, filterLevel);
         encodeImage(filtered ?: copy ?: image, pts, geometry);
+        keepOpening(copy ?: image, geometry);
         if (moving) {
             still = CVPixelBufferRetain(copy ?: image);
             stillGeometry = geometry;
@@ -434,6 +541,12 @@ static int requestedWidth, requestedHeight;
 static CGRect groupSource;
 static SCContentFilter *pendingFilter;
 
+static OSType pixelFormat(void) {
+    // Windows need their mask until the corners have been filled.
+    bool full = !targetID || wantedPicture == PICTURE_HEVC_444;
+    return full ? kCVPixelFormatType_32BGRA : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
+}
+
 static void updateSize(void) {
     if (!started || updating)
         return;
@@ -455,8 +568,9 @@ static void updateSize(void) {
     CGRect source = targetID ? config.sourceRect : (CGRect){CGPointZero, inputBounds(0).size};
     if (!CGRectIsEmpty(groupSource))
         source = groupSource;
+    OSType format = pixelFormat();
     if (config.width == (size_t)requestedWidth && config.height == (size_t)requestedHeight &&
-        CGRectEqualToRect(config.sourceRect, source)) {
+        CGRectEqualToRect(config.sourceRect, source) && config.pixelFormat == format) {
         // updateGroup and resizeCapture may run in the same AppKit turn.
         // Recheck after both and after the final asynchronous completion.
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -470,6 +584,7 @@ static void updateSize(void) {
         config.sourceRect = source;
     config.width = requestedWidth;
     config.height = requestedHeight;
+    config.pixelFormat = format;
     SCStream *current = stream;
     [current updateConfiguration:config
                completionHandler:^(NSError *error) {
@@ -495,6 +610,20 @@ void updateGroup(SCContentFilter *filter, CGRect source) {
     }
     groupSource = source;
     updateSize();
+}
+
+void selectPicture(int32_t picture) {
+    wantedPicture = picture;
+    // The test pattern has neither, and looks before every frame.
+    if (!encodeQueue)
+        return;
+    dispatch_async(encodeQueue, ^{
+        resendOpening();
+    });
+    // Displays need another pixel format for all their colors.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        updateSize();
+    });
 }
 
 void resizeCapture(int width, int height) {
@@ -614,19 +743,19 @@ static void captureStopped(SCStream *stopped, NSError *error) {
     });
 }
 
-static void startEncoder(int width, int height, int mbps, bool window) {
+// The encoder itself comes with the first frame.
+static void startEncoder(int mbps) {
     credits = dispatch_semaphore_create(FRAME_CREDITS);
     slots = dispatch_semaphore_create(3);
     currentMbps = mbps;
     ceilingMbps = mbps;
     feedback = initialRate(mbps);
     targetFPS = 60;
-    setupEncoder(width, height, window);
 }
 
 static void configureVideo(int width, int height, int mbps, BOOL showCursor, BOOL audio) {
     encodeQueue = dispatch_queue_create("frostlight.encoder", DISPATCH_QUEUE_SERIAL);
-    startEncoder(width, height, mbps, !targetID);
+    startEncoder(mbps);
     requestedWidth = width;
     requestedHeight = height;
     config = [SCStreamConfiguration new];
@@ -643,7 +772,7 @@ static void configureVideo(int width, int height, int mbps, BOOL showCursor, BOO
         config.channelCount = 2;
         config.excludesCurrentProcessAudio = YES;
     }
-    config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
+    config.pixelFormat = pixelFormat();
 }
 
 void startWindowVideo(SCWindow *target, int width, int height, int rate, bool showCursor) {
@@ -652,11 +781,11 @@ void startWindowVideo(SCWindow *target, int width, int height, int rate, bool sh
     config.ignoreShadowsDisplay = YES;
     config.ignoreGlobalClipDisplay = YES;
     config.includeChildWindows = YES;
+    // A window on a display without Retina first comes at half the size.
+    config.scalesToFit = YES;
     // Child popovers can extend the capture beyond the window. Keep the
     // video in the same point coordinates as input, including after resize.
     config.sourceRect = (CGRect){CGPointZero, target.frame.size};
-    // Preserve the window mask until the corners have been filled.
-    config.pixelFormat = kCVPixelFormatType_32BGRA;
     beginCapture([[SCContentFilter alloc] initWithDesktopIndependentWindow:target]);
 }
 
@@ -679,7 +808,7 @@ void startVideo(CGDirectDisplayID screen, int width, int height, int mbps, BOOL 
 void frostlightPattern(int w, int h, int rate) {
     @autoreleasepool {
         sendGreeting(w, h, false, CGSizeMake(w, h));
-        startEncoder(w, h, rate, false);
+        startEncoder(rate);
         startReader(0, false);
         if (patternAudio)
             startPatternAudio();
@@ -693,6 +822,7 @@ void frostlightPattern(int w, int h, int rate) {
             if (wait > 0)
                 [NSThread sleepForTimeInterval:wait];
             dispatch_semaphore_wait(slots, DISPATCH_TIME_FOREVER);
+            setupEncoder(w, h);
             if (targetMbps) {
                 // Sample the original 60 Hz scene at wall time. Skip missed
                 // ticks after backpressure rather than replaying a stale burst.

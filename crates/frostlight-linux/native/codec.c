@@ -5,6 +5,7 @@
 #include <libavutil/avutil.h>
 #include <libavutil/hwcontext.h>
 #include <libavutil/imgutils.h>
+#include <stdlib.h>
 #include <string.h>
 
 // Never dereference a public FFmpeg struct using another major's layout.
@@ -45,10 +46,13 @@ static enum AVPixelFormat va_format(AVCodecContext *ctx, const enum AVPixelForma
     return AV_PIX_FMT_NONE;
 }
 
-AVCodecContext *frostlight_decoder(bool vaapi) {
+// Not every distribution ships it.
+bool frostlight_has_hevc(void) { return avcodec_find_decoder_by_name("hevc") != NULL; }
+
+AVCodecContext *frostlight_decoder(bool hevc, bool vaapi) {
     // libopenh264 can hold the first IDR until the next packet. The host
     // waits for its ACK, and the viewer needs the SPS color matrix now.
-    const AVCodec *codec = avcodec_find_decoder_by_name("h264");
+    const AVCodec *codec = avcodec_find_decoder_by_name(hevc ? "hevc" : "h264");
     if (!codec)
         return NULL;
     AVCodecContext *ctx = avcodec_alloc_context3(codec);
@@ -65,6 +69,8 @@ AVCodecContext *frostlight_decoder(bool vaapi) {
         }
         ctx->get_format = va_format;
         ctx->err_recognition |= AV_EF_EXPLODE;
+        // The window shows some while the decoder fills others.
+        ctx->extra_hw_frames = 6;
     }
     if (avcodec_open2(ctx, codec, NULL) < 0)
         avcodec_free_context(&ctx);
@@ -86,6 +92,7 @@ static int download(AVFrame *frame) {
     int result = av_hwframe_map(mapped, frame, AV_HWFRAME_MAP_READ);
     int w = frame->width, h = frame->height;
     enum AVColorSpace matrix = frame->colorspace;
+    enum AVColorRange range = frame->color_range;
     if (result < 0 || mapped->format != AV_PIX_FMT_NV12 || !mapped->data[0] || !mapped->data[1] ||
         w < 2 || h < 2 || w > 4096 || h > 4096 || ((w | h) & 1) ||
         mapped->linesize[0] < w || mapped->linesize[1] < w || mapped->height < h || mapped->width < w) {
@@ -97,6 +104,7 @@ static int download(AVFrame *frame) {
     frame->height = h;
     frame->format = AV_PIX_FMT_YUV420P;
     frame->colorspace = matrix;
+    frame->color_range = range;
     result = av_frame_get_buffer(frame, 32);
     if (result >= 0) {
         av_image_copy_plane(frame->data[0], frame->linesize[0], mapped->data[0], mapped->linesize[0], w, h);
@@ -114,7 +122,20 @@ static int download(AVFrame *frame) {
     return result;
 }
 
-int frostlight_receive(AVCodecContext *ctx, AVFrame *frame, int *w, int *h, SDL_Colorspace *color) {
+// Lets the GPU use the picture where it is. Also waits until it is complete.
+static int share(AVFrame *shared, const AVFrame *frame) {
+    shared->format = AV_PIX_FMT_DRM_PRIME;
+    int result = av_hwframe_map(shared, frame, AV_HWFRAME_MAP_READ | AV_HWFRAME_MAP_DIRECT);
+    if (result >= 0)
+        result = av_frame_copy_props(shared, frame);
+    if (result < 0)
+        av_frame_unref(shared);
+    return result;
+}
+
+// Fills shared as well if that isn't null and the picture is in video memory.
+int frostlight_receive(AVCodecContext *ctx, AVFrame *frame, AVFrame *shared, int *w, int *h,
+                       SDL_Colorspace *color) {
     int result = avcodec_receive_frame(ctx, frame);
     if (result == AVERROR(EAGAIN))
         return 0;
@@ -124,28 +145,62 @@ int frostlight_receive(AVCodecContext *ctx, AVFrame *frame, int *w, int *h, SDL_
         if (frame->format != AV_PIX_FMT_VAAPI || frame->decode_error_flags ||
             (frame->flags & AV_FRAME_FLAG_CORRUPT))
             return AVERROR_INVALIDDATA;
-        result = download(frame);
-        if (result < 0)
-            return result;
+        if (!shared || share(shared, frame) < 0) {
+            result = download(frame);
+            if (result < 0)
+                return result;
+        }
     }
-    if (frame->format != AV_PIX_FMT_YUV420P)
+    // Older hosts send small windows in full range.
+    if (frame->format == AV_PIX_FMT_YUVJ420P) {
+        frame->format = AV_PIX_FMT_YUV420P;
+        frame->color_range = AVCOL_RANGE_JPEG;
+    }
+    if (frame->format != AV_PIX_FMT_YUV420P && frame->format != AV_PIX_FMT_YUV444P &&
+        frame->format != AV_PIX_FMT_VAAPI)
         return AVERROR_INVALIDDATA;
-    *color = frame->colorspace == AVCOL_SPC_BT709 ? SDL_COLORSPACE_BT709_LIMITED
-                                                   : SDL_COLORSPACE_BT601_LIMITED;
+    bool full = frame->color_range == AVCOL_RANGE_JPEG;
+    if (frame->colorspace == AVCOL_SPC_BT709)
+        *color = full ? SDL_COLORSPACE_BT709_FULL : SDL_COLORSPACE_BT709_LIMITED;
+    else
+        *color = full ? SDL_COLORSPACE_BT601_FULL : SDL_COLORSPACE_BT601_LIMITED;
     *w = frame->width;
     *h = frame->height;
     return 1;
 }
 
-bool frostlight_upload(SDL_Texture *texture, const AVFrame *frame) {
-    return SDL_UpdateYUVTexture(texture, NULL, frame->data[0], frame->linesize[0], frame->data[1],
-                                frame->linesize[1], frame->data[2], frame->linesize[2]);
+// SDL shows color in half the resolution only.
+static uint8_t *halve(const AVFrame *frame, int plane, int w, int h) {
+    uint8_t *half = malloc((size_t)w * h);
+    for (int y = 0; half && y < h; ++y) {
+        const uint8_t *restrict a = frame->data[plane] + 2 * y * frame->linesize[plane];
+        const uint8_t *restrict b = a + frame->linesize[plane];
+        uint8_t *restrict out = half + (size_t)y * w;
+        for (int x = 0; x < w; ++x)
+            out[x] = (a[2 * x] + a[2 * x + 1] + b[2 * x] + b[2 * x + 1] + 2) / 4;
+    }
+    return half;
+}
+
+bool frostlight_upload(SDL_Texture *texture, AVFrame *frame) {
+    if (frame->format == AV_PIX_FMT_VAAPI && download(frame) < 0)
+        return SDL_SetError("Cannot read the decoded picture");
+    if (frame->format != AV_PIX_FMT_YUV444P)
+        return SDL_UpdateYUVTexture(texture, NULL, frame->data[0], frame->linesize[0], frame->data[1],
+                                    frame->linesize[1], frame->data[2], frame->linesize[2]);
+    int w = frame->width / 2, h = frame->height / 2;
+    uint8_t *u = halve(frame, 1, w, h), *v = halve(frame, 2, w, h);
+    bool done =
+        u && v && SDL_UpdateYUVTexture(texture, NULL, frame->data[0], frame->linesize[0], u, w, v, w);
+    free(u);
+    free(v);
+    return done;
 }
 
 // Used by the opt-in hardware equivalence test. Ignore row padding.
 bool frostlight_same_picture(const AVFrame *a, const AVFrame *b) {
-    if (a->width != b->width || a->height != b->height || a->format != AV_PIX_FMT_YUV420P ||
-        b->format != AV_PIX_FMT_YUV420P)
+    if (a->width != b->width || a->height != b->height || a->format != b->format ||
+        a->format != AV_PIX_FMT_YUV420P)
         return false;
     for (int i = 0; i < 3; ++i) {
         int rows = i ? a->height / 2 : a->height;

@@ -6,7 +6,7 @@ use super::{
     overlay::BlockedKind,
     typing::Caret,
 };
-use crate::protocol::{Abilities, LIMIT, Size, line, wire::*};
+use crate::protocol::{Abilities, Command, LIMIT, Size, line, wire::*};
 use anyhow::{Result, bail, ensure};
 use std::{
     io::{BufRead, Read},
@@ -213,6 +213,8 @@ pub struct Stream {
     decoded: AtomicU64,
     pending: Mutex<Update>,
     audio: Mutex<Option<Audio>>,
+    /// How the Mac should compress the picture, if it has a choice.
+    picture: i32,
 }
 #[derive(Default)]
 pub struct Stats {
@@ -220,11 +222,15 @@ pub struct Stats {
     pub decoded: u64,
 }
 impl Stream {
-    pub fn new(audio: Option<Audio>) -> Self {
+    pub fn new(picture: i32) -> Self {
         Self {
-            audio: Mutex::new(audio),
+            picture,
             ..Self::default()
         }
+    }
+    /// From now on, with sound.
+    pub fn play(&self, audio: Option<Audio>) {
+        *self.audio.lock().unwrap() = audio;
     }
     pub fn telemetry(&self, tx: &Sender) -> String {
         let (starved, trimmed) = self
@@ -385,6 +391,9 @@ impl Stream {
                     let data = read_inline(r, h, 512)?;
                     let host = Abilities::parse(&String::from_utf8_lossy(&data));
                     tx.able(&host);
+                    if host.has(Abilities::HEVC) {
+                        tx.send(Command::Picture(self.picture))?;
+                    }
                     introduce(host);
                 }
                 KEPT if tx.transfers() => {
@@ -533,6 +542,7 @@ mod tests {
             (BLOCKED, &[1u8][..]),
             (AWAKE, &[1u8][..]),
             (CHILD_WINDOW, &b"2580\t1315\tfloat\tMessages\tPhoto"[..]),
+            (ABLE, &b"9.0.0 hevc"[..]),
             (VIDEO, nal.as_slice()),
             (END, &[]),
         ] {
@@ -549,7 +559,7 @@ mod tests {
             );
             bytes.extend_from_slice(payload);
         }
-        let stream = Stream::new(None);
+        let stream = Stream::new(2);
         let stats = stream.run(bytes.as_slice(), &tx);
         let update = stream.take();
         assert!(update.closed && update.error.is_none());
@@ -571,8 +581,13 @@ mod tests {
         let mut buf = String::new();
         line(&mut reader, &mut buf)?;
         assert_eq!(buf, "PING 1");
-        line(&mut reader, &mut buf)?;
-        assert!(buf.starts_with("A 1 "));
+        // The acknowledgement may overtake the request.
+        let mut said = [String::new(), String::new()];
+        for text in &mut said {
+            line(&mut reader, text)?;
+        }
+        said.sort();
+        assert!(said[0].starts_with("A 1 ") && said[1] == "I 0 E 2");
         Ok(())
     }
     #[test]

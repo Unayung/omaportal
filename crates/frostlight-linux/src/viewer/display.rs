@@ -1,6 +1,6 @@
 use super::{
     awake::Awake,
-    codec::Frame,
+    codec::{Frame, Gpu},
     geometry::Geometry,
     keys::{Keyboard, Rect},
     overlay::{self, Bar, BlockedBanner, Card, DraftStyle},
@@ -227,6 +227,8 @@ impl<T: Clone + Eq> Layer<T> {
 pub struct Display {
     pub(super) window: *mut SDL_Window,
     renderer: *mut SDL_Renderer,
+    /// Without it, SDL converts the pictures.
+    gpu: Option<Gpu>,
     texture: *mut SDL_Texture,
     pub size: Size,
     /// The texture holds a picture of the Mac.
@@ -258,6 +260,7 @@ impl Drop for Display {
             if !self.cursor.is_null() {
                 SDL_DestroyCursor(self.cursor)
             }
+            self.gpu = None;
             if !self.renderer.is_null() {
                 SDL_DestroyRenderer(self.renderer)
             }
@@ -292,6 +295,7 @@ impl Display {
             let mut d = Self {
                 window,
                 renderer: renderer(window),
+                gpu: None,
                 texture: null_mut(),
                 size,
                 live: false,
@@ -312,6 +316,7 @@ impl Display {
                 awake: Default::default(),
             };
             ensure!(!d.renderer.is_null(), error());
+            d.gpu = Gpu::new(d.renderer);
             d.resize(size)?;
             if control {
                 SDL_ShowCursor();
@@ -358,21 +363,21 @@ impl Display {
             let Size(w, h) = size;
             let props = SDL_CreateProperties();
             ensure!(props.0 != 0, error());
+            // The GPU gets the planes itself and leaves finished pixels.
+            let (format, access) = match self.gpu {
+                Some(_) => (SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET),
+                None => (SDL_PIXELFORMAT_IYUV, SDL_TEXTUREACCESS_STREAMING),
+            };
+            let color = self
+                .gpu
+                .as_ref()
+                .map_or(self.color, |_| SDL_COLORSPACE_SRGB);
             let configured = [
-                (
-                    SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER,
-                    SDL_PIXELFORMAT_IYUV.0 as i64,
-                ),
-                (
-                    SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER,
-                    SDL_TEXTUREACCESS_STREAMING.0 as i64,
-                ),
+                (SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER, format.0 as i64),
+                (SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER, access.0 as i64),
                 (SDL_PROP_TEXTURE_CREATE_WIDTH_NUMBER, w as i64),
                 (SDL_PROP_TEXTURE_CREATE_HEIGHT_NUMBER, h as i64),
-                (
-                    SDL_PROP_TEXTURE_CREATE_COLORSPACE_NUMBER,
-                    self.color.0 as i64,
-                ),
+                (SDL_PROP_TEXTURE_CREATE_COLORSPACE_NUMBER, color.0 as i64),
             ]
             .into_iter()
             .all(|(key, value)| SDL_SetNumberProperty(props, key, value));
@@ -382,7 +387,10 @@ impl Display {
                 null_mut()
             };
             SDL_DestroyProperties(props);
-            ensure!(!texture.is_null(), error());
+            ensure!(
+                !texture.is_null() && SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_NONE),
+                error()
+            );
             if !self.texture.is_null() {
                 SDL_DestroyTexture(self.texture)
             }
@@ -395,8 +403,10 @@ impl Display {
     }
     pub fn upload(&mut self, f: Frame, follow: bool) -> Result<()> {
         if self.size != f.size {
+            // The Mac may have to scale a picture down to compress it.
+            let smaller = f.size.0 <= self.size.0 && f.size.1 <= self.size.1;
             ensure!(
-                follow
+                (follow || smaller)
                     && [f.size.0, f.size.1]
                         .iter()
                         .all(|n| (2..=crate::protocol::LIMIT).contains(n) && n % 2 == 0),
@@ -409,7 +419,16 @@ impl Display {
             self.color = f.color;
             self.resize(f.size)?;
         }
-        ensure!(unsafe { f.upload(self.texture) }, error());
+        if let Some(gpu) = &self.gpu
+            && !unsafe { gpu.draw(self.texture, &f) }
+        {
+            eprintln!("Could not draw with OpenGL directly. Leaving it to SDL");
+            self.gpu = None;
+            self.resize(f.size)?;
+        }
+        if self.gpu.is_none() {
+            ensure!(unsafe { f.upload(self.texture) }, error());
+        }
         self.live = true;
         Ok(())
     }
@@ -621,5 +640,71 @@ fn make_cursor(shape: &mut Shape, percent: u32) -> *mut SDL_Cursor {
         let cursor = SDL_CreateColorCursor(lo, x, y);
         SDL_DestroySurface(lo);
         cursor
+    }
+}
+
+/// Whatever draws the pictures, they look like on the Mac.
+#[cfg(test)]
+pub(super) fn colors_are_true() -> Result<()> {
+    let ramp = |n: i32| {
+        if n < 32 {
+            40 + 5 * n
+        } else {
+            40 + 5 * (63 - n)
+        }
+    };
+    for name in [c"opengl", c"opengles2", c"software"] {
+        unsafe {
+            SDL_SetHintWithPriority(SDL_HINT_RENDER_DRIVER, name.as_ptr(), SDL_HINT_OVERRIDE)
+        };
+        let mut d = Display::new(Size(64, 64), false, true, true, false, None)?;
+        for (i, frame) in super::codec::from_a_mac()?.into_iter().enumerate() {
+            d.upload(frame, true)?;
+            let off = d
+                .copy()?
+                .into_iter()
+                .zip(0..)
+                .map(|([red, green, blue], i)| {
+                    (red - ramp(i % 64)).abs() + (green - 60).abs() + (blue - ramp(i / 64)).abs()
+                });
+            let mean = f64::from(off.sum::<i32>()) / (64. * 64. * 3.);
+            // SDL shows color half a pixel off. H.264 loses more on its own.
+            let limit = match (&d.gpu, i) {
+                (Some(_), 1 | 2) => 0.8,
+                (Some(_), _) => 1.6,
+                (None, _) => 3.,
+            };
+            eprintln!("{name:?} shows picture {i} with a mean error of {mean:.2}");
+            assert!(mean < limit, "{name:?} shows picture {i} wrong");
+        }
+    }
+    unsafe { SDL_ResetHint(SDL_HINT_RENDER_DRIVER) };
+    Ok(())
+}
+#[cfg(test)]
+impl Display {
+    /// The picture that the window would show, row by row.
+    fn copy(&self) -> Result<Vec<[i32; 3]>> {
+        let (r, Size(w, h)) = (self.renderer, self.size);
+        unsafe {
+            let target =
+                SDL_CreateTexture(r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, w, h);
+            let drawn = SDL_SetRenderTarget(r, target)
+                && SDL_RenderTexture(r, self.texture, null(), null());
+            let seen = SDL_RenderReadPixels(r, null());
+            ensure!(drawn && !seen.is_null(), error());
+            let pixel = |x, y| {
+                let (mut r, mut g, mut b, mut a) = (0, 0, 0, 0);
+                assert!(SDL_ReadSurfacePixel(
+                    seen, x, y, &mut r, &mut g, &mut b, &mut a
+                ));
+                [r, g, b].map(i32::from)
+            };
+            let pixels = (0..w * h).map(|i| pixel(i % w, i / w)).collect();
+            SDL_DestroySurface(seen);
+            SDL_SetRenderTarget(r, null_mut());
+            SDL_DestroyTexture(target);
+            Ok(pixels)
+        }
     }
 }

@@ -29,6 +29,7 @@ crates/frostlight-launcher/xattr-compat/src/lib.rs
 crates/frostlight-linux/Cargo.toml
 crates/frostlight-linux/build.rs
 crates/frostlight-linux/native/codec.c
+crates/frostlight-linux/native/gpu.c
 crates/frostlight-linux/src/clock.rs
 crates/frostlight-linux/src/helper.rs
 crates/frostlight-linux/src/main.rs
@@ -157,6 +158,7 @@ tests/test_release_preflight.py
 tests/tray
 tests/typing.m
 tests/unlock.m
+tests/video.m
 tests/window.c
 website/.gitignore
 website/build-vercel.mjs
