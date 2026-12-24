@@ -49,7 +49,10 @@ bool sessionLocked(void) {
     return [info[@"CGSSessionScreenIsLocked"] boolValue];
 }
 
-_Noreturn void frostlightExit(int32_t code) { exit(code); }
+_Noreturn void frostlightExit(int32_t code) {
+    restoreWindow();
+    exit(code);
+}
 
 _Noreturn void fail(NSString *reason) {
     NSString *line = [NSString stringWithFormat:@"ERROR %@\n", reason];
@@ -79,6 +82,10 @@ __attribute__((weak_import))
 - (BOOL)applySettings:(CGVirtualDisplaySettings *)settings;
 @property(readonly) CGDirectDisplayID displayID;
 @end
+
+// In the identity of a display. A stage has the process ID in the lower half of
+// its serial number.
+enum { VENDOR = 0x6267, STAGE_SERIAL = 0x4657 };
 
 static CGVirtualDisplay *monitor;
 static CGDirectDisplayID screen;
@@ -117,7 +124,7 @@ static bool createDisplay(unsigned serial, NSString *name) {
     CGVirtualDisplayDescriptor *d = [CGVirtualDisplayDescriptor new];
     d.name = name;
     d.queue = dispatch_get_main_queue();
-    d.vendorID = 0x6267;
+    d.vendorID = VENDOR;
     d.productID = 1;
     d.serialNum = serial;
     d.maxPixelsWide = MAX_DIMENSION;
@@ -136,13 +143,19 @@ static bool createDisplay(unsigned serial, NSString *name) {
 CGDirectDisplayID createWindowStage(int pixelW, int pixelH) {
     width = pixelW;
     height = pixelH;
-    unsigned serial = 0x46570000u | ((unsigned)getpid() & 0xFFFFu);
+    unsigned serial = STAGE_SERIAL << 16 | ((unsigned)getpid() & 0xFFFFu);
     if (!createDisplay(serial, @"frostlight Stage")) {
         monitor = nil;
         screen = kCGNullDirectDisplay;
         return kCGNullDirectDisplay;
     }
     return screen;
+}
+
+// Of any session.
+bool isWindowStage(CGDirectDisplayID display) {
+    return CGDisplayVendorNumber(display) == VENDOR &&
+           CGDisplaySerialNumber(display) >> 16 == STAGE_SERIAL;
 }
 
 static bool isPrimary(CGDirectDisplayID id) {

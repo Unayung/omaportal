@@ -30,6 +30,14 @@ typedef struct {
 
 static MirrorState mirror;
 static SharedState shared;
+
+// Where the window belongs, and where this session has put it. Guarded by its
+// lock, which the end of the session keeps.
+static struct {
+    NSLock *lock;
+    CGDirectDisplayID stage;
+    CGRect home, placed;
+} place;
 static NSRunningApplication *owner;
 static NSSet<NSNumber *> *secondary;
 static NSMutableSet<NSNumber *> *seenOnScreen;
@@ -380,7 +388,76 @@ static void setWindowValue(CFStringRef key, AXValueType type, const void *data) 
     }
 }
 
-static void fitMirror(CGSize requested) {
+static bool onStage(CGRect rect) {
+    CGDirectDisplayID displays[32];
+    uint32_t count = 0;
+    CGGetDisplaysWithRect(rect, 32, displays, &count);
+    for (uint32_t i = 0; i < count; i++)
+        if (!isWindowStage(displays[i]))
+            return false;
+    return true;
+}
+
+static NSString *homeKey(void) { return [NSString stringWithFormat:@"home of %u", mirror.selected]; }
+
+// Another session may have the window already, such as the one before a
+// reconnect. Then only that one saw where it was, and left a note.
+static void rememberHome(CGRect rect) {
+    NSUserDefaults *notes = NSUserDefaults.standardUserDefaults;
+    if (onStage(rect)) {
+        place.home = NSRectFromString([notes stringForKey:homeKey()] ?: @"");
+        return;
+    }
+    place.home = rect;
+    [notes setObject:NSStringFromRect(rect) forKey:homeKey()];
+}
+
+// False if there is nothing to do, or if the window is no longer this session's
+// to move, since a newer one or a person at the Mac has.
+static bool bringHome(void) {
+    CGRect server, current, home = place.home;
+    if (CGRectIsEmpty(home))
+        return false;
+    // Don't wait long for an app that hangs.
+    AXUIElementSetMessagingTimeout(mirror.window, 0.5);
+    if (!windowFrame(&current) || !serverFrame(&server) ||
+        [attribute(mirror.window, CFSTR("AXFullScreen")) boolValue])
+        return true;
+    bool staged = place.stage && CGRectIntersectsRect(server, CGDisplayBounds(place.stage));
+    if (!staged && !CGRectEqualToRect(current, place.placed))
+        return false;
+    if (onStage(home)) {
+        // Its display is gone.
+        CGRect area = windowArea(CGDisplayBounds(onlineMainDisplay()));
+        home.size = fitWindow(home.size, area);
+        home.origin = windowOrigin(home.origin, home.size, area);
+    }
+    home = accessibilityArea(home, server, current);
+    // The display a window is on can limit its size, and that its place.
+    for (int pass = 0; pass < 2 && !CGRectEqualToRect(home, current); pass++) {
+        setWindowValue(kAXPositionAttribute, kAXValueCGPointType, &home.origin);
+        setWindowValue(kAXSizeAttribute, kAXValueCGSizeType, &home.size);
+        if (!windowFrame(&current))
+            break;
+    }
+    return true;
+}
+
+// At the end of the session, whatever the reason.
+void restoreWindow(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        [place.lock lock];
+        if (!bringHome())
+            return;
+        NSUserDefaults *notes = NSUserDefaults.standardUserDefaults;
+        [notes removeObjectForKey:homeKey()];
+        // Exiting right away would lose that.
+        [notes synchronize];
+    });
+}
+
+static void resizeMirror(CGSize requested) {
     Boolean resizable = false;
     CGRect current;
     if (identifier(mirror.window) != mirror.selected ||
@@ -409,6 +486,16 @@ static void fitMirror(CGSize requested) {
             return;
         size = constrainedWindow(wanted, current.size, area);
     }
+}
+
+static void fitMirror(CGSize requested) {
+    [place.lock lock];
+    CGRect before, after;
+    bool known = windowFrame(&before);
+    resizeMirror(requested);
+    if (known && windowFrame(&after) && !CGRectEqualToRect(before, after))
+        place.placed = after;
+    [place.lock unlock];
 }
 
 bool resizeWindow(int w, int h) {
@@ -827,7 +914,8 @@ static void stageWindowIfEligible(void) {
     CGRect current, server;
     if (!windowFrame(&current) || !serverFrame(&server) || CGRectIsEmpty(server))
         return;
-    CGDirectDisplayID stageID = createWindowStage(3840, 2560);
+    rememberHome(server);
+    CGDirectDisplayID stageID = place.stage = createWindowStage(3840, 2560);
     if (!stageID)
         return;
     CGRect stageBounds = CGRectZero;
@@ -861,6 +949,7 @@ static void stageWindowIfEligible(void) {
 
 void startWindow(SCWindow *target, int rate, bool allowed) {
     mirror = (MirrorState){.selected = target.windowID, .layer = (int)target.windowLayer};
+    place.lock = [NSLock new];
     shared = (SharedState){.bounds = target.frame};
     owner = [NSRunningApplication
         runningApplicationWithProcessIdentifier:target.owningApplication.processID];

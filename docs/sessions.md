@@ -51,6 +51,10 @@ non-primary `3840×2560` (`1920×1280` logical at 2×) `CGVirtualDisplay` named
 resize freely to match your Linux tile while your primary display stays
 untouched.
 
+When the mirror ends, however it does, the window returns to the place and size
+it had before. If its display is gone by then, it comes to the primary one. A
+window that someone has moved on the Mac in the meantime stays where it is.
+
 ### Companion windows and blocked input
 
 Some Mac apps open detached secondary windows (for example, Quick Look

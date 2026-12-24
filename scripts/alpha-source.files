@@ -149,6 +149,7 @@ tests/install-linux
 tests/manager.py
 tests/manager_fake.py
 tests/manager_fixture.py
+tests/place.m
 tests/rate.c
 tests/run-mac
 tests/setup
