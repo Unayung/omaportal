@@ -7,11 +7,24 @@ mod tunnel;
 
 use anyhow::{Result, bail};
 use frostlight_session::settings::{Machines, machine_args};
+use frostlight_session::trouble::SHARING_OFF;
 use std::env;
+use std::process::ExitCode;
 
 const USAGE: &str = "usage: frostlight unlock [--machine HOST_OR_ID] <ensure|status|stop|serve|click X Y [left|right|middle]>";
 
-fn main() -> Result<()> {
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("Error: {error:?}");
+            let off = error.is::<service::SharingOff>();
+            ExitCode::from(if off { SHARING_OFF } else { 1 })
+        }
+    }
+}
+
+fn run() -> Result<()> {
     let raw: Vec<String> = env::args().skip(1).collect();
     if matches!(raw.first().map(String::as_str), Some("-h" | "--help")) {
         println!("{USAGE}");

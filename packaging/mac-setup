@@ -169,8 +169,9 @@ case ${1:-} in
     install) install "${2:-}" ;;
     fetch) cat "$work/frostlight.tar.gz" ;;
     tools) brew install rust opus </dev/null ;;
-    fingerprint) ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub ;;
     permissions) open -n "$app" ;;
+    console) "$app/Contents/MacOS/frostlight" --bridge unlock-console ;;
+    sharing) open "x-apple.systempreferences:com.apple.Sharing-Settings.extension" ;;
     status)
         # A running host keeps what macOS told it at its start.
         "$app/Contents/MacOS/frostlight" --bridge retire >/dev/null 2>&1 || true

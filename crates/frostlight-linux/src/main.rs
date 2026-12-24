@@ -25,7 +25,8 @@ pub(crate) fn hyprland_window_rule(name: &str, class: &str, size: Option<&str>) 
     }
 }
 
-fn sibling(name: &str) -> std::path::PathBuf {
+/// Where another program of this installation is.
+pub(crate) fn sibling(name: &str) -> std::path::PathBuf {
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
     {

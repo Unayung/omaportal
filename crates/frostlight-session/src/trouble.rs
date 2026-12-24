@@ -186,6 +186,9 @@ impl fmt::Display for Trouble {
 }
 impl std::error::Error for Trouble {}
 
+/// The exit code of an unlock command if the Mac's Screen Sharing is off.
+pub const SHARING_OFF: u8 = 3;
+
 /// The Mac's name as people say it.
 pub fn name(host: &str) -> &str {
     host.rsplit('@').next().unwrap_or(host)

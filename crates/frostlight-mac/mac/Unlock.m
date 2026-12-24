@@ -3,8 +3,11 @@
 #import <Cocoa/Cocoa.h>
 #import <IOKit/IOKitLib.h>
 #import <SystemConfiguration/SystemConfiguration.h>
+#include <errno.h>
+#include <netinet/in.h>
 #include <pwd.h>
 #include <stdio.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -229,6 +232,17 @@ static uint64_t monotonicMs(void) {
     return clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) / 1000000ULL;
 }
 
+// Whether something listens on a port of this Mac. Connecting to find out would
+// start Screen Sharing every time.
+static bool portTaken(uint16_t port) {
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in here = {
+        .sin_family = AF_INET, .sin_port = htons(port), .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    bool taken = bind(s, (struct sockaddr *)&here, sizeof(here)) && errno == EADDRINUSE;
+    close(s);
+    return taken;
+}
+
 int32_t frostlightUnlockConsole(void) {
     @autoreleasepool {
         FrostlightConsoleState st = readConsoleState();
@@ -236,15 +250,16 @@ int32_t frostlightUnlockConsole(void) {
         readOnlineDisplays(NULL, displays, 32);
 
         NSDictionary *payload = @{
-            @"console": @(st.console),
-            @"user": st.user ?: @"",
-            @"session_id": @(st.sessionID),
-            @"foreground": @(st.foreground),
-            @"locked": st.locked != nil ? st.locked : [NSNull null],
-            @"lock_confirmed": @(st.lockConfirmed),
-            @"lock_flag_present": @(st.lockFlagPresent),
-            @"secure_login": @(st.secureLogin),
-            @"displays": displays,
+            @"console" : @(st.console),
+            @"user" : st.user ?: @"",
+            @"session_id" : @(st.sessionID),
+            @"foreground" : @(st.foreground),
+            @"locked" : st.locked != nil ? st.locked : [NSNull null],
+            @"lock_confirmed" : @(st.lockConfirmed),
+            @"lock_flag_present" : @(st.lockFlagPresent),
+            @"secure_login" : @(st.secureLogin),
+            @"displays" : displays,
+            @"sharing" : @(portTaken(5900)),
         };
 
         NSError *error = nil;

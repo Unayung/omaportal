@@ -214,28 +214,28 @@ that channel (`$XDG_RUNTIME_DIR/frostlight/unlock-<machine-id>.sock`) whenever
 `frostlight unlock` is running—allowing you to approve or dismiss macOS TCC and
 Gatekeeper dialogs remotely.
 
-1. **On the Mac:** In **System Settings → General → Sharing**, enable
-   **Screen Sharing** for your account only.
-2. **On Linux:** Ensure `systemd --user` and Python GTK 3 bindings
-   (`python3-gi` + `gir1.2-gtk-3.0` on Debian/Ubuntu, `python3-gobject` + `gtk3`
-   on Fedora, `python-gobject` + `gtk3` on Arch) are installed for
-   `frostlight-password`.
-3. **Configure the unlock hook:** In `~/.config/frostlight/machines.json`, add
-   `unlock_command` under your machine's `settings` block (replacing `studio`
-   with your SSH alias or `id:<machine-id>`):
+All it takes is **Screen Sharing** on the Mac. `frostlight setup` asks about it
+at the end and opens the right settings there. To do it later, run `frostlight
+setup` again or open **System Settings → General → Sharing**. Allow it for your
+account only.
 
-```json
-"unlock_command": ["frostlight", "unlock", "--machine", "studio", "ensure"]
-```
+After that, opening an app or the desktop of a locked Mac asks for your
+password there and continues once it is unlocked. If the Mac locks while a
+mirror is open, its message has an **Unlock** button. While Screen Sharing is
+off, the message says so, and nothing asks for a password.
 
-4. **Use it:**
-   - Opening a desktop or app stream while the Mac is locked prompts for your
-     Mac login password and unlocks automatically.
-   - Check status with `frostlight unlock --machine studio status`.
-   - Lock the Mac and tear down the virtual display with
-     `frostlight unlock --machine studio stop`.
-   - Override virtual display resolution with `FROSTLIGHT_UNLOCK_SIZE=WxH`, or
-     disable Screen Sharing click forwarding with `FROSTLIGHT_UNLOCK_INPUT=0`.
+The prompt needs `systemd --user` and GTK 3 for Python: `python3-gi` and
+`gir1.2-gtk-3.0` on Debian and Ubuntu, `python3-gobject` and `gtk3` on Fedora,
+`python-gobject` and `gtk3` on Arch.
+
+- `frostlight unlock status` tells whether the Mac is locked.
+- `frostlight unlock stop` locks it and removes the virtual display.
+- `FROSTLIGHT_UNLOCK_SIZE=WxH` overrides the size of that display, and
+  `FROSTLIGHT_UNLOCK_INPUT=0` stops clicks from going through Screen Sharing.
+- `unlock_command` in the machine's `settings` in
+  `~/.config/frostlight/machines.json` replaces the prompt with a command of
+  your own, such as `["unlock-studio", "--wait"]`. Frostlight connects again
+  when it ends with success. An empty list, `[]`, turns unlocking off.
 
 ## Upgrade, roll back or uninstall
 

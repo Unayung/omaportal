@@ -332,6 +332,28 @@ def allow(mac):
         print()
 
 
+def offer_unlock(mac):
+    """Unlocking from here goes through macOS's own Screen Sharing."""
+    def on():
+        return json.loads(mac.run("console"))["sharing"]
+
+    if on():
+        return
+    if not agree(f"\nUnlock {mac.name} from here, too, whenever it is locked? "
+                 "For that, its Screen Sharing has to be on."):
+        return
+    mac.run("sharing")
+    say("\nOn the Mac, turn on Screen Sharing in the window that just opened there. With the ⓘ beside\n"
+        "it, limit access to your account. Waiting for that. Ctrl+C stops waiting.")
+    try:
+        while not on():
+            time.sleep(3)
+    except KeyboardInterrupt:
+        print()
+        return
+    say(f"Screen Sharing is on. When {mac.name} is locked, Frostlight now asks for your password there.")
+
+
 def machines():
     folder = Path(os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config")
     try:
@@ -352,6 +374,7 @@ def setup(args, source):
     others = [other for other in reachable(source) if other.host != host] if mac.missing() else []
     install(mac, others)
     allow(mac)
+    offer_unlock(mac)
     if not any(machine["host"] == host for machine in machines()):
         subprocess.run([LIB / "frostlight-launcher", "--add-machine", host], check=True, stdout=subprocess.DEVNULL)
     say(f"\n{mac.name} is ready. Open its apps with frostlight launcher.")

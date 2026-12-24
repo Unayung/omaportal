@@ -5,11 +5,14 @@ use std::io::{self, Read};
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::process::{Child, Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
 const PROMPT_TIMEOUT: Duration = Duration::from_secs(240);
+/// The helper's exit code if it can't show a dialog.
+const NO_GTK: i32 = 3;
 
 /// Reads a 2-byte big-endian length-prefixed password from `reader` into a
 /// zeroizing buffer and validates its length (1..=256) and printable ASCII range.
@@ -94,32 +97,66 @@ fn helper_path() -> PathBuf {
     PathBuf::from("frostlight-password")
 }
 
-/// Prompts the user for the Mac login password via `frostlight-password` over a
-/// private `UnixStream::pair()`.
-pub fn prompt(user: &str, host: &str) -> Result<Zeroizing<Vec<u8>>> {
-    validate_user(user)?;
-    ensure!(!host.is_empty(), "empty host");
+/// The dialog of `frostlight-password`, which answers over a private
+/// `UnixStream::pair()`. Dropping it closes the dialog.
+pub struct Prompt {
+    child: Child,
+    socket: UnixStream,
+    _rules: HyprlandRules,
+}
 
-    let _rules = HyprlandRules::install();
-    let (mut parent_sock, child_sock) =
-        UnixStream::pair().context("creating private password socket pair")?;
-    parent_sock.set_read_timeout(Some(PROMPT_TIMEOUT))?;
+impl Prompt {
+    pub fn open(user: &str, host: &str) -> Result<Self> {
+        Self::run(Command::new(helper_path()).args([user, host]), user, host)
+    }
 
-    let mut child = Command::new(helper_path())
-        .args([user, host])
-        .stdin(Stdio::from(OwnedFd::from(child_sock)))
-        .stdout(Stdio::null())
-        .spawn()
-        .context("launching frostlight-password helper")?;
+    fn run(helper: &mut Command, user: &str, host: &str) -> Result<Self> {
+        validate_user(user)?;
+        ensure!(!host.is_empty(), "empty host");
+        let _rules = HyprlandRules::install();
+        let (socket, theirs) =
+            UnixStream::pair().context("creating private password socket pair")?;
+        socket.set_read_timeout(Some(PROMPT_TIMEOUT))?;
+        let child = helper
+            .stdin(Stdio::from(OwnedFd::from(theirs)))
+            .stdout(Stdio::null())
+            .spawn()
+            .context("launching frostlight-password helper")?;
+        Ok(Self {
+            child,
+            socket,
+            _rules,
+        })
+    }
 
-    let read_res = read_framed_password(&mut parent_sock);
-    drop(parent_sock);
-    let status = child
-        .wait()
-        .context("waiting for frostlight-password helper")?;
-    let pw = read_res?;
-    ensure!(status.success(), "Unlock cancelled");
-    Ok(pw)
+    pub fn answer(mut self) -> Result<Zeroizing<Vec<u8>>> {
+        let typed = read_framed_password(&mut self.socket);
+        // It is closing by now, unless nobody answered.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let status = loop {
+            match self.child.try_wait()? {
+                None if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
+                status => break status,
+            }
+        };
+        ensure!(
+            status.and_then(|status| status.code()) != Some(NO_GTK),
+            "Install GTK 3 and PyGObject for the password prompt"
+        );
+        let typed = typed?;
+        ensure!(
+            status.is_some_and(|status| status.success()),
+            "Unlock cancelled"
+        );
+        Ok(typed)
+    }
+}
+
+impl Drop for Prompt {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
 }
 
 #[cfg(test)]
@@ -151,6 +188,29 @@ mod tests {
         w4.write_all(&257u16.to_be_bytes())?;
         drop(w4);
         assert!(read_framed_password(&mut r4).is_err());
+
+        // What the helper itself does.
+        let ask =
+            |script: &str| Prompt::run(Command::new("sh").args(["-c", script]), "alice", "studio");
+        let typed = ask(r"printf '\000\003abc' >&0")?.answer()?;
+        assert_eq!(&*typed, b"abc");
+        let error = |script: &str| {
+            ask(script)
+                .and_then(Prompt::answer)
+                .unwrap_err()
+                .to_string()
+        };
+        assert_eq!(error("exit 1"), "Unlock cancelled");
+        assert_eq!(
+            error(r"printf '\000\003abc' >&0; exit 1"),
+            "Unlock cancelled"
+        );
+        assert!(error("exit 3").contains("GTK 3"));
+        // It doesn't outlive the attempt.
+        let open = ask("exec sleep 100")?;
+        let pid = open.child.id();
+        drop(open);
+        assert!(!std::path::Path::new(&format!("/proc/{pid}")).exists());
 
         // Non-ASCII rejected.
         let (mut r5, mut w5) = UnixStream::pair()?;

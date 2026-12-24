@@ -91,8 +91,8 @@ Linux (frostlight-unlock)                        macOS (screensharingd)
 
 1. **Preflight over SSH:** `frostlight unlock ensure` queries the Mac's console
    state (`frostlight --bridge unlock-console`) over the multiplexed SSH master
-   if available. If the Mac is already unlocked, it returns immediately without
-   prompting.
+   if available. If the Mac is already unlocked, or its Screen Sharing is off, it
+   returns immediately without prompting.
 2. **Password prompt & parallel tunnel warmup:** When locked, `systemd-run
    --user` starts a transient `frostlight-unlock-<machine-id>.service` unit.
    While `frostlight-password` (a small GTK 3 dialog) asks for your Mac login
@@ -156,6 +156,5 @@ the Screen Sharing control channel:
   before unlocking if a macOS version expects logical points instead of backing
   pixels on HiDPI displays.
 
-See the [Install guide](install.md#remote-unlock-optional) to enable Screen
-Sharing and wire `unlock_command` into `machines.json`, and
-[Security](../SECURITY.md) for the full trust model.
+See the [Install guide](install.md#remote-unlock-optional) to turn on Screen
+Sharing, and [Security](../SECURITY.md) for the full trust model.

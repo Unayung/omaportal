@@ -48,7 +48,10 @@ MAC_TOOLS = {
         mkdir -p "$CARGO_TARGET_DIR/release"
         cp "$HOME/program" "$CARGO_TARGET_DIR/release/frostlight"
     """,
-    "open": 'echo "open $*" >> "$HOME/events"; touch "$HOME/allowed"',
+    "open": '''
+        echo "open $*" >> "$HOME/events"
+        case "$*" in *Sharing*) touch "$HOME/sharing" ;; *) touch "$HOME/allowed" ;; esac
+    ''',
 }
 PLUTIL = """
 import plistlib, sys
@@ -109,6 +112,7 @@ PROGRAM = """#!/bin/bash
 case "$*" in
     '--bridge capabilities') [ ! -e "$HOME/other-processor" ] && echo FROST2 ;;
     '--bridge retire') ;;
+    '--bridge unlock-console') [ -e "$HOME/sharing" ] && echo '{"sharing": true}' || echo '{"sharing": false}' ;;
     '--bridge status') [ -e "$HOME/allowed" ] && echo 'capture=1 input=1 AX=1' || echo 'capture=0 input=0 AX=0' ;;
     *) exit 1 ;;
 esac
@@ -262,6 +266,20 @@ class Lab(unittest.TestCase):
             self.assertEqual(path.stat().st_mode & 0o077, 0, path)
         # Tests belong to those who change the source. Updates only build.
         self.assertEqual(len((self.studio / "cargo").read_text().splitlines()), 1)
+
+    def test_unlocking_takes_one_question(self):
+        self.save("studio")
+        # Without an answer, nothing changes.
+        text = self.run_tool("setup", "studio")
+        self.assertIn("Unlock studio from here", text)
+        self.assertFalse((self.studio / "sharing").exists())
+        text = self.run_tool("setup", "studio", answers="y\n")
+        places = [text.find(part) for part in ("already has this version", "Unlock studio from here",
+                                               "turn on Screen Sharing", "now asks for your password", "is ready")]
+        self.assertNotIn(-1, places, text)
+        self.assertEqual(places, sorted(places), text)
+        self.assertNotIn("Unlock studio", self.run_tool("setup", "studio"))
+        self.assertEqual((self.studio / "events").read_text().count("Sharing-Settings"), 1)
 
     def test_setup_stops_at_anything_suspicious(self):
         (self.studio / "state").write_text("changed")

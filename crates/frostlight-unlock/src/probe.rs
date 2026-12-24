@@ -45,6 +45,9 @@ pub struct ConsoleStatus {
     pub lock_flag_present: bool,
     pub secure_login: bool,
     pub displays: Vec<DisplayInfo>,
+    /// Whether Screen Sharing is on. Older hosts don't say.
+    #[serde(default)]
+    pub sharing: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -490,6 +493,7 @@ mod tests {
             lock_flag_present: true,
             secure_login: locked == Some(true),
             displays: vec![sample_display(display_id)],
+            sharing: Some(true),
         }
     }
 

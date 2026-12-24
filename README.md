@@ -113,13 +113,11 @@ after network interruptions. Closing the viewer doesn't lock the Mac.
 
 ### Remote unlock (optional)
 
-To unlock a locked Mac remotely on demand—and click macOS TCC / Gatekeeper
-dialogs from Linux desktop mode—enable **Screen Sharing** in macOS **System
-Settings → General → Sharing** (for your account only), install GTK 3 +
-PyGObject on Linux, and configure `unlock_command` for your machine in
-`~/.config/frostlight/machines.json` (see [Remote unlock setup](docs/install.md#remote-unlock-optional)).
-Use `frostlight unlock status` to check state and `frostlight unlock stop` to
-lock the Mac again.
+With **Screen Sharing** turned on, opening an app of a locked Mac asks for your
+password there and unlocks it. That also makes the clicks on macOS's own
+permission dialogs work in desktop mode. `frostlight setup` offers to turn it
+on. [More about it](docs/install.md#remote-unlock-optional). `frostlight unlock
+stop` locks the Mac again.
 
 ## If something goes wrong
 

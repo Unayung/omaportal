@@ -498,6 +498,19 @@ fn last_unit_error(unit: &str) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+/// There is no way in.
+#[derive(Debug)]
+pub struct SharingOff;
+
+impl std::fmt::Display for SharingOff {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(
+            "Screen Sharing is off on the Mac. Turn it on there: System Settings, General, Sharing",
+        )
+    }
+}
+impl std::error::Error for SharingOff {}
+
 pub fn ensure_unlocked(machine: &Machine) -> Result<()> {
     let _lock = acquire_lock(machine)?;
     let unit = unit_name(machine);
@@ -514,6 +527,9 @@ pub fn ensure_unlocked(machine: &Machine) -> Result<()> {
     let initial = probe::observe(machine, None)?;
     if !initial.locked {
         return Ok(());
+    }
+    if initial.status.sharing == Some(false) {
+        return Err(SharingOff.into());
     }
 
     let exe = fs::canonicalize(env::current_exe().context("locating frostlight-unlock")?)
@@ -618,15 +634,18 @@ pub fn serve(machine: &Machine) -> Result<()> {
     let user = initial.status.user.clone();
     let initial_display_id = initial.status.main_display_id();
 
+    let connect = |host: &str| -> Result<Tunnel> {
+        let mut tunnel = Tunnel::open(host)?;
+        let (r, w) = tunnel.io_mut();
+        auth::hello(r, w).context("Screen Sharing on the Mac doesn't answer")?;
+        Ok(tunnel)
+    };
+    // Connect while the user types. If that fails, a password is of no use.
     let warm_host = machine.host.clone();
-    let warmup = thread::spawn(move || -> Result<Tunnel> {
-        let mut tun = Tunnel::open(&warm_host)?;
-        let (r, w) = tun.io_mut();
-        auth::hello(r, w)?;
-        Ok(tun)
-    });
-
-    let mut pending = Some(password::prompt(&user, &machine.host)?);
+    let warmup = thread::spawn(move || connect(&warm_host));
+    let dialog = password::Prompt::open(&user, &machine.host)?;
+    let mut tunnel = warmup.join().expect("connecting doesn't panic")?;
+    let mut pending = Some(dialog.answer()?);
 
     let recheck = probe::observe(machine, Some((session_id, &user)))?;
     ensure!(
@@ -634,24 +653,9 @@ pub fn serve(machine: &Machine) -> Result<()> {
         "Mac was unlocked while waiting for password"
     );
 
-    let open_fresh = || -> Result<Tunnel> {
-        let mut fresh = Tunnel::open(&machine.host)?;
-        let (r, w) = fresh.io_mut();
-        auth::hello(r, w)?;
-        Ok(fresh)
-    };
-
-    let tunnel = match warmup.join() {
-        Ok(Ok(mut warmed)) => {
-            if warmed.waiting() {
-                warmed
-            } else {
-                drop(warmed);
-                open_fresh()?
-            }
-        }
-        _ => open_fresh()?,
-    };
+    if !tunnel.waiting() {
+        tunnel = connect(&machine.host)?;
+    }
 
     let target_size = detect_display_size();
     let (_tunnel_guard, mut reader, mut writer) = tunnel.split();

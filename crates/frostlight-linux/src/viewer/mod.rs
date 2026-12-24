@@ -145,7 +145,7 @@ pub fn run() -> Result<()> {
                 may_unlock = false;
                 tries = 0;
                 noted = None;
-                unlock(&o, sdl.primary().ok(), &mut display, &mut offline)
+                unlock(&mut o, sdl.primary().ok(), &mut display, &mut offline)
             }
             Choice::Reopen | Choice::Retry | Choice::Terminal => {
                 if choice == Choice::Reopen
@@ -235,7 +235,7 @@ fn early(o: &Options, sdl: &Sdl) -> Result<Display> {
 
 /// Runs the optional external unlock hook while the window stays responsive.
 fn unlock(
-    o: &Options,
+    o: &mut Options,
     size: Option<Size>,
     display: &mut Option<Display>,
     offline: &mut Offline,
@@ -264,11 +264,16 @@ fn unlock(
     }
     match helper.end() {
         (Some(0), _) => Ok(Some(Choice::Retry)),
+        // Then the card for a locked Mac says so.
+        (Some(code), _) if code == i32::from(trouble::SHARING_OFF) => {
+            o.sharing_off = true;
+            Ok(Some(Choice::Retry))
+        }
         (code, said) => {
             let first = said.lines().find(|line| !line.trim().is_empty());
             let why = first.map_or_else(
                 || code.map_or("It was stopped".into(), |c| format!("It failed with code {c}")),
-                str::to_owned,
+                |line| line.strip_prefix("Error: ").unwrap_or(line).to_owned(),
             );
             Err(failed(&why).into())
         }

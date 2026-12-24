@@ -74,6 +74,8 @@ pub(super) struct Options {
     pub(super) bench: bool,
     pattern: bool,
     size: Option<Size>,
+    /// The Mac can't be unlocked from here.
+    pub(super) sharing_off: bool,
 }
 impl Options {
     /// What opens, before the Mac has said anything about it.
@@ -93,10 +95,12 @@ impl Options {
         !self.bench && !self.companion && !self.floating && super::display::on_desktop()
     }
     pub(super) fn unlock_command(&self) -> Option<std::process::Command> {
-        if self.machine.settings.view_only || self.bench {
+        if self.machine.settings.view_only || self.bench || self.sharing_off {
             return None;
         }
-        let argv = self.machine.settings.unlock_command.as_deref()?;
+        let Some(argv) = self.machine.settings.unlock_command.as_deref() else {
+            return self.unlocker(crate::sibling("frostlight-unlock"));
+        };
         let (program, args) = argv.split_first()?;
         if program.is_empty() {
             return None;
@@ -104,6 +108,14 @@ impl Options {
         let mut cmd = std::process::Command::new(program);
         cmd.args(args);
         Some(cmd)
+    }
+    /// What comes with Frostlight, unless this is an incomplete installation.
+    fn unlocker(&self, helper: std::path::PathBuf) -> Option<std::process::Command> {
+        helper.is_file().then(|| {
+            let mut cmd = std::process::Command::new(helper);
+            cmd.args(["--machine", &self.machine.selector(), "ensure"]);
+            cmd
+        })
     }
     pub(super) fn quic(&self) -> bool {
         std::env::var("FROSTLIGHT_TRANSPORT").as_deref() != Ok("ssh")
@@ -611,7 +623,16 @@ mod tests {
     #[test]
     fn unlock_hook_respects_mode_restrictions() {
         let mut o = Options::default();
-        assert!(o.unlock_command().is_none());
+        o.machine.id = "0123".into();
+        assert!(
+            o.unlocker("/nonexistent/frostlight-unlock".into())
+                .is_none()
+        );
+        let built_in = o.unlocker("/bin/sh".into()).unwrap();
+        assert_eq!(
+            built_in.get_args().collect::<Vec<_>>(),
+            ["--machine", "id:0123", "ensure"]
+        );
         o.machine.settings.unlock_command = Some(vec![]);
         assert!(o.unlock_command().is_none());
         o.machine.settings.unlock_command = Some(vec!["".into()]);
@@ -626,6 +647,9 @@ mod tests {
         o.machine.settings.view_only = true;
         assert!(o.unlock_command().is_none());
         o.machine.settings.view_only = false;
+        o.sharing_off = true;
+        assert!(o.unlock_command().is_none());
+        o.sharing_off = false;
         o.bench = true;
         assert!(o.unlock_command().is_none());
     }

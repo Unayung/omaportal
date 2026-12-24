@@ -88,6 +88,9 @@ impl Offline {
         };
         let buttons = [first, (Close, "Close")];
         let mut hint = trouble.hint();
+        if trouble.kind == Kind::Locked && o.sharing_off {
+            hint = "Unlock it there. To do that from here, too, turn on its Screen Sharing.".into();
+        }
         if let (Some((_, command)), None) = (remedy, &terminal) {
             hint = format!("{hint} Run: {}", command.join(" "));
         }
@@ -251,9 +254,10 @@ pub(super) mod tests {
         push(SDL_EVENT_QUIT, |_| {});
         assert_eq!(offline.wait_unless(d, None, || true)?, Close);
 
-        o.machine.settings.unlock_command = None;
+        o.sharing_off = true;
         offline.explain(&locked, &o);
         assert_eq!(offline.choices, [Retry, Close]);
+        assert!(offline.card.hint.contains("Screen Sharing"));
         assert_eq!(offline.note(wait), "Continues by itself after that.");
         offline.explain(&Trouble::new(Kind::Closed, "m5", ""), &o);
         assert_eq!(offline.choices, [Another, Close]);

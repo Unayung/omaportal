@@ -41,10 +41,9 @@ This leaves any existing manager running.
 
 ## Console state
 
-A connected Mac can still be locked. Unlock it locally, or configure an
-optional `unlock_command` array in `machines.json` to run an external unlock
-hook when the host reports a locked screen. Reconnecting SSH and stopping the
-manager never sign in or lock the Mac.
+A connected Mac can still be locked. Unlock it there, or
+[from here](install.md#remote-unlock-optional). Reconnecting SSH and stopping
+the manager never sign in or lock the Mac.
 
 ## Transport and metadata
 
