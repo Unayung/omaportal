@@ -231,6 +231,25 @@ int main(void) {
         }
         assert(!appears(@[ shown(@"Banner", uuid(22), @"Spark, Missed"), widget() ]).count);
 
+        // As macOS 27.2 shows them, with texts that say where the title ends.
+        Item *item27 = shown(@"Alert", uuid(31), @"行事曆, Tea, or coffee, At noon\nRoom 4");
+        NSMutableDictionary *has = [item27.has mutableCopy];
+        has[@"AXChildren"] = @[
+            item(@{
+                @"AXRole" : @"AXStaticText",
+                @"AXIdentifier" : @"title",
+                @"AXValue" : @"Tea, or coffee"
+            }),
+            item(@{
+                @"AXRole" : @"AXStaticText",
+                @"AXIdentifier" : @"body",
+                @"AXValue" : @"At noon\nRoom 4"
+            })
+        ];
+        item27.has = has;
+        expect(only(appears(@[ item27, item(@{@"AXIdentifier" : @"widgets-overlay-view"}) ])),
+               @"com.apple.iCal", @"行事曆", @"Tea, or coffee", @"At noon\nRoom 4");
+
         // Older versions: the app is somewhere else, or the texts are separate.
         Item *item15 = shown(@"Banner", uuid(30), @"Spark plugs, Sale, 50%");
         item15.has = @{
