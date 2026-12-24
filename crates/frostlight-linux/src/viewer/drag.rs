@@ -5,7 +5,7 @@
 // which SDL keeps to itself, so this listens to the pointer on the same
 // connection.
 use super::{
-    display::{Display, on_wayland},
+    display::{Display, on_wayland, wayland},
     downloads::Delivery,
     overlay,
 };
@@ -19,7 +19,6 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use wayland_backend::client::{Backend, ObjectId};
 use wayland_client::{
     Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop,
     event_created_child,
@@ -208,20 +207,7 @@ pub struct Drags {
 }
 impl Drags {
     fn new(window: *mut SDL_Window) -> Option<Self> {
-        let pointer = |name| unsafe {
-            let properties = SDL_GetWindowProperties(window);
-            SDL_GetPointerProperty(properties, name, std::ptr::null_mut())
-        };
-        let display = pointer(SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER);
-        let surface = pointer(SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER);
-        if display.is_null() || surface.is_null() {
-            return None;
-        }
-        // SDL owns both, and they outlive this.
-        let connection =
-            Connection::from_backend(unsafe { Backend::from_foreign_display(display.cast()) });
-        let id = unsafe { ObjectId::from_ptr(WlSurface::interface(), surface.cast()) }.ok()?;
-        let surface = WlSurface::from_id(&connection, id).ok()?;
+        let (connection, surface) = wayland(window)?;
         let (globals, queue) = registry_queue_init::<State>(&connection).ok()?;
         let handle = queue.handle();
         Some(Self {

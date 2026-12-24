@@ -63,6 +63,12 @@ much more access than the window on screen suggests.
   Mac reads the clipboard after you opened a menu there. Verify the
   selection before pasting and treat received files as untrusted. Disable **Clipboard and files** or use `--no-clipboard`
   when unnecessary.
+- **Notifications.** While connected, the Mac sends the titles and texts of
+  the notifications that it shows, over SSH. Linux shows those of apps that you
+  used from there, drops the others unless you chose all apps, and stores none.
+  Your desktop may keep a history or show them on its lock screen, and they can
+  contain sign-in codes. **Settings → Mac notifications** turns them off for a
+  Mac.
 - **Physical access.** Anyone at the Mac can see or interfere with the shared
   login session. Closing a viewer does not lock the Mac.
 

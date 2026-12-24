@@ -17,7 +17,7 @@ void frostlightSetup(void);
 bool frostlightDesktop(int32_t width, int32_t height);
 void frostlightStart(bool mainDisplay, bool bench, int32_t width, int32_t height, int32_t bitrate,
                      bool audio, bool allowed);
-void frostlightMirror(const char *bundle, int32_t rate, bool allowed);
+void frostlightMirror(const char *bundle, int32_t rate, bool allowed, bool front);
 void frostlightWindow(uint32_t window, int32_t pid, int32_t rate, bool allowed);
 void frostlightPatternAudio(void);
 void frostlightPattern(int32_t width, int32_t height, int32_t rate);
@@ -72,6 +72,11 @@ void selectPicture(int32_t codec);
 void useMenu(uint32_t number);
 // Whether this process belongs to the app of the mirrored window.
 bool openedByMirror(int32_t pid);
+// Send a line for every notification that this Mac shows, in a process of its
+// own on the main thread. openNotification acts like a click on the one with
+// this number, if it is still there.
+void frostlightNotifications(void);
+void openNotification(uint32_t number);
 // Whether Frostlight Links is the default browser.
 bool linksComeHere(void);
 void requestResize(int32_t width, int32_t height);

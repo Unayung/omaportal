@@ -18,7 +18,8 @@ can exit while the viewer runs. [LaunchIntent](crates/frostlight-session/src/con
 machine choices through handoffs. See [Linux integration](crates/frostlight-launcher/LINUX.md).
 
 The [Linux manager](docs/manager.md) can reuse verified SSH connections
-and briefly cache catalogs. Direct SSH also works. The [Mac bridge](crates/frostlight-mac/src/host.rs)
+and briefly cache catalogs. It also runs the helper for
+[Mac notifications](docs/install.md#mac-notifications-on-linux). Direct SSH also works. The [Mac bridge](crates/frostlight-mac/src/host.rs)
 routes repeated [resident requests](docs/resident-host.md) to a
 [query service](crates/frostlight-mac/src/host/service.rs) over a same-user socket. A lost reply
 must never trigger another app launch.

@@ -16,6 +16,11 @@ use std::{
     ffi::CStr,
     ptr::{null, null_mut},
 };
+use wayland_client::{
+    Connection, Proxy,
+    backend::{Backend, ObjectId},
+    protocol::wl_surface::WlSurface,
+};
 unsafe extern "C" {
     fn frostlight_window_icon(window: *mut SDL_Window, png: *const u8, len: usize);
 }
@@ -40,6 +45,22 @@ pub fn error() -> anyhow::Error {
 pub fn on_wayland() -> bool {
     let driver = unsafe { SDL_GetCurrentVideoDriver() };
     !driver.is_null() && unsafe { CStr::from_ptr(driver) } == c"wayland"
+}
+/// SDL's connection to the compositor, and this window there. SDL owns both,
+/// and they outlive whoever asks.
+pub fn wayland(window: *mut SDL_Window) -> Option<(Connection, WlSurface)> {
+    let pointer =
+        |name| unsafe { SDL_GetPointerProperty(SDL_GetWindowProperties(window), name, null_mut()) };
+    let display = pointer(SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER);
+    let surface = pointer(SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER);
+    if display.is_null() || surface.is_null() {
+        return None;
+    }
+    let backend = unsafe { Backend::from_foreign_display(display.cast()) };
+    let connection = Connection::from_backend(backend);
+    let id = unsafe { ObjectId::from_ptr(WlSurface::interface(), surface.cast()) }.ok()?;
+    let surface = WlSurface::from_id(&connection, id).ok()?;
+    Some((connection, surface))
 }
 /// Whether somebody looks at the windows. Tests and scripts have none.
 pub fn on_desktop() -> bool {

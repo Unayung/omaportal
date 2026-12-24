@@ -164,6 +164,55 @@ class Connections(unittest.TestCase):
         self.assertFalse(Path(first["path"]).exists())
         self.assertFalse(Path(second["path"]).exists())
 
+    def test_notifications_follow_the_connection(self):
+        lab = self.lab
+        told, helper = lab.root / "told", lab.bin / "frostlight-notifications"
+        helper.write_text('#!/bin/sh\necho $$ > "$HOME/helper"\nexec /usr/bin/cat > "$HOME/told"\n')
+        helper.chmod(0o755)
+
+        def command():
+            rows = told.read_text().splitlines() if told.exists() else []
+            return json.loads(rows[-1])[0]["command"] if rows else None
+
+        lab.serve()
+        until(command)
+        row, = json.loads(told.read_text().splitlines()[-1])
+        self.assertEqual((row["id"], row["host"], row["all"]), (ID, lab.host, False))
+        self.assertEqual(command()[:3], ["ssh", "-S", self.masters()[0]["path"]])
+        self.assertTrue(command()[-1].endswith(" --bridge wire2 view notifications"))
+        pid = (lab.root / "helper").read_text()
+        lab.cli("manager", "reconnect")
+        until(lambda: len(self.masters()) == 2)
+        until(lambda: command() and command()[2] == self.masters()[1]["path"])
+        self.assertEqual((lab.root / "helper").read_text(), pid)
+        lab.configure(lab.host, notifications="off")
+        until(lambda: not Path(f"/proc/{pid.strip()}").exists())
+        self.assertEqual(lab.status()["state"], "connected")
+
+    def test_starts_at_login(self):
+        lab = self.lab
+
+        def autostart():
+            return json.loads(lab.cli("manager", "status", "--json").stdout)["autostart"]
+
+        lab.serve(state=None)
+        self.assertFalse(autostart())
+        lab.cli("list")
+        lab.stop()
+        (lab.root / "events").write_text("")
+        wanted = lab.root / "config/systemd/user/graphical-session.target.wants"
+        wanted.mkdir(parents=True)
+        (wanted / "frostlight-manager.service").symlink_to("/somewhere/frostlight-manager.service")
+        lab.serve(state=None)
+        lab.wait_state("connected")
+        self.assertTrue(autostart())
+        self.assertEqual([e["host"] for e in self.masters()], [lab.host])
+        for state, verb in (("on", "enable"), ("off", "disable")):
+            result = lab.cli("manager", "autostart", state, check=False)
+            self.assertIn(f"Could not {verb}", result.stderr)  # says our systemctl
+            self.assertTrue(lab.events("systemctl", args=["--user", "--quiet", verb,
+                                                          "frostlight-manager.service"]))
+
     def test_heartbeat_replaces_stalled_master(self):
         lab = self.lab
         lab.serve()

@@ -102,3 +102,87 @@ fn direct_and_resident_ssh_have_explicit_ownership() {
         }
     }
 }
+
+#[test]
+fn notifications_come_from_connected_macs_that_should() {
+    use crate::settings::Notifications;
+    let mut m = Machine {
+        id: "0123456789abcdef".into(),
+        host: "studio".into(),
+        ..Machine::default()
+    };
+    let socket = Some(Path::new("/private/socket"));
+    let ssh = |m: &Machine| {
+        let source = notifications::source(m, socket).unwrap();
+        let argv = source["command"].as_array().unwrap().clone();
+        let last = argv.last().unwrap().as_str().unwrap().to_owned();
+        assert_eq!(argv[..3], ["ssh", "-S", "/private/socket"]);
+        (
+            source["all"] == true,
+            last.split(" --bridge ").last().unwrap().to_owned(),
+        )
+    };
+    assert_eq!(ssh(&m), (false, "wire2 control notifications".into()));
+    m.settings.view_only = true;
+    m.settings.notifications = Notifications::All;
+    assert_eq!(ssh(&m), (true, "wire2 view notifications".into()));
+    let waiting = notifications::source(&m, None).unwrap();
+    assert!(waiting["command"].is_null() && waiting["id"] == *m.id && waiting["host"] == "studio");
+    m.settings.notifications = Notifications::Off;
+    assert!(notifications::source(&m, socket).is_none());
+}
+
+#[test]
+fn notification_helper_runs_while_it_is_needed() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let script = |name: &str, text: &str| -> Result<PathBuf> {
+        let path = root.path().join(name);
+        fs::write(&path, format!("#!/bin/sh\n{text}\n"))?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;
+        Ok(path)
+    };
+    let heard = root.path().join("heard");
+    let program = script(
+        "helper",
+        &format!("echo start >> {0}; exec cat >> {0}", heard.display()),
+    )?;
+    let wait = |expected: &str| {
+        for _ in 0..500 {
+            if fs::read_to_string(&heard).is_ok_and(|text| text == expected) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("{:?} instead of {expected}", fs::read_to_string(&heard));
+    };
+    let source = |command| serde_json::json!({ "command": command });
+    let mut helper = notifications::Helper::default();
+    helper.update(&program, vec![source(None)]);
+    assert!(!heard.exists());
+    for command in [Some("ssh one"), Some("ssh one"), None, Some("ssh two")] {
+        helper.update(&program, vec![source(command)]);
+    }
+    let lines = r#"start
+[{"command":"ssh one"}]
+[{"command":null}]
+[{"command":"ssh two"}]
+"#;
+    wait(lines);
+    // Nobody wants any. Later, a new one has to hear everything again.
+    helper.update(&program, vec![]);
+    helper.update(&program, vec![source(Some("ssh two"))]);
+    wait(&format!("{lines}start\n[{{\"command\":\"ssh two\"}}]\n"));
+
+    // Something is missing here, so it ends right away.
+    let count = root.path().join("count");
+    let broken = script("broken", &format!("echo >> {}", count.display()))?;
+    let mut helper = notifications::Helper::default();
+    for _ in 0..20 {
+        helper.update(&broken, vec![source(Some("ssh"))]);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(fs::read_to_string(&count)?, "\n");
+    let mut helper = notifications::Helper::default();
+    helper.update(&root.path().join("missing"), vec![source(Some("ssh"))]);
+    Ok(())
+}

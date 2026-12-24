@@ -23,7 +23,7 @@ unsafe extern "C" {
     fn frostlightSetup();
     fn inputFocused() -> bool;
     fn frostlightPatternAudio();
-    fn frostlightMirror(bundle: *const std::ffi::c_char, rate: i32, allowed: bool);
+    fn frostlightMirror(bundle: *const std::ffi::c_char, rate: i32, allowed: bool, front: bool);
     fn frostlightWindow(id: u32, pid: i32, rate: i32, allowed: bool);
     fn focusWindow();
     fn admitBlockedWindow();
@@ -58,6 +58,8 @@ unsafe extern "C" {
     fn muteAudio(mute: bool);
     fn selectPicture(codec: i32);
     fn useMenu(number: u32);
+    fn frostlightNotifications();
+    fn openNotification(number: u32);
     fn requestResize(width: i32, height: i32);
     fn frostlightExit(code: i32) -> !;
 }
@@ -401,6 +403,30 @@ extern "C" fn frostlightRead(screen: u32, allowed: bool) {
     unsafe { frostlightExit(0) }
 }
 
+/// The viewer writes a line more often than this. Otherwise, a connection that
+/// broke unnoticed would leave a process behind.
+const SILENCE: Duration = Duration::from_secs(100);
+
+/// Passes on the notifications of this Mac until the viewer hangs up.
+fn notifications(allowed: bool) -> Result<()> {
+    let socket = WIRE.get().unwrap();
+    socket.set_read_timeout(Some(SILENCE))?;
+    thread::spawn(move || {
+        let mut reader = BufReader::new(socket);
+        let mut buf = String::new();
+        while line(&mut reader, &mut buf).is_ok() {
+            if let Some(Ok(number)) = buf.strip_prefix("OPEN ").map(str::parse)
+                && allowed
+            {
+                unsafe { openNotification(number) };
+            }
+        }
+        unsafe { frostlightExit(0) }
+    });
+    unsafe { frostlightNotifications() };
+    Ok(())
+}
+
 fn window_ids(id: &str, pid: &str) -> Result<(u32, i32)> {
     let ids = (id.parse()?, pid.parse()?);
     ensure!(ids.0 > 0 && ids.1 > 0, "Invalid window target");
@@ -447,10 +473,15 @@ fn session(args: &[String]) -> Result<()> {
     let out = OUTPUT.get().unwrap();
     let allowed = status & 2 != 0 && !out.view;
     match args.as_slice() {
+        ["notifications"] => {
+            ensure!(status & 4 != 0, "Enable Accessibility for frostlight");
+            return notifications(!out.view);
+        }
         _ if status & 1 == 0 => bail!("Enable Screen Recording for frostlight"),
-        ["mirror", bid, rate] => {
+        ["mirror", bid, rate, which @ ..] if matches!(which, [] | ["front"]) => {
             let bundle = std::ffi::CString::new(*bid)?;
-            unsafe { frostlightMirror(bundle.as_ptr(), bitrate(rate)?, allowed) };
+            let front = !which.is_empty();
+            unsafe { frostlightMirror(bundle.as_ptr(), bitrate(rate)?, allowed, front) };
         }
         ["window", id, pid, rate] => {
             let (id, pid) = window_ids(id, pid)?;
@@ -516,13 +547,42 @@ pub fn run() -> Result<()> {
 mod tests {
     use super::*;
     use std::io::Read;
+
+    /// The viewer's end of the connection that all tests share.
+    fn peer() -> &'static UnixStream {
+        static PEER: OnceLock<UnixStream> = OnceLock::new();
+        PEER.get_or_init(|| {
+            let (stream, peer) = UnixStream::pair().unwrap();
+            for end in [&stream, &peer] {
+                end.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            }
+            WIRE.set(stream).unwrap();
+            peer
+        })
+    }
+
+    #[test]
+    fn notifications_pass_as_they_are() {
+        let mut peer = peer();
+        let greeting = "NOTIFICATIONS 1\n";
+        // More than a socket takes at once.
+        let line = format!("{{\"text\":\"{}\"}}\n", "x".repeat(1 << 20));
+        let expected = format!("{greeting}{line}");
+        let mut got = vec![0; expected.len()];
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                let out = Output::new(true);
+                out.send(greeting.as_bytes());
+                out.send(line.as_bytes());
+            });
+            peer.read_exact(&mut got).unwrap();
+        });
+        assert!(got == expected.as_bytes());
+    }
+
     #[test]
     fn reconnect_wakes_reader() {
-        let (stream, _peer) = UnixStream::pair().unwrap();
-        stream
-            .set_read_timeout(Some(Duration::from_secs(2)))
-            .unwrap();
-        WIRE.set(stream).unwrap();
+        peer();
         let reader = thread::spawn(|| {
             let mut socket = WIRE.get().unwrap();
             socket.read(&mut [0]).unwrap()

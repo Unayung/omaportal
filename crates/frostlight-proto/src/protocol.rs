@@ -60,7 +60,7 @@ pub fn web_link(link: &str) -> bool {
 /// What a host can do beyond FROST2 itself. Older hosts don't say.
 pub const ABILITIES: &str = concat!(
     env!("CARGO_PKG_VERSION"),
-    " offer text hevc menu links drags"
+    " offer text hevc menu links drags notifications"
 );
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

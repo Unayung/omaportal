@@ -12,6 +12,10 @@ CGDirectDisplayID createWindowStage(int pixelW, int pixelH);
 bool isWindowStage(CGDirectDisplayID display);
 NSScreen *screenForDisplay(CGDirectDisplayID displayID);
 NSString *cleanTextField(NSString *value);
+// Apps that people keep secrets in are never shown, and neither is this one.
+bool shareable(NSString *name, NSString *bundle);
+// Bundle identifiers by the names of running apps, or of all installed ones.
+NSDictionary<NSString *, NSString *> *appNames(bool installed);
 void sendPacket(NSData *packet);
 _Noreturn void fail(NSString *message);
 void watchCursor(BOOL benchmark, CGDirectDisplayID screen);

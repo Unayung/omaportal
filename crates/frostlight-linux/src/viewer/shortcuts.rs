@@ -8,7 +8,10 @@
 // Wayland connection, which keeps the requests in order. The rest of the time
 // the compositor is in charge, so media keys, hold-to-talk and longer
 // shortcuts work as they do in any other window.
-use super::{display::Display, keys::mac_key};
+use super::{
+    display::{Display, wayland},
+    keys::mac_key,
+};
 use crate::protocol::{COMMAND, CONTROL, OPTION, SHIFT};
 use crate::settings::{Settings, ShortcutOwner};
 use sdl3_sys::everything::*;
@@ -23,9 +26,7 @@ use std::{
     time::{Duration, Instant},
 };
 use wayland_client::{
-    Connection, Dispatch, EventQueue, QueueHandle, WEnum,
-    backend::Backend,
-    delegate_noop,
+    Connection, Dispatch, EventQueue, QueueHandle, WEnum, delegate_noop,
     globals::{GlobalListContents, registry_queue_init},
     protocol::{
         wl_keyboard,
@@ -435,19 +436,7 @@ pub struct Desktop {
 }
 impl Desktop {
     pub fn new(window: *mut SDL_Window) -> Option<Self> {
-        let display = unsafe {
-            SDL_GetPointerProperty(
-                SDL_GetWindowProperties(window),
-                SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER,
-                std::ptr::null_mut(),
-            )
-        };
-        if display.is_null() {
-            return None;
-        }
-        // SDL owns the connection and outlives every window that holds this.
-        let connection =
-            Connection::from_backend(unsafe { Backend::from_foreign_display(display.cast()) });
+        let (connection, _) = wayland(window)?;
         let (globals, queue) = registry_queue_init::<State>(&connection).ok()?;
         let handle = queue.handle();
         let keyboards = globals.bind(&handle, 1..=1, ()).ok()?;

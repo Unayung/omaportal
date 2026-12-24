@@ -72,6 +72,9 @@ pub(super) struct Options {
     pub(super) floating: bool,
     virtual_display: bool,
     pub(super) bench: bool,
+    /// Bring the app to the front if it is open here already, and otherwise
+    /// open the window that is in front on the Mac.
+    pub(super) raise: bool,
     pattern: bool,
     size: Option<Size>,
     /// The Mac can't be unlocked from here.
@@ -233,7 +236,10 @@ impl Options {
         let settings = &self.machine.settings;
         let rate = settings.mbps;
         match &self.target {
-            Target::Pinned(bundle) => return Ok(format!("mirror {bundle} {rate}")),
+            Target::Pinned(bundle) => {
+                let which = if self.raise { " front" } else { "" };
+                return Ok(format!("mirror {bundle} {rate}{which}"));
+            }
             Target::Window(w) => return Ok(format!("window {} {} {rate}", w.id, w.pid)),
             Target::Desktop => {}
         }
@@ -284,6 +290,7 @@ fn parse_resolved(
         None | Some("desktop") => return opts.flags(args).map(|(o, _)| Some(o)),
         Some("remote") => {
             let bundle = args.next().context("Missing app identifier")?;
+            opts.raise = args.next_if(|arg| arg == "--raise").is_some();
             ensure!(
                 valid(&bundle) && args.next().is_none(),
                 "Expected one app identifier"
@@ -588,10 +595,18 @@ mod tests {
             pinned.launcher_args("org.example.Mail"),
             ["launcher", "--choose", "org.example.Mail", "--machine", "id:0123456789abcdef"]
         );
+        let clicked = run("remote org.example.Mail --machine id:0123456789abcdef --raise")?;
+        assert!(clicked.raise && !pinned.raise);
+        assert_eq!(
+            clicked.request(|| panic!("unused"))?,
+            "mirror org.example.Mail 20 front"
+        );
 
         for bad in [
             "remote org.example.Mail --bench",
             "remote org.example.Mail --window",
+            "remote org.example.Mail --raise --raise",
+            "remote --raise org.example.Mail",
             "pick --choose",
             "pick --choose ../bad",
         ] {

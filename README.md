@@ -105,6 +105,9 @@ app's own buttons. Pasting gives whatever you copied last on either computer.
 Links in a mirrored app can open [in your Linux
 browser](docs/install.md#links-in-your-linux-browser-optional).
 
+Notifications of the Mac apps that you use here [pop up on
+Linux](docs/install.md#mac-notifications-on-linux), too. A click opens the app.
+
 Audio can include other windows of the same app, or the whole system in
 desktop mode. Use `--mute` to start silently. **Settings → Clipboard and files**
 controls transfers. Use `--no-clipboard` for a single session. File drops

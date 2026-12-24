@@ -133,8 +133,8 @@ class Lab:
             self.env.update(DISPLAY=f":{number}", XAUTHORITY=str(auth))
             yield
 
-    def configure(self, host, *, view_only=True, unlock_command=None):
-        settings = dict(view_only=view_only, muted=True, clipboard=False, resize=False)
+    def configure(self, host, *, view_only=True, unlock_command=None, **more):
+        settings = dict(view_only=view_only, muted=True, clipboard=False, resize=False, **more)
         if unlock_command is not None:
             settings["unlock_command"] = unlock_command
         machine = dict(id=ID, host=host, settings=settings)

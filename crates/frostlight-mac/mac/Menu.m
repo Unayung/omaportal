@@ -1,5 +1,6 @@
 // The menu bar is on the Mac's screen, so a mirror of a window has none. The
 // viewer gets the commands in it as text and chooses one by its number.
+#import "Elements.h"
 #import "Host.h"
 
 enum { MAX_ROWS = 3000, MAX_DEPTH = 5, MAX_TITLE = 200, MAX_RECORD = 16 * 1024 };
@@ -11,19 +12,6 @@ static const CFTimeInterval Patience = 3;
 static NSMutableArray *rows;
 static NSMutableData *record;
 static CFAbsoluteTime deadline, sent;
-
-static NSArray *values(id element, NSArray *names) {
-    CFArrayRef found = NULL;
-    AXUIElementCopyMultipleAttributeValues((__bridge AXUIElementRef)element, (__bridge CFArrayRef)names,
-                                           0, &found);
-    return CFBridgingRelease(found);
-}
-
-// What an element lacks comes as an error value in its place.
-static id value(NSArray *values, NSUInteger index, Class kind) {
-    id found = index < values.count ? values[index] : nil;
-    return [found isKindOfClass:kind] ? found : nil;
-}
 
 static void flush(bool last) {
     if (last)

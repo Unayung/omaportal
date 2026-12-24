@@ -407,7 +407,8 @@ fn merge_settings(base: &Settings, current: &Settings, desired: &Settings) -> Re
         windowed,
         view_only,
         previews,
-        clipboard
+        clipboard,
+        notifications
     ))
 }
 

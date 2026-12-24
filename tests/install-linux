@@ -28,6 +28,7 @@ test ! -x "$lib/source.tar.gz"
 test -x "$lib/frostlight-tray"
 test -x "$lib/frostlight-unlock"
 test -x "$lib/frostlight-password"
+test -x "$lib/frostlight-notifications"
 unit="$XDG_DATA_HOME/systemd/user/frostlight-manager.service"
 cmp linux/frostlight-manager.service "$unit"
 test ! -e "$XDG_CONFIG_HOME/autostart"
@@ -148,7 +149,12 @@ export HOME="$root/new" XDG_CONFIG_HOME="$root/new/config" XDG_DATA_HOME="$root/
 mkdir "$HOME"
 "$installer"
 "$HOME/.local/bin/frostlight" --test
+# As systemctl enable does.
+wanted="$XDG_CONFIG_HOME/systemd/user/graphical-session.target.wants/frostlight-manager.service"
+mkdir -p "$(dirname "$wanted")"
+ln -s "$XDG_DATA_HOME/systemd/user/frostlight-manager.service" "$wanted"
 "$installer" --uninstall
+test ! -L "$wanted"
 test ! -e "$HOME/.local/lib/frostlight"
 test ! -e "$XDG_DATA_HOME/applications/frostlight.desktop"
 # No compiler, ldd, service manager, tray, optional GUI tools or session bus.

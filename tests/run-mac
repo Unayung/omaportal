@@ -27,6 +27,7 @@ run setup     -fobjc-arc -Wall tests/setup.m -framework Cocoa -framework SystemC
 run clipboard -fobjc-arc -Wall tests/clipboard.m -framework Cocoa
 run typing    -fobjc-arc -Wall tests/typing.m -framework Cocoa
 run menu      -fobjc-arc -Wall -Wextra -Werror tests/menu.m -framework Cocoa
+run notifications -fobjc-arc -Wall -Wextra -Werror tests/notifications.m -framework Cocoa
 run links     -fobjc-arc -Wall -Wextra -Werror tests/links.m -framework AppKit
 run awake     -fobjc-arc -Wall -Wextra -Werror tests/awake.m -framework Cocoa -framework IOKit
 run unlock    -fobjc-arc -Wall -Wextra -Werror tests/unlock.m -framework Cocoa -framework SystemConfiguration -framework IOKit

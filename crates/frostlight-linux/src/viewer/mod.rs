@@ -9,6 +9,7 @@ mod display;
 mod downloads;
 mod drag;
 mod fonts;
+mod front;
 mod geometry;
 mod keys;
 mod links;
@@ -119,6 +120,9 @@ pub fn run() -> Result<()> {
     let Some(mut o) = options::parse(env::args().skip(1))? else {
         return Ok(());
     };
+    if o.raise && o.target.bundle().is_some_and(|b| front::raise(&o.machine, b)) {
+        return Ok(());
+    }
     if o.floating {
         crate::hyprland_window_rule("frostlight-floating", "^frostlight-floating$", None);
         Sdl::app_id("frostlight-floating");
@@ -126,6 +130,7 @@ pub fn run() -> Result<()> {
         Sdl::app_id(&o.target.app_id(&o.machine));
     }
     let sdl = Sdl::init(o.bench)?;
+    let _listener = front::listen(&o);
     let mut clipboard = Clipboard::default();
     let mut display = None;
     let mut offline = Offline::new(&o);

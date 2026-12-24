@@ -34,6 +34,7 @@ crates/frostlight-linux/src/clock.rs
 crates/frostlight-linux/src/helper.rs
 crates/frostlight-linux/src/main.rs
 crates/frostlight-linux/src/manager.rs
+crates/frostlight-linux/src/manager/notifications.rs
 crates/frostlight-linux/src/manager/resident.rs
 crates/frostlight-linux/src/manager/tests.rs
 crates/frostlight-linux/src/viewer/apps.rs
@@ -46,6 +47,7 @@ crates/frostlight-linux/src/viewer/display.rs
 crates/frostlight-linux/src/viewer/downloads.rs
 crates/frostlight-linux/src/viewer/drag.rs
 crates/frostlight-linux/src/viewer/fonts.rs
+crates/frostlight-linux/src/viewer/front.rs
 crates/frostlight-linux/src/viewer/geometry.rs
 crates/frostlight-linux/src/viewer/keys.rs
 crates/frostlight-linux/src/viewer/menu.rs
@@ -72,6 +74,7 @@ crates/frostlight-mac/mac/Clipboard.m
 crates/frostlight-mac/mac/Corners.h
 crates/frostlight-mac/mac/Cursor.m
 crates/frostlight-mac/mac/DisplayPolicy.h
+crates/frostlight-mac/mac/Elements.h
 crates/frostlight-mac/mac/Host.h
 crates/frostlight-mac/mac/Host.m
 crates/frostlight-mac/mac/Info.plist
@@ -79,6 +82,7 @@ crates/frostlight-mac/mac/Input.m
 crates/frostlight-mac/mac/Links.m
 crates/frostlight-mac/mac/Links.plist
 crates/frostlight-mac/mac/Menu.m
+crates/frostlight-mac/mac/Notifications.m
 crates/frostlight-mac/mac/Rate.h
 crates/frostlight-mac/mac/Setup.m
 crates/frostlight-mac/mac/Unlock.m
@@ -130,6 +134,7 @@ docs/tray.md
 docs/typing.md
 install-linux
 linux/frostlight-manager.service
+linux/frostlight-notifications
 linux/frostlight-password
 linux/frostlight-saved
 linux/frostlight-setup
@@ -158,6 +163,8 @@ tests/manager.py
 tests/manager_fake.py
 tests/manager_fixture.py
 tests/menu.m
+tests/notifications
+tests/notifications.m
 tests/place.m
 tests/rate.c
 tests/run-mac

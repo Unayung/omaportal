@@ -52,7 +52,8 @@ impl Signals {
 enum State {
     #[default]
     Connecting,
-    Connected,
+    /// With the socket for further channels.
+    Connected(PathBuf),
     Idle,
     /// Also while trying again, so that the reason stays readable.
     Offline(Trouble),
@@ -296,9 +297,15 @@ impl Link {
     pub fn state(&self) -> (&'static str, Option<Trouble>) {
         match &*self.state.lock().unwrap() {
             State::Connecting => ("connecting", None),
-            State::Connected => ("connected", None),
+            State::Connected(_) => ("connected", None),
             State::Idle => ("idle", None),
             State::Offline(reason) => ("offline", Some(reason.clone())),
+        }
+    }
+    pub fn socket(&self) -> Option<PathBuf> {
+        match &*self.state.lock().unwrap() {
+            State::Connected(path) => Some(path.clone()),
+            _ => None,
         }
     }
     pub fn send(&self, op: Op, socket: Option<UnixStream>) {
@@ -343,8 +350,8 @@ fn run(host: &str, root: &Path, state: &Mutex<State>, signals: &Signals, rx: Rec
         if master.is_none() && retry.is_some_and(|at| now() >= at) {
             match Master::connect(host, root, signals) {
                 Ok(Some(m)) => {
+                    show(State::Connected(m.dir.path().join("s")));
                     master = Some(m);
-                    show(State::Connected);
                     delay = SECOND;
                 }
                 Ok(None) => {

@@ -20,7 +20,8 @@ VIEWER, LAUNCHER, UNLOCK = "frostlight", "frostlight-launcher", "frostlight-unlo
 ARCH = os.uname().machine
 # The Mac's half is built from the very same source, so it comes along.
 SOURCE = "source.tar.gz"
-SCRIPTS = ("frostlight-tray", "frostlight-saved", "frostlight-password", "frostlight-setup")
+SCRIPTS = ("frostlight-tray", "frostlight-notifications", "frostlight-saved", "frostlight-password",
+           "frostlight-setup")
 # Earlier versions had these.
 RETIRED = ("frostlight-drop",)
 EXECUTABLES = (VIEWER, LAUNCHER, UNLOCK, "install-linux", *("linux/" + name for name in SCRIPTS),
@@ -48,6 +49,8 @@ class Layout:
         self.menu = self.apps / "frostlight.desktop"
         self.palette = self.apps / "frostlight-launcher.desktop"
         self.unit = self.data / "systemd/user/frostlight-manager.service"
+        # What systemctl enable adds.
+        self.wanted = self.config / "systemd/user/graphical-session.target.wants" / self.unit.name
         self.cli = self.bin_dir / "frostlight"
         self.shortcut = self.bin_dir / "frostlight-launcher"
         self.managed = {self.cli, self.shortcut, self.menu, self.palette, self.unit}
@@ -161,6 +164,8 @@ def uninstall(layout, owned):
                 path.unlink()
             else:
                 print(f"Keeping changed file: {path}")
+    if layout.wanted.is_symlink() and not layout.wanted.exists():
+        layout.wanted.unlink()
     layout.receipt.unlink()
     if not any(layout.lib.iterdir()):
         layout.lib.rmdir()
@@ -179,6 +184,7 @@ def install_files(layout, owned, viewer, launcher, unlock, source=None):
         layout.lib / LAUNCHER: launcher,
         layout.lib / UNLOCK: unlock,
         layout.lib / "doctor": Path("packaging/doctor"),
+        layout.lib / "frostlight-notifications": Path("linux/frostlight-notifications"),
         layout.lib / "frostlight-saved": Path("linux/frostlight-saved"),
         layout.lib / "frostlight-password": Path("linux/frostlight-password"),
         layout.lib / "frostlight-setup": Path("linux/frostlight-setup"),

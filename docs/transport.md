@@ -53,6 +53,18 @@ A separate worker prepares one paste at a time. Later typing waits behind its ba
 
 Capture keeps its generation through asynchronous encoding and idle refinement. Mapping updates wait for filter and configuration completion. Buffers with mismatched stream identity, dimensions or earlier timestamps are noninteractive until a valid frame is presented. Decoder input is bounded to four queued access units. The decoder preserves reference order and publishes only the latest decoded frame. Queue overflow fails the session rather than skipping arbitrary compressed frames.
 
+## Notifications
+
+`wire2 control notifications` needs Accessibility, but no Screen Recording. It has a connection of its own without FROST2 records. The host greets with `NOTIFICATIONS 1` and then writes a line of JSON for each notification that the Mac shows from then on.
+
+```json
+{"n":1,"app":"com.apple.mail","name":"Mail","title":"Ann","text":"Lunch at one?"}
+```
+
+`n` counts them. If a number comes again, that notification says something else now. `app` is empty if the host can't tell which app it was. The title has up to 200 characters and the text up to 1000. `OPEN n` presses the notification on the Mac if it is still there. `wire2 view` ignores that. The host ends after 100 seconds without any line, so the other side sends `PING` more often than that. An older host answers with FAIL2.
+
+A click then asks for `mirror BUNDLE rate front`. That takes the app's window in front instead of answering CHOOSE if there are several. Only hosts that know notifications know this word.
+
 ## Measurements and checks
 
 The launcher still reads the two-number .stats file. A sibling .media file contains per-session counts and timing counters, updated once per second and removed on exit. ACK turnaround uses the host clock from first chunk selection through receipt. The decode mean and maximum queue times use viewer-local intervals. Audio trim and starvation are in milliseconds. No clock synchronization or display scanout timing is inferred.

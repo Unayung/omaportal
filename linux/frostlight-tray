@@ -114,6 +114,7 @@ class Tray:
         self.message = ""
         self.clear_timer = None
         self.machines = None
+        self.autostart = None
         self.revision = 0
         self.rows = {}
         self.actions = {}
@@ -189,8 +190,10 @@ class Tray:
 
     def received(self, output):
         self.polling = False
+        autostart = None
         try:
-            machines = json.loads(output)["machines"]
+            status = json.loads(output)
+            machines, autostart = status["machines"], status.get("autostart")
             if not isinstance(machines, list) or not all(
                 all(isinstance(m[k], str) for k in ("id", "host", "state"))
                 and isinstance(m.get("reason", ""), str)
@@ -199,15 +202,15 @@ class Tray:
                 raise ValueError
         except (ValueError, TypeError, KeyError):
             machines = None
-        if self.machines != machines:
-            self.machines = machines
+        if (self.machines, self.autostart) != (machines, autostart):
+            self.machines, self.autostart = machines, autostart
             self.refresh()
 
     def refresh(self, emit=True):
         rows = {0: {"children-display": V("s", "submenu")}}
         actions = {}
 
-        def add(key, label=None, action=None):
+        def add(key, label=None, action=None, checked=None):
             # Never recycle an old menu ID for a different machine or action.
             i = self.ids.setdefault(key, len(self.ids) + 1)
             if label is None:
@@ -215,6 +218,8 @@ class Tray:
                 return
             enabled = action is not None and (action == OPEN or not self.busy)
             rows[i] = {"label": V("s", label.replace("_", "__")), "enabled": V("b", enabled)}
+            if checked is not None:
+                rows[i] |= {"toggle-type": V("s", "checkmark"), "toggle-state": V("i", checked)}
             if enabled:
                 actions[i] = action
 
@@ -235,6 +240,10 @@ class Tray:
         if self.message:
             lines.append(self.message)
             add("message", self.message)
+        if self.autostart is not None and shutil.which("systemctl"):
+            add("second divider")
+            add("autostart", "Start at login",
+                ("manager", "autostart", "off" if self.autostart else "on"), bool(self.autostart))
 
         state = next((s for s in ("offline", "connecting", "connected") if s in states), "idle")
         if self.machines is None:
@@ -261,7 +270,7 @@ class Tray:
             command(args, self.opened, timeout=None, detached=True)
         elif action and not self.busy:
             self.busy = action
-            self.message = "Reconnecting…"
+            self.message = "Reconnecting…" if "reconnect" in action else ""
             self.refresh()
             command([CLI, *action], self.finished, timeout=20)
 
@@ -270,8 +279,9 @@ class Tray:
             self.report("Could not open Frostlight")
 
     def finished(self, output):
+        failed = "Reconnect failed" if "reconnect" in self.busy else "Could not change that"
         self.busy = None
-        self.report("Reconnect failed" if output is None else "")
+        self.report(failed if output is None else "")
         self.poll()
 
     def report(self, message):

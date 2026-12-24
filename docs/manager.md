@@ -16,6 +16,7 @@ frostlight manager status --json
 frostlight manager reconnect --machine 0123456789abcdef
 frostlight manager reconnect
 frostlight manager stop
+frostlight manager autostart on
 FROSTLIGHT_MANAGER=0 frostlight launcher
 ```
 
@@ -38,6 +39,14 @@ apply the change.
 An established viewer can reconnect directly. The next request can
 start the service again. Set `FROSTLIGHT_MANAGER=0` to bypass it for a launch.
 This leaves any existing manager running.
+
+## Start at login
+
+`frostlight manager autostart on` starts the manager with your graphical session
+from the next login, and `autostart off` undoes that. It enables the installed
+systemd user service, so it needs a desktop that starts
+`graphical-session.target`. A manager that starts this way connects the default
+Mac right away. Others still connect on first use.
 
 ## Console state
 
@@ -68,6 +77,11 @@ the manager never sign in or lock the Mac.
   loss, sign-in check completion or changes to the machine invalidate its
   cache. The manager stores no previews, media,
   inputs, clipboard contents or credentials.
+- For [notifications](install.md#mac-notifications-on-linux), the manager starts
+  one helper, `frostlight-notifications`, once a Mac is connected. The helper
+  has its own SSH channel to each Mac over the managed connection. It writes no
+  notification to disk or to a log. With an older host, it asks again after an
+  hour or when the Mac reconnects.
 - The local socket is `$XDG_RUNTIME_DIR/frostlight/manager.sock`. Both peers
   check the Linux UID. Machine requests must match the saved ID and host.
   The manager accepts no arbitrary SSH commands. A binary outside

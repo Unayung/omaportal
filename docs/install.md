@@ -256,6 +256,34 @@ Mac, choose **Open on the Mac instead** at the top of the mirror.
 To undo this, choose another default browser on the Mac under **System Settings
 → Desktop & Dock**.
 
+## Mac notifications on Linux
+
+While this computer is connected to a Mac, what pops up there pops up here, too:
+a new mail, a message, a finished download. A click opens the app here, or
+brings its window to the front. If the Mac still shows the notification, that
+very message opens in it. macOS hides most of them after a few seconds.
+
+Only apps that you opened or pinned here count. **Settings → Mac notifications**
+in the launcher changes that to all apps, or turns them off for this Mac.
+
+Frostlight connects to a Mac when you first use it. For notifications from the
+start, choose **Start at login** in the [tray](tray.md) or run `frostlight
+manager autostart on`. That connects your default Mac whenever you log in.
+
+macOS has no official way to read notifications. Frostlight gets them off the
+screen with its Accessibility permission, so an update of macOS can break this.
+Also, what the Mac doesn't show can't come here:
+
+- Its display must be awake and unlocked.
+- **Do Not Disturb** and every other Focus hold notifications back.
+- macOS may hold them back while its screen is shared, and a mirror can count
+  as that. To get them anyway, turn on **System Settings → Notifications → Allow
+  notifications when mirroring or sharing the display** on the Mac.
+- The app needs a style other than **None** in the same place.
+
+On Linux, they need the same Python packages as the [tray](tray.md) and a
+desktop that shows notifications.
+
 ## Upgrade, roll back or uninstall
 
 `frostlight update` upgrades [both ends](#update). To roll back, check out the

@@ -53,6 +53,15 @@ only one window remains. If all matches disappear, GPUI offers Ctrl+R to
 refresh or Esc for Apps. SDL reports that the windows closed and exits.
 Neither backend reopens the app on a `CHOOSE` request.
 
+A click on a [Mac notification](../../docs/install.md#mac-notifications-on-linux)
+runs `frostlight remote BUNDLE --raise`. That brings the newest viewer of the
+app to the front, or else that of the Mac's desktop. Viewers listen for it on
+`$XDG_RUNTIME_DIR/frostlight/w<pid>`. If there is none, the app opens with the
+window that is in front on the Mac. The click's activation token goes along, but
+your desktop decides whether a window may take the focus. Hyprland needs
+`misc:focus_on_activate` for that, which Omarchy sets, and sway
+`focus_on_window_activation focus`. Otherwise they mark the window as urgent.
+
 ## Controls and desktop integration
 
 - **Smooth scrolling** accumulates fractional wheel motion on each axis so

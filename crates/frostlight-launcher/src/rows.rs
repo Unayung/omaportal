@@ -1,4 +1,5 @@
 use super::{Palette, RemoteWindow, Settings, Tab};
+use crate::settings::Notifications;
 
 #[derive(Clone, Copy)]
 pub(super) enum RowAction {
@@ -297,6 +298,22 @@ fn settings_rows(settings: &Settings) -> Vec<Row> {
             "Share text, images and files on copy, paste or drop. Off in view-only mode.",
             |s| s.clipboard = !s.clipboard,
         ),
+        setting(
+            "Mac notifications",
+            match settings.notifications {
+                Notifications::Used => "Apps used here",
+                Notifications::All => "All apps",
+                Notifications::Off => "Off",
+            },
+            "Show here what the Mac shows, while Frostlight is connected. A click opens the app.",
+            |s| {
+                s.notifications = match s.notifications {
+                    Notifications::Used => Notifications::All,
+                    Notifications::All => Notifications::Off,
+                    Notifications::Off => Notifications::Used,
+                }
+            },
+        ),
     ]
 }
 
@@ -316,6 +333,7 @@ fn settings_actions_follow_the_row() {
     assert!(settings.omarchy_shortcuts && settings.capture_shortcuts);
     assert!(!settings.smart_shortcuts && !settings.input_method);
     assert!(!settings.resize && !settings.previews && !settings.clipboard);
+    assert_eq!(settings.notifications, Notifications::All);
 }
 
 #[test]

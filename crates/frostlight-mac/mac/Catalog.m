@@ -6,7 +6,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-static bool shareable(NSString *name, NSString *bundle) {
+bool shareable(NSString *name, NSString *bundle) {
     if (!bundle.length || [bundle isEqualToString:@"com.bgub.beam"])
         return false;
     NSString *identity = [NSString stringWithFormat:@"%@ %@", name, bundle];
@@ -66,6 +66,43 @@ static NSDictionary<NSString *, NSURL *> *installedApps(void) {
         }
     }
     return apps;
+}
+
+// Apple's own apps have a name in every language.
+static NSString *translatedName(NSURL *app) {
+    if (![app.path hasPrefix:@"/System/"])
+        return nil;
+    NSString *path = [app.path stringByAppendingPathComponent:@"Contents/Resources/InfoPlist.loctable"];
+    NSDictionary *table = [NSDictionary dictionaryWithContentsOfFile:path];
+    NSString *language = [NSBundle preferredLocalizationsFromArray:table.allKeys ?: @[]
+                                                    forPreferences:NSLocale.preferredLanguages]
+                             .firstObject;
+    NSDictionary *texts = table[language ?: @""];
+    return texts[@"CFBundleDisplayName"] ?: texts[@"CFBundleName"];
+}
+
+NSDictionary<NSString *, NSString *> *appNames(bool installed) {
+    NSMutableDictionary *names = [NSMutableDictionary dictionary];
+    if (installed)
+        [installedApps()
+            enumerateKeysAndObjectsUsingBlock:^(NSString *bid, NSURL *url, BOOL *stop __unused) {
+                names[url.lastPathComponent.stringByDeletingPathExtension] = bid;
+                NSString *name = translatedName(url);
+                if (name.length)
+                    names[name] = bid;
+            }];
+    for (NSRunningApplication *app in NSWorkspace.sharedWorkspace.runningApplications) {
+        if (!app.bundleIdentifier.length)
+            continue;
+        bool regular = app.activationPolicy == NSApplicationActivationPolicyRegular;
+        for (NSString *name in @[
+                 app.bundleURL.lastPathComponent.stringByDeletingPathExtension ?: @"",
+                 app.localizedName ?: @""
+             ])
+            if (name.length && (regular || !names[name]))
+                names[name] = app.bundleIdentifier;
+    }
+    return names;
 }
 
 static NSData *readSmallFile(NSString *path) {
@@ -372,18 +409,28 @@ void frostlightWindow(CGWindowID wid, int pid, int rate, bool allowed) {
 }
 
 // Resolve and capture in the same signed process. Open the app at most once.
-static void resolveMirror(NSString *bid, int rate, bool allowed, int attempt) {
+// ScreenCaptureKit lists windows in no particular order.
+static SCWindow *inFront(NSArray<SCWindow *> *windows) {
+    NSArray *order = CFBridgingRelease(CGWindowListCopyWindowInfo(
+        kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+    for (NSDictionary *info in order)
+        for (SCWindow *w in windows)
+            if ([info[(__bridge NSString *)kCGWindowNumber] isEqual:@(w.windowID)])
+                return w;
+    return windows.firstObject;
+}
+
+static void resolveMirror(NSString *bid, int rate, bool allowed, bool front, int attempt) {
     withWindows(^(SCShareableContent *content) {
-        SCWindow *target = nil;
-        for (SCWindow *w in content.windows) {
-            if (![w.owningApplication.bundleIdentifier isEqual:bid] || !eligible(w, false))
-                continue;
-            if (target) {
-                sendPacket([@"CHOOSE\n" dataUsingEncoding:NSUTF8StringEncoding]);
-                frostlightExit(0);
-            }
-            target = w;
+        NSMutableArray<SCWindow *> *windows = [NSMutableArray array];
+        for (SCWindow *w in content.windows)
+            if ([w.owningApplication.bundleIdentifier isEqual:bid] && eligible(w, false))
+                [windows addObject:w];
+        if (windows.count > 1 && !front) {
+            sendPacket([@"CHOOSE\n" dataUsingEncoding:NSUTF8StringEncoding]);
+            frostlightExit(0);
         }
+        SCWindow *target = inFront(windows);
         if (target) {
             NSString *row = [@"TARGET\t" stringByAppendingString:windowRow(target)];
             sendPacket([row dataUsingEncoding:NSUTF8StringEncoding]);
@@ -392,22 +439,22 @@ static void resolveMirror(NSString *bid, int rate, bool allowed, int attempt) {
             openBundle(bid, ^(NSString *error) {
                 if (error)
                     fail(error);
-                resolveMirror(bid, rate, allowed, 1);
+                resolveMirror(bid, rate, allowed, front, 1);
             });
         } else if (attempt >= 40) {
             fail(@"App opened without a shareable window. Try Desktop.");
         } else {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 125 * NSEC_PER_MSEC),
                            dispatch_get_main_queue(), ^{
-                               resolveMirror(bid, rate, allowed, attempt + 1);
+                               resolveMirror(bid, rate, allowed, front, attempt + 1);
                            });
         }
     });
 }
 
-void frostlightMirror(const char *bundle, int rate, bool allowed) {
+void frostlightMirror(const char *bundle, int rate, bool allowed, bool front) {
     runApplication(^{
-        resolveMirror([NSString stringWithUTF8String:bundle], rate, allowed, 0);
+        resolveMirror([NSString stringWithUTF8String:bundle], rate, allowed, front, 0);
     });
 }
 

@@ -274,6 +274,14 @@ impl Output {
             self.immediate(data);
             return;
         }
+        // Notifications have a connection of their own, so they can wait.
+        if data.starts_with(b"NOTIFICATIONS ") || data.starts_with(b"{") {
+            let mut socket = WIRE.get().unwrap();
+            if socket.write_all(data).is_err() {
+                let _ = socket.shutdown(Shutdown::Both);
+            }
+            return;
+        }
         if let Some(rest) = data.strip_prefix(b"ERROR ") {
             let text = String::from_utf8_lossy(rest);
             let code = if text.contains("Wake and unlock") {

@@ -1,4 +1,5 @@
 //! User-scoped control socket. The listener never waits for the Mac.
+mod notifications;
 mod resident;
 #[cfg(test)]
 mod tests;
@@ -6,7 +7,7 @@ mod tests;
 use crate::{
     clock::boottime as now,
     connection::client::{self, Request},
-    settings::{Machine, Machines},
+    settings::{self, Machine, Machines},
 };
 use anyhow::{Context, Result, bail, ensure};
 use resident::{Link, Op};
@@ -27,6 +28,8 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
+
+const SERVICE: &str = "frostlight-manager.service";
 
 static STOP: AtomicBool = AtomicBool::new(false);
 extern "C" fn terminate(_: libc::c_int) {
@@ -175,6 +178,24 @@ impl Manager {
         Ok(())
     }
 
+    /// Nobody has opened anything yet, but the default Mac may have news.
+    fn begin(&mut self, dir: &Path) -> Result<()> {
+        self.refresh()?;
+        if let Some(Machine { id, host, .. }) = self.saved.by_id(&self.saved.default).cloned() {
+            self.link(&id, &host, dir)?;
+        }
+        Ok(())
+    }
+
+    /// The Macs whose notifications are wanted here.
+    fn sources(&self) -> Vec<serde_json::Value> {
+        let source = |m: &Machine| {
+            let link = self.links.get(&m.id)?;
+            notifications::source(m, link.socket().as_deref())
+        };
+        self.saved.machines.iter().filter_map(source).collect()
+    }
+
     fn summary(&self, socket: UnixStream) {
         let machines: Vec<_> = self
             .saved
@@ -193,7 +214,7 @@ impl Manager {
                 row
             })
             .collect();
-        let json = serde_json::json!({"machines": machines});
+        let json = serde_json::json!({ "machines": machines, "autostart": starts_at_login() });
         reply(socket, b'+', json.to_string().as_bytes());
     }
 
@@ -247,6 +268,25 @@ impl Drop for Endpoint {
     }
 }
 
+/// Where systemd keeps what `systemctl enable` decided.
+fn starts_at_login() -> bool {
+    settings::config_home()
+        .join("systemd/user/graphical-session.target.wants")
+        .join(SERVICE)
+        .symlink_metadata()
+        .is_ok()
+}
+
+fn autostart(on: bool) -> Result<()> {
+    let verb = if on { "enable" } else { "disable" };
+    let done = Command::new("systemctl")
+        .args(["--user", "--quiet", verb, SERVICE])
+        .status()
+        .context("Starting at login needs systemd")?;
+    ensure!(done.success(), "Could not {verb} {SERVICE}");
+    Ok(())
+}
+
 fn tray() -> Option<Process> {
     if env::var_os("WAYLAND_DISPLAY").is_none() && env::var_os("DISPLAY").is_none() {
         return None;
@@ -259,7 +299,7 @@ fn tray() -> Option<Process> {
     Process::spawn(&mut tray).ok()
 }
 
-fn setup_dir(dir: &Path) -> Result<()> {
+pub(crate) fn setup_dir(dir: &Path) -> Result<()> {
     if let Err(e) = fs::DirBuilder::new().mode(0o700).create(dir)
         && e.kind() != io::ErrorKind::AlreadyExists
     {
@@ -307,13 +347,19 @@ fn serve() -> Result<()> {
     let _endpoint = Endpoint(path);
     listener.set_nonblocking(true)?;
     let mut tray = tray();
+    let mut notifications = notifications::Helper::default();
+    let shows_them = crate::sibling("frostlight-notifications");
     let mut manager = Manager::default();
+    if starts_at_login() {
+        let _ = manager.begin(&dir);
+    }
     let mut refresh = Duration::ZERO;
     let mut pending: Vec<Pending> = vec![];
     let mut fds = Vec::with_capacity(33);
     while !STOP.load(Ordering::Relaxed) {
         if now() >= refresh {
             let _ = manager.refresh();
+            notifications.update(&shows_them, manager.sources());
             refresh = now() + Duration::from_secs(1);
             if let Some(child) = &mut tray
                 && !matches!(child.0.try_wait(), Ok(None))
@@ -364,12 +410,14 @@ pub fn run() -> Result<()> {
         ["serve"] => return serve(),
         ["status", "--json"] | ["status"] => ("summary", ""),
         ["stop"] => ("stop", ""),
+        ["autostart", "on"] => return autostart(true),
+        ["autostart", "off"] => return autostart(false),
         ["reconnect"] => ("reconnect", ""),
         ["reconnect", "--machine", id] if !id.is_empty() && *id != "id:" => {
             ("reconnect", id.strip_prefix("id:").unwrap_or(id))
         }
         _ => bail!(
-            "Usage: frostlight manager serve | status --json | reconnect [--machine ID] | stop"
+            "Usage: frostlight manager serve | status --json | reconnect [--machine ID] | autostart on|off | stop"
         ),
     };
     if op == "reconnect" {

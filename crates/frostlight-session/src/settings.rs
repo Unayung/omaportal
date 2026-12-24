@@ -34,8 +34,12 @@ pub fn cache() -> PathBuf {
     xdg_home("XDG_CACHE_HOME", ".cache")
 }
 
+pub fn config_home() -> PathBuf {
+    xdg_home("XDG_CONFIG_HOME", ".config")
+}
+
 pub fn config() -> PathBuf {
-    xdg_home("XDG_CONFIG_HOME", ".config").join("frostlight/settings.json")
+    config_home().join("frostlight/settings.json")
 }
 
 /// Who handles a shortcut typed into an app mirror.
@@ -44,6 +48,17 @@ pub fn config() -> PathBuf {
 pub enum ShortcutOwner {
     Mac,
     Linux,
+}
+
+/// Which notifications of a Mac appear here too.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Notifications {
+    /// Those of apps that were opened or pinned here.
+    #[default]
+    Used,
+    All,
+    Off,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
@@ -66,6 +81,7 @@ pub struct Settings {
     pub view_only: bool,
     pub previews: bool,
     pub clipboard: bool,
+    pub notifications: Notifications,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unlock_command: Option<Vec<String>>,
 }
@@ -89,6 +105,7 @@ impl Default for Settings {
             view_only: false,
             previews: true,
             clipboard: true,
+            notifications: Notifications::default(),
             unlock_command: None,
         }
     }

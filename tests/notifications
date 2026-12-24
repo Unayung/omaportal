@@ -1,0 +1,256 @@
+#!/usr/bin/env bash
+# A private bus with a stand-in for the desktop's notification server, and for
+# the Macs. Nothing appears on the real desktop.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+root=$(mktemp -d)
+trap 'rm -rf "$root"' EXIT
+export HOME="$root" XDG_RUNTIME_DIR="$root" XDG_DATA_HOME="$root/data dir"
+unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET DBUS_SESSION_BUS_ADDRESS INVOCATION_ID XDG_ACTIVATION_TOKEN
+# A lost connection comes back sooner than in reality.
+sed 's/^SOON, LATER, MUCH_LATER = .*/SOON, LATER, MUCH_LATER = 1, 300, 3600/' \
+    linux/frostlight-notifications > "$root/frostlight-notifications"
+grep -q '^SOON, LATER, MUCH_LATER = 1,' "$root/frostlight-notifications"
+cat > "$root/frostlight" <<'SH'
+#!/usr/bin/env bash
+echo "$* ${XDG_ACTIVATION_TOKEN:--}" >> "$HOME/opened"
+SH
+# Instead of ssh. The test is at the other end of the socket.
+cat > "$root/mac" <<'PY'
+#!/usr/bin/env python3
+import os, socket, sys, threading
+mac = socket.socket(socket.AF_UNIX)
+mac.connect(sys.argv[1])
+def up():
+    while data := os.read(0, 4096):
+        mac.sendall(data)
+    os._exit(0)
+threading.Thread(target=up, daemon=True).start()
+while data := mac.recv(4096):
+    os.write(1, data)
+PY
+chmod +x "$root"/{frostlight,frostlight-notifications,mac}
+cd "$root"
+
+# Without a session bus, there is nothing to do.
+if ./frostlight-notifications < /dev/null 2> error; then exit 1; fi
+grep -q 'session bus' error
+
+dbus-run-session -- python3 - <<'PY'
+from gi.repository import Gio, GLib
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import time
+
+ID = "0123456789abcdef"
+NAME = "org.freedesktop.Notifications"
+PATH = "/org/freedesktop/Notifications"
+root = Path.cwd()
+v = GLib.Variant
+bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+capabilities = ["actions", "body", "body-markup"]
+shown = []
+context = GLib.MainContext.default()
+
+
+def wait(check, seconds=5):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        while context.pending():
+            context.iteration(False)
+        if check():
+            return
+        time.sleep(.01)
+    raise AssertionError((check.__code__.co_firstlineno, shown))
+
+
+def quiet(seconds=.3):
+    before = len(shown), opened()
+    try:
+        wait(lambda: False, seconds)
+    except AssertionError:
+        pass
+    assert before == (len(shown), opened()), (shown, opened())
+
+
+def call(_bus, sender, path, interface, method, params, invocation):
+    if method == "GetCapabilities":
+        invocation.return_value(v("(as)", (capabilities,)))
+        return
+    note = params.unpack()
+    number = note[1] or 100 + len(shown)
+    shown.append((number, note))
+    invocation.return_value(v("(u)", (number,)))
+
+
+info = Gio.DBusNodeInfo.new_for_xml(f"""<node><interface name="{NAME}">
+<method name="GetCapabilities"><arg direction="out" type="as"/></method>
+<method name="Notify"><arg direction="in" type="s"/><arg direction="in" type="u"/>
+<arg direction="in" type="s"/><arg direction="in" type="s"/><arg direction="in" type="s"/>
+<arg direction="in" type="as"/><arg direction="in" type="a{{sv}}"/><arg direction="in" type="i"/>
+<arg direction="out" type="u"/></method></interface></node>""")
+bus.register_object(PATH, info.interfaces[0], call, None, None)
+
+
+def serve():
+    return Gio.bus_own_name_on_connection(bus, NAME, Gio.BusNameOwnerFlags.NONE, None, None)
+
+
+def click(number, token=None):
+    if token:
+        bus.emit_signal(None, PATH, NAME, "ActivationToken", v("(us)", (number, token)))
+    bus.emit_signal(None, PATH, NAME, "ActionInvoked", v("(us)", (number, "default")))
+
+
+def opened():
+    log = Path("opened")
+    return log.read_text().splitlines() if log.exists() else []
+
+
+class Line:
+    """One connection of the helper to a Mac."""
+
+    def __init__(self, listener):
+        listener.settimeout(5)
+        self.socket = listener.accept()[0]
+        self.socket.settimeout(5)
+
+    def say(self, *lines):
+        for line in lines:
+            text = line if isinstance(line, str) else json.dumps(line, ensure_ascii=False)
+            self.socket.sendall(text.encode() + b"\n")
+
+    def heard(self):
+        return self.socket.recv(4096).decode()
+
+
+def note(n, app, title, text="", name="Spark"):
+    return dict(n=n, app=app, name=name, title=title, text=text)
+
+
+listener = socket.socket(socket.AF_UNIX)
+listener.bind("one.sock")
+listener.listen()
+other = socket.socket(socket.AF_UNIX)
+other.bind("two.sock")
+other.listen()
+data = Path(os.environ["XDG_DATA_HOME"])
+(data / "applications").mkdir(parents=True)
+icon = data / "ice con.png"
+icon.write_bytes(b"\x89PNG")
+entry = f"frostlight-mirror-{ID}-org.example.Mail"
+(data / f"applications/{entry}.desktop").write_text(
+    f"[Desktop Entry]\nType=Application\nName=Mail (studio)\nIcon={icon}\n")
+
+server = serve()
+helper = subprocess.Popen(["./frostlight-notifications"], stdin=subprocess.PIPE,
+                          env=os.environ | dict(XDG_ACTIVATION_TOKEN="used"))
+
+
+def tell(*rows):
+    helper.stdin.write(json.dumps(rows).encode() + b"\n")
+    helper.stdin.flush()
+
+
+def mac(command, all=False, id=ID):
+    return dict(id=id, host="studio", all=all, command=command and [str(root / "mac"), command])
+
+
+tell(mac("one.sock"))
+line = Line(listener)
+line.say("Welcome!", "NOTIFICATIONS 1", note(1, "org.example.Unused", "Not here"),
+         note(2, "org.example.Mail", "王小明 & Co.", "Let's <b>meet</b>\nat 3"), "{broken", note(3, "", "?"))
+wait(lambda: shown)
+number, first = shown[0]
+assert first == ("Spark", 0, "", "王小明 & Co.", "Let's &lt;b&gt;meet&lt;/b&gt;\nat 3", ["default", "Open"],
+                 {"desktop-entry": entry, "image-path": icon.as_uri()}, -1), first
+quiet()
+line.say(note(2, "org.example.Mail", "", "Changed"))
+wait(lambda: len(shown) == 2)
+assert shown[1][0] == number and shown[1][1][1] == number
+assert shown[1][1][3:5] == ("Spark", "Changed")
+
+# The Mac opens what was clicked, and the app comes to the front here.
+click(number, "token")
+opens = f"remote org.example.Mail --machine id:{ID} --raise"
+wait(lambda: opened() == [f"{opens} token"])
+assert line.heard() == "OPEN 2\n"
+click(number)
+wait(lambda: opened()[1:] == [f"{opens} -"])
+assert line.heard() == "OPEN 2\n"
+click(number + 1000)
+quiet()
+
+# Now those of all apps, over the same connection.
+tell(mac("one.sock", all=True))
+quiet(.2)
+line.say(note(4, "org.example.Unused", "Now it is"), note(5, "", "From somewhere", name="Unknown"),
+         note(6, "../../evil", "No such app"))
+wait(lambda: len(shown) == 5)
+assert shown[2][1][3:7] == ("Now it is", "", ["default", "Open"], {})
+assert shown[3][1][0] == "Unknown" and not shown[3][1][5]
+assert not shown[4][1][5]
+bus.emit_signal(None, PATH, NAME, "NotificationClosed", v("(uu)", (shown[2][0], 2)))
+click(shown[2][0])
+quiet()
+
+# What came earlier can still be clicked when the Mac is out of reach. Its
+# numbers mean nothing to the next connection.
+tell(mac(None))
+assert line.heard() == ""
+click(number)
+wait(lambda: opened()[2:] == [f"{opens} -"])
+tell(mac("two.sock"))
+line = Line(other)
+line.say("NOTIFICATIONS 1", note(2, "org.example.Mail", "Another one"))
+wait(lambda: len(shown) == 6)
+assert shown[5][1][1] == 0
+click(number)
+wait(lambda: len(opened()) == 4)
+click(shown[5][0])
+wait(lambda: len(opened()) == 5)
+assert line.heard() == "OPEN 2\n"
+
+# A connection that breaks comes back.
+line.socket.close()
+line = Line(other)
+line.say("NOTIFICATIONS 1")
+
+# Another server starts counting again. This one shows plain text.
+latest = shown[5][0]
+Gio.bus_unown_name(server)
+capabilities.remove("body-markup")
+server = serve()
+quiet()
+click(latest)
+quiet()
+line.say(note(7, "org.example.Mail", "A < B", "C < D"))
+wait(lambda: len(shown) == 7)
+assert shown[6][1][3:5] == ("A < B", "C < D")
+
+# An older Frostlight on another Mac doesn't get asked again and again.
+older = mac("one.sock", id="f" * 16)
+tell(mac("two.sock"), older)
+old = Line(listener)
+old.say("ERROR Unsupported request")
+old.socket.close()
+
+# There never is more than one connection to a Mac, and none without need.
+tell(mac("one.sock"), older)
+assert line.heard() == ""
+line = Line(listener)
+line.say("NOTIFICATIONS 1")
+listener.settimeout(2.5)
+try:
+    listener.accept()
+    raise AssertionError("connected again")
+except TimeoutError:
+    pass
+tell()
+assert line.heard() == ""
+helper.stdin.close()
+assert helper.wait(5) == 0
+PY

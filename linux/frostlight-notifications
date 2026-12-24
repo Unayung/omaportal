@@ -1,0 +1,271 @@
+#!/usr/bin/env python3
+"""Shows the notifications of connected Macs. The connection manager runs it.
+
+Every line on stdin lists the Macs, each with the command that brings its
+notifications as lines of JSON. A click tells that command, and opens the app
+here.
+"""
+
+from collections import OrderedDict
+from html import escape
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+
+try:
+    from gi.repository import Gio, GLib
+except (ImportError, ValueError):
+    raise SystemExit("Mac notifications need PyGObject")
+
+V = GLib.Variant
+NAME = "org.freedesktop.Notifications"
+PATH = "/org/freedesktop/Notifications"
+GREETING = "NOTIFICATIONS 1"
+BUNDLE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,178}")
+LONGEST = 64 * 1024  # bytes in a line
+KEPT = 200  # notifications that can still be clicked
+ALIVE = 30  # The Mac hangs up after 100 quiet seconds.
+SOON, LATER, MUCH_LATER = 5, 300, 3600
+
+
+def applications():
+    data = Path(os.getenv("XDG_DATA_HOME", ""))
+    return (data if data.is_absolute() else Path.home() / ".local/share") / "applications"
+
+
+def in_thread(work):
+    threading.Thread(target=work, daemon=True).start()
+
+
+def listen(pipe, callback, process=None):
+    """Calls back with each line, and with None at the end."""
+    def run():
+        for line in iter(lambda: pipe.readline(LONGEST), b""):
+            GLib.idle_add(callback, line)
+        if process:
+            process.wait()
+        GLib.idle_add(callback, None)
+
+    in_thread(run)
+
+
+def open_app(machine, bundle, token):
+    program = str(Path(__file__).absolute().with_name("frostlight"))
+    args = [program, "remote", bundle, "--machine", f"id:{machine}", "--raise"]
+    # A viewer must outlive both this process group and the manager's service.
+    if os.getenv("INVOCATION_ID") and shutil.which("systemd-run"):
+        args = ["systemd-run", "--user", "--scope", "--quiet", "--", *args]
+    env = dict(os.environ)
+    env.pop("XDG_ACTIVATION_TOKEN", None)
+    if token:
+        env["XDG_ACTIVATION_TOKEN"] = token
+    in_thread(lambda: subprocess.run(args, env=env, stdin=subprocess.DEVNULL,
+                                     stdout=subprocess.DEVNULL, start_new_session=True))
+
+
+class Server:
+    """What shows notifications on this desktop."""
+
+    def __init__(self, bus):
+        self.bus = bus
+        self.shown = OrderedDict()  # by its numbers: what a click does
+        self.tokens = {}
+        self.markup = None
+        bus.signal_subscribe(NAME, NAME, None, PATH, None, Gio.DBusSignalFlags.NONE, self.signal)
+        Gio.bus_watch_name_on_connection(bus, NAME, Gio.BusNameWatcherFlags.NONE, None, self.vanished)
+
+    def call(self, method, params, reply):
+        return self.bus.call_sync(NAME, PATH, NAME, method, params, GLib.VariantType(reply),
+                                  Gio.DBusCallFlags.NONE, 3000, None).unpack()[0]
+
+    def vanished(self, *_):
+        # The next one starts counting from the beginning.
+        self.shown.clear()
+        self.tokens.clear()
+        self.markup = None
+
+    def show(self, replaces, app, title, text, hints, clicked):
+        """Its number, or 0 if nothing shows notifications."""
+        try:
+            if self.markup is None:
+                self.markup = "body-markup" in self.call("GetCapabilities", None, "(as)")
+            body = escape(text, quote=False) if self.markup else text
+            actions = ["default", "Open"] if clicked else []
+            number = self.call("Notify", V("(susssasa{sv}i)", (
+                app, replaces if replaces in self.shown else 0, "", title, body, actions, hints, -1)), "(u)")
+        except GLib.Error as error:
+            print(f"Could not show a notification: {error.message}", file=sys.stderr)
+            return 0
+        self.shown[number] = clicked
+        self.shown.move_to_end(number)
+        while len(self.shown) > KEPT:
+            self.shown.popitem(last=False)
+        return number
+
+    def signal(self, bus, sender, path, interface, name, params):
+        number, *more = params.unpack()
+        if number not in self.shown:
+            return
+        if name == "ActivationToken":
+            self.tokens[number] = more[0]
+        elif name == "ActionInvoked":
+            clicked = self.shown[number]
+            if clicked and more[0] == "default":
+                clicked(self.tokens.pop(number, None))
+        elif name == "NotificationClosed":
+            del self.shown[number]
+            self.tokens.pop(number, None)
+
+
+class Mac:
+    """Its connections come and go. What they brought can still be clicked."""
+
+    def __init__(self, server):
+        self.server = server
+        self.command = None
+        self.process = None
+        self.timer = None
+
+    def update(self, row):
+        self.id, self.host, self.all = row["id"], row["host"], row["all"]
+        if row["command"] != self.command:
+            self.command = row["command"]
+            self.delay = SOON
+            self.hang_up()
+            self.connect()
+
+    def connect(self):
+        self.timer = None
+        if self.command:
+            self.greeted = False
+            self.numbers = {}  # the Mac's to the server's
+            self.since = time.monotonic()
+            process = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            self.process = process
+            listen(process.stdout, lambda line: self.received(process, line), process)
+
+    def hang_up(self):
+        if self.process:
+            self.process.kill()
+            self.process = None
+        if self.timer:
+            GLib.source_remove(self.timer)
+            self.timer = None
+
+    def send(self, line):
+        try:
+            os.write(self.process.stdin.fileno(), line.encode() + b"\n")
+        except OSError:
+            pass  # It is about to end.
+
+    def keep_alive(self):
+        if self.process and self.greeted:
+            self.send("PING")
+        elif self.process and time.monotonic() - self.since > ALIVE:
+            self.process.kill()
+
+    def received(self, process, line):
+        if process is not self.process:
+            return
+        if line is None:
+            self.ended()
+            return
+        text = line.decode("utf-8", "replace").rstrip("\n")
+        if self.greeted:
+            try:
+                self.show(process, json.loads(text))
+            except (ValueError, TypeError, KeyError) as error:
+                print(f"{self.host}: Invalid notification: {error}", file=sys.stderr)
+        elif text == GREETING:
+            self.greeted = True
+        else:
+            print(f"{self.host}: No notifications: {text}", file=sys.stderr)
+
+    def ended(self):
+        self.process = None
+        if not self.greeted:
+            # An older Frostlight, or one without permission.
+            self.delay = MUCH_LATER
+        elif time.monotonic() - self.since > LATER:
+            self.delay = SOON
+        self.timer = GLib.timeout_add_seconds(self.delay, self.connect)
+        self.delay = min(self.delay * 2, LATER)
+
+    def known(self, bundle):
+        """The app's entry on this desktop and its icon, if it was opened from here."""
+        for name in (f"beam-mac-{self.id}-{bundle}", f"frostlight-mirror-{self.id}-{bundle}"):
+            entry = GLib.KeyFile()
+            try:
+                entry.load_from_file(str(applications() / f"{name}.desktop"), GLib.KeyFileFlags.NONE)
+                return name, entry.get_string("Desktop Entry", "Icon")
+            except GLib.Error:
+                continue
+        return None, None
+
+    def show(self, process, note):
+        number, bundle = int(note["n"]), str(note["app"])
+        if not BUNDLE.fullmatch(bundle):
+            bundle = ""
+        entry, icon = self.known(bundle) if bundle else (None, None)
+        if not (entry or self.all):
+            return
+        hints = {}
+        if entry:
+            hints["desktop-entry"] = V("s", entry)
+        if icon and Path(icon).is_file():
+            hints["image-path"] = V("s", Path(icon).as_uri())
+
+        def clicked(token):
+            if process is self.process:
+                self.send(f"OPEN {number}")
+            open_app(self.id, bundle, token)
+
+        name = str(note["name"])
+        shown = self.server.show(self.numbers.get(number, 0), name, str(note["title"]) or name,
+                                 str(note["text"]), hints, clicked if bundle else None)
+        self.numbers = {n: s for n, s in self.numbers.items() if s in self.server.shown}
+        self.numbers[number] = shown
+
+
+def main():
+    if not os.getenv("DBUS_SESSION_BUS_ADDRESS"):
+        runtime = Path(os.getenv("XDG_RUNTIME_DIR", ""))
+        if not runtime.is_absolute() or not (runtime / "bus").is_socket():
+            raise SystemExit("Mac notifications need a session bus")
+    loop = GLib.MainLoop()
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+    bus.set_exit_on_close(False)
+    bus.connect("closed", lambda *_: loop.quit())
+    server = Server(bus)
+    macs = {}
+
+    def told(line):
+        if line is None:
+            loop.quit()
+            return
+        rows = json.loads(line)
+        for gone in macs.keys() - {row["id"] for row in rows}:
+            macs.pop(gone).hang_up()
+        for row in rows:
+            macs.setdefault(row["id"], Mac(server)).update(row)
+
+    def keep_alive():
+        for mac in macs.values():
+            mac.keep_alive()
+        return True
+
+    listen(sys.stdin.buffer, told)
+    GLib.timeout_add_seconds(ALIVE, keep_alive)
+    loop.run()
+    for mac in macs.values():
+        mac.hang_up()
+
+
+if __name__ == "__main__":
+    main()

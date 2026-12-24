@@ -8,7 +8,7 @@ export HOME="$root" XDG_RUNTIME_DIR="$root" XDG_CONFIG_HOME="$root/config" XDG_D
 unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET HYPRLAND_INSTANCE_SIGNATURE FROSTLIGHT_DEV_DIR DBUS_SESSION_BUS_ADDRESS
 cp install-linux "$root/"
 mkdir "$root/linux" "$root/packaging"
-cp linux/frostlight.desktop linux/frostlight-tray linux/frostlight-saved linux/frostlight-password linux/frostlight-setup linux/frostlight-manager.service "$root/linux/"
+cp linux/frostlight.desktop linux/frostlight-{tray,notifications,saved,password,setup,manager.service} "$root/linux/"
 cp packaging/doctor "$root/packaging/"
 cd "$root"
 cat > frostlight <<'EOF'
@@ -18,6 +18,7 @@ echo "${0##*/} $*" >> "$HOME/events"
 case "$*" in
     'manager status --json') cat "$HOME/status" ;;
     'manager reconnect --machine 0123456789abcdef') exit 0 ;;
+    'manager autostart on') exit 0 ;;
     'manager stop') echo "test error" >&2; exit 19 ;;
     '') exit 0 ;;
     *) exit 42 ;;
@@ -133,8 +134,8 @@ other = dict(host="studio", id="fedcba9876543210", state="offline")
 asleep = other | dict(reason="studio doesn’t answer", hint="It may be asleep.")
 
 
-def status(*rows):
-    Path("status").write_text(json.dumps(dict(machines=rows)))
+def status(*rows, **more):
+    Path("status").write_text(json.dumps(dict(machines=rows, **more)))
     call(menu, "AboutToShow", "i", (0,))
 
 
@@ -191,6 +192,18 @@ try:
     status()
     wait(lambda: "No Macs configured" in labels())
     click(reconnect)  # A delayed event on a stale menu must not trigger a different action.
+    assert "Start at login" not in labels()  # an earlier manager
+    status(mini, autostart=False)
+    wait(lambda: "Start at login" in labels())
+    login = labels()["Start at login"]
+    assert call(menu, "GetProperty", "is", (login, "toggle-type")) == ("checkmark",)
+    assert call(menu, "GetProperty", "is", (login, "toggle-state")) == (0,)
+    click(login)
+    wait(lambda: "manager autostart on" in events.read_text() and "Could not change that" not in labels())
+    status(mini, autostart=True)
+    wait(lambda: call(menu, "GetProperty", "is", (login, "toggle-state")) == (1,))
+    click(login)
+    wait(lambda: "manager autostart off" in events.read_text() and "Could not change that" in labels())
     Path("status").write_text("broken")
     call(menu, "AboutToShow", "i", (0,))
     wait(lambda: "Manager unavailable" in labels())
@@ -200,7 +213,7 @@ finally:
 wait(lambda: not owns_name())
 
 # A minimal session without systemd-run, even with an inherited INVOCATION_ID.
-Path("status").write_text(json.dumps(dict(machines=[mini])))
+Path("status").write_text(json.dumps(dict(machines=[mini], autostart=False)))
 registered.clear()
 tools = Path("tools").absolute()
 tools.mkdir()
@@ -212,7 +225,7 @@ try:
     wait(lambda: registered and "mac-mini · Connected" in labels())
     click(labels()["Open Frostlight"])
     wait(lambda: events.read_text().count("frostlight-launcher") == 3)
-    assert events.read_text().count("scope") == 2
+    assert events.read_text().count("scope") == 2 and "Start at login" not in labels()
 finally:
     parent.communicate(input=b"exit\n", timeout=3)
 wait(lambda: not owns_name())
