@@ -110,6 +110,9 @@ change it.
 | Add another Mac or test its connection | **Machines** in the launcher |
 | Target a saved Mac explicitly | `frostlight --machine studio list` |
 
+Copy and paste work both ways, with shortcuts, the right-click menu or an
+app's own buttons. Pasting gives whatever you copied last on either computer.
+
 Audio can include other windows of the same app, or the whole system in
 desktop mode. Use `--mute` to start silently. **Settings → Clipboard and files**
 controls transfers. Use `--no-clipboard` for a single session. File drops

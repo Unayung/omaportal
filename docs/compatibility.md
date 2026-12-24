@@ -55,6 +55,11 @@ See [how to reproduce the checks](../CONTRIBUTING.md#linux).
 - **Services.** Ordinary streams can use direct SSH without a systemd user
   manager. The [tray](tray.md) needs a session bus and compatible panel.
   Clipboard and file integrations require [additional tools](install.md).
+- **Clipboard.** Pasting into a Mac app keeps the formatting of something
+  copied on that Mac, and the Mac's right-click menu can paste from Linux, if
+  the compositor has the `wlr-data-control` protocol. Hyprland, Sway and
+  Plasma do. On GNOME use **Super+V** or **Ctrl+V**. Files always need the
+  shortcut. Copying from a Mac's menu needs a host with the `offer` ability.
 - **Login.** Unlock the Mac locally or opt in to remote unlock via
   `frostlight unlock` (clean-room Apple Screen Sharing over SSH).
 

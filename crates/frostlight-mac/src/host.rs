@@ -42,9 +42,12 @@ unsafe extern "C" {
         audio: bool,
         allowed: bool,
     );
+    fn watchClipboard();
     fn beginCopy(drag: bool);
     fn exportDrag();
     fn importClipboard(data: *const u8, len: usize) -> bool;
+    fn offerClipboard(kinds: u32);
+    fn provideClipboard(data: *const u8, len: usize);
     fn postInput(screen: u32, kind: u8, a: i32, b: i32, c: i32, m: i32) -> bool;
     fn acknowledgeFrame(ack_us: u64, decode_us: u64, queued_us: u64, bytes: u32);
     fn muteAudio(mute: bool);
@@ -319,19 +322,21 @@ extern "C" fn frostlightRead(screen: u32, allowed: bool) {
                     out.record(crate::protocol::wire::NAK, &[]);
                 }
             }
+            Action::Give(data) => unsafe { provideClipboard(data.as_ptr(), data.len()) },
             Action::Command(cmd) => match cmd {
-                Command::Clipboard if allowed => clipboard = true,
+                Command::Clipboard if allowed => {
+                    clipboard = true;
+                    unsafe { watchClipboard() };
+                }
+                Command::Offer(kinds) if clipboard && allowed => unsafe {
+                    offerClipboard(kinds as u32)
+                },
                 Command::DragOut if clipboard && input.buttons[0] && allowed => unsafe {
                     exportDrag()
                 },
-                Command::Key(8 | 7, true, false, crate::protocol::COMMAND)
-                    if clipboard && allowed =>
-                {
-                    unsafe { beginCopy(false) };
-                    input.apply(cmd, emit);
-                }
-                Command::Button(0, true, _, _) if clipboard && allowed => {
-                    unsafe { beginCopy(true) };
+                // Menus and buttons copy when the mouse is released.
+                Command::Key(_, true, ..) | Command::Button(..) if clipboard && allowed => {
+                    unsafe { beginCopy(matches!(cmd, Command::Button(0, true, ..))) };
                     input.apply(cmd, emit);
                 }
                 Command::Focus if allowed => unsafe { focusWindow() },

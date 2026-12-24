@@ -35,6 +35,10 @@ pub fn error() -> anyhow::Error {
         unsafe { CStr::from_ptr(SDL_GetError()) }.to_string_lossy()
     )
 }
+pub fn on_wayland() -> bool {
+    let driver = unsafe { SDL_GetCurrentVideoDriver() };
+    !driver.is_null() && unsafe { CStr::from_ptr(driver) } == c"wayland"
+}
 pub fn wake() {
     unsafe {
         let mut e: SDL_Event = std::mem::zeroed();

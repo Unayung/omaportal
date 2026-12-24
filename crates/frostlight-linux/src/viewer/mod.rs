@@ -12,6 +12,7 @@ mod options;
 mod outbound;
 mod overlay;
 mod picker;
+mod selection;
 mod shortcuts;
 mod stream;
 
@@ -21,12 +22,14 @@ use controls::{Controls, Offline};
 use display::{Display, Sdl};
 use options::{Options, Target};
 use overlay::Action;
+use selection::Selection;
 use std::{
     env,
     io::BufReader,
     net::Shutdown,
     os::{fd::OwnedFd, unix::net::UnixStream},
     process::{self, Stdio},
+    sync::Arc,
     thread,
     time::{Duration, Instant},
 };
@@ -60,12 +63,14 @@ pub fn run() -> Result<()> {
         Sdl::app_id(&o.target.app_id(&o.machine));
     }
     let sdl = Sdl::init(o.bench)?;
+    let mut clipboard = Clipboard::default();
     let mut display = None;
     let mut retries = 0;
     let mut unlocked = false;
     loop {
         let started = Instant::now();
-        let result = session(&o.request(|| sdl.primary())?, &mut o, &mut display);
+        let request = o.request(|| sdl.primary())?;
+        let result = session(&request, &mut o, &mut display, &mut clipboard);
         let Err(ref error) = result else {
             return result;
         };
@@ -210,12 +215,28 @@ fn connect_stream(request: &str, o: &Options, reconnect: bool) -> Result<(UnixSt
     }
 }
 
-fn session(request: &str, o: &mut Options, display: &mut Option<Display>) -> Result<()> {
+// What was copied in a mirror outlives it.
+#[derive(Default)]
+struct Clipboard(Option<Arc<Selection>>);
+impl Drop for Clipboard {
+    fn drop(&mut self) {
+        if let Some(selection) = &self.0 {
+            selection.hand_over();
+        }
+    }
+}
+
+fn session(
+    request: &str,
+    o: &mut Options,
+    display: &mut Option<Display>,
+    clipboard: &mut Clipboard,
+) -> Result<()> {
     let synthetic = request.starts_with("pattern ")
         && env::var("FROSTLIGHT_PATTERN_AUDIO").as_deref() == Ok("1")
         && env::var("SDL_AUDIO_DRIVER").as_deref() == Ok("dummy");
     let (socket, ssh) = connect_stream(request, o, display.is_some())?;
-    let result = view(&socket, o, display, synthetic);
+    let result = view(&socket, o, display, clipboard, synthetic);
     let _ = socket.shutdown(Shutdown::Both);
     reap(ssh)?;
     result
@@ -224,6 +245,7 @@ fn view(
     socket: &UnixStream,
     o: &mut Options,
     slot: &mut Option<Display>,
+    clipboard: &mut Clipboard,
     synthetic: bool,
 ) -> Result<()> {
     let started = Tick::now();
@@ -267,7 +289,11 @@ fn view(
     if !allowed && !o.bench && !settings.view_only {
         eprintln!("View only. Enable Accessibility for frostlight.")
     }
-    let tx = Sender::start(socket, o.transfers(allowed))?;
+    let transfers = o.transfers(allowed);
+    if transfers && clipboard.0.is_none() && display::on_wayland() {
+        clipboard.0 = Selection::open(&o.machine.id);
+    }
+    let tx = Sender::start(socket, transfers, clipboard.0.clone())?;
     let display = match slot {
         Some(d) => {
             d.resize(size)?;

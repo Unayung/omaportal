@@ -34,9 +34,38 @@ impl Size {
     }
 }
 
+// What Command::Offer says is on the Linux clipboard.
+pub const TEXT: i32 = 1;
+pub const IMAGE: i32 = 2;
+/// A password. Clipboard managers must not record it.
+pub const CONCEALED: i32 = 4;
+
+/// What a host can do beyond FROST2 itself. Older hosts don't say.
+pub const ABILITIES: &str = concat!(env!("CARGO_PKG_VERSION"), " offer");
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Abilities {
+    pub version: String,
+    /// Takes Command::Offer and concealed text.
+    pub offer: bool,
+}
+impl Abilities {
+    pub fn parse(text: &str) -> Self {
+        let mut words = text.split_ascii_whitespace();
+        let version = words.next().unwrap_or_default().to_owned();
+        let has = |word| words.clone().any(|w| w == word);
+        Self {
+            version,
+            offer: has("offer"),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
     Clipboard,
+    /// Only for a host with that ability. Others end the session.
+    Offer(i32),
     DragOut,
     Focus,
     Group,
@@ -54,6 +83,7 @@ impl fmt::Display for Command {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
             Clipboard => write!(f, "C"),
+            Offer(kinds) => write!(f, "O {kinds}"),
             DragOut => write!(f, "D"),
             Focus => write!(f, "F"),
             Group => write!(f, "G"),
@@ -81,6 +111,11 @@ impl std::str::FromStr for Command {
         };
         let cmd = match kind {
             Some("C") => Clipboard,
+            Some("O") => {
+                let kinds = number()?;
+                ensure!(kinds & (TEXT | IMAGE) != 0 && kinds & !(TEXT | IMAGE | CONCEALED) == 0);
+                Offer(kinds)
+            }
             Some("D") => DragOut,
             Some("F") => Focus,
             Some("G") => Group,
@@ -146,9 +181,17 @@ mod tests {
         assert_eq!(Size(10, 4096).fit(), None);
     }
     #[test]
+    fn abilities() {
+        let able = Abilities::parse(ABILITIES);
+        assert!(able.offer && able.version == env!("CARGO_PKG_VERSION"));
+        assert_eq!(Abilities::parse(""), Abilities::default());
+        assert!(!Abilities::parse("9.1.0 something-new").offer);
+    }
+    #[test]
     fn commands() {
         for cmd in [
             Clipboard,
+            Offer(TEXT | CONCEALED),
             DragOut,
             Focus,
             Group,
@@ -167,6 +210,9 @@ mod tests {
             "K 128 1 0 0",
             "B -1 0 0 0",
             "M 65536 0 0 0",
+            "O 0",
+            "O 4",
+            "O 9",
             "P -1",
             "P 0",
             "P 67108865",

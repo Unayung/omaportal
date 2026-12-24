@@ -1,4 +1,5 @@
 // Wayland owns clipboard negotiation. Never inspect it until a paste gesture.
+use super::selection::Selection;
 use crate::protocol::MAX_TRANSFER;
 use anyhow::{Context, Result, bail, ensure};
 use std::{
@@ -32,36 +33,38 @@ fn paste(args: &[&str]) -> Result<Vec<u8>> {
     );
     Ok(bytes)
 }
-pub fn local() -> Result<Vec<u8>> {
-    let formats = String::from_utf8(paste(&["--list-types"])?)?;
-    for (mime, kind) in [
+/// The richest format we can transfer, and the kind of packet it becomes.
+pub fn best(offered: impl Fn(&str) -> bool) -> Option<(&'static str, u8)> {
+    [
         ("text/uri-list", b'F'),
         ("image/png", b'I'),
         ("text/plain;charset=utf-8", b'T'),
         ("text/plain", b'T'),
         ("UTF8_STRING", b'T'),
-    ] {
-        if !formats.lines().any(|m| m == mime) {
-            continue;
-        }
-        let data = paste(&["-n", "-t", mime])?;
-        if kind == b'F' {
-            let paths = std::str::from_utf8(&data)?
-                .lines()
-                .filter(|s| !s.is_empty() && !s.starts_with('#'))
-                .map(|s| {
-                    Url::parse(s)?
-                        .to_file_path()
-                        .map_err(|_| anyhow::anyhow!("Only local files are supported"))
-                })
-                .collect::<Result<Vec<_>>>()?;
-            return files(&paths);
-        }
-        let mut packet = vec![kind];
-        packet.extend(data);
-        return Ok(packet);
+    ]
+    .into_iter()
+    .find(|(mime, _)| offered(mime))
+}
+pub fn local() -> Result<Vec<u8>> {
+    let formats = String::from_utf8(paste(&["--list-types"])?)?;
+    let (mime, kind) = best(|mime| formats.lines().any(|m| m == mime))
+        .context("Copy text, a PNG image or regular files first")?;
+    let data = paste(&["-n", "-t", mime])?;
+    if kind == b'F' {
+        let paths = std::str::from_utf8(&data)?
+            .lines()
+            .filter(|s| !s.is_empty() && !s.starts_with('#'))
+            .map(|s| {
+                Url::parse(s)?
+                    .to_file_path()
+                    .map_err(|_| anyhow::anyhow!("Only local files are supported"))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        return files(&paths);
     }
-    bail!("Copy text, a PNG image or regular files first")
+    let mut packet = vec![kind];
+    packet.extend(data);
+    Ok(packet)
 }
 pub fn files(paths: &[PathBuf]) -> Result<Vec<u8>> {
     ensure!((1..=64).contains(&paths.len()), "Select 1–64 files");
@@ -98,6 +101,14 @@ pub fn files(paths: &[PathBuf]) -> Result<Vec<u8>> {
     }
     Ok(bytes)
 }
+// wl-copy offers these for any kind of text.
+const TEXT: [&str; 5] = [
+    "text/plain;charset=utf-8",
+    "text/plain",
+    "UTF8_STRING",
+    "STRING",
+    "TEXT",
+];
 // Clipboard managers may keep URIs after the viewer exits. Give delayed
 // readers an hour, sweep on the next file transfer and cap the entire spool.
 const RETENTION: std::time::Duration = std::time::Duration::from_secs(3600);
@@ -205,26 +216,8 @@ fn extract(mut data: &[u8], runtime: &Path) -> Result<Staged> {
         uris: uris.into_bytes(),
     })
 }
-pub fn publish(packet: Vec<u8>, drag: bool) -> Result<()> {
-    let (&kind, data) = packet.split_first().context("Missing clipboard type")?;
-    let mut staged = None;
-    let uris;
-    let (mime, data) = match kind {
-        b'T' if !drag => {
-            std::str::from_utf8(data)?;
-            ("text/plain;charset=utf-8", data)
-        }
-        b'I' if !drag && data.starts_with(b"\x89PNG\r\n\x1a\n") => ("image/png", data),
-        b'F' => {
-            let root =
-                PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").context("No runtime directory")?);
-            let batch = extract(data, &root)?;
-            staged = Some(batch.dir);
-            uris = batch.uris;
-            ("text/uri-list", uris.as_slice())
-        }
-        _ => bail!("Invalid clipboard data"),
-    };
+/// wl-copy stays behind to serve the data after this process exits.
+pub fn copy(mime: &str, data: &[u8]) -> Result<()> {
     let mut copy = Command::new("timeout")
         .args(["-k", "1", "5", "wl-copy"])
         .args(["--type", mime])
@@ -234,6 +227,32 @@ pub fn publish(packet: Vec<u8>, drag: bool) -> Result<()> {
     let status = copy.wait()?;
     written?;
     ensure!(status.success(), "Wayland refused clipboard data");
+    Ok(())
+}
+pub fn publish(packet: Vec<u8>, drag: bool, selection: Option<&Selection>) -> Result<()> {
+    let (&kind, data) = packet.split_first().context("Missing clipboard type")?;
+    let mut staged = None;
+    let uris;
+    let (formats, data): (&[&str], _) = match kind {
+        b'T' if !drag => {
+            std::str::from_utf8(data)?;
+            (&TEXT, data)
+        }
+        b'I' if !drag && data.starts_with(b"\x89PNG\r\n\x1a\n") => (&["image/png"], data),
+        b'F' => {
+            let root =
+                PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").context("No runtime directory")?);
+            let batch = extract(data, &root)?;
+            staged = Some(batch.dir);
+            uris = batch.uris;
+            (&["text/uri-list"], uris.as_slice())
+        }
+        _ => bail!("Invalid clipboard data"),
+    };
+    match selection {
+        Some(selection) => selection.publish(formats, data)?,
+        None => copy(formats[0], data)?,
+    }
     if let Some(dir) = staged {
         let _ = dir.keep();
     }
@@ -343,13 +362,13 @@ fn clipboard_formats() -> Result<()> {
         b"I\x89PNG\r\n\x1a\n".to_vec(),
         files(&[path])?,
     ] {
-        publish(packet.clone(), false)?;
+        publish(packet.clone(), false, None)?;
         assert_eq!(local()?, packet);
     }
     fs::remove_file("wl-paste")?;
     fs::remove_file("wl-copy")?;
     assert!(local().is_err());
-    assert!(publish(b"Ttest".to_vec(), false).is_err());
+    assert!(publish(b"Ttest".to_vec(), false, None).is_err());
     notify("Synthetic failure");
     Ok(())
 }

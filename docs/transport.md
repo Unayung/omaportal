@@ -29,7 +29,7 @@ All integers are unsigned big endian. A 44-byte header precedes each payload.
 | 36 | 4 | Chunk offset |
 | 40 | 4 | Age in the writer queue when this chunk was selected, in microseconds |
 
-VID2 carries one Annex B access unit up to 32,000,000 bytes. AUD2 carries one Opus packet up to 1,275 bytes. Its timestamp is the first sample's presentation time, with any offset within a capture buffer computed at 48 kHz. Each media type has an independent sequence starting at one. CUR2 carries remote bounds, cursor size, hotspot and RGBA pixels at twice the logical resolution. CLP2 and DRG2 carry typed clipboard or drag payloads up to 64 MiB. PNG2 echoes the ping ID. NAK2 and END2 are empty. ERR2 carries a typed terminal error. Unknown lowercase extensions are skippable in a single chunk. Other unknown types fail closed.
+VID2 carries one Annex B access unit up to 32,000,000 bytes. AUD2 carries one Opus packet up to 1,275 bytes. Its timestamp is the first sample's presentation time, with any offset within a capture buffer computed at 48 kHz. Each media type has an independent sequence starting at one. CUR2 carries remote bounds, cursor size, hotspot and RGBA pixels at twice the logical resolution. CLP2 and DRG2 carry typed clipboard or drag payloads up to 64 MiB. PNG2 echoes the ping ID. NAK2 and END2 are empty. ERR2 carries a typed terminal error. cap2 follows the greeting with the host's version and abilities as text. kpt2 says that the Mac's clipboard changed without sending its content, with one byte set to 1 if that was too large. ask2 asks for the clipboard that O offered. Unknown lowercase extensions are skippable in a single chunk. Other unknown types fail closed.
 
 Chunks are 16 KiB except for the last. A receiver checks offsets, identity, metadata, lengths and per-kind limits before assembly. At most one video, one cursor and one bulk record can be in assembly concurrently. The host uses a 64,000,000-byte media budget and a separate single bulk transfer. Audio, pongs and rejection notices have priority. A waiting bulk chunk gets a turn after eight non-bulk chunks unless higher priority traffic is pending. Ordinary writes use a dedicated thread with a two-second socket write timeout. Short startup and terminal messages use one nonblocking send. A terminal notice may be lost on a busy socket. Local teardown never depends on its delivery.
 
@@ -45,6 +45,9 @@ The reverse side uses newline-delimited commands with a 512-byte line bound. Onl
 | `X id total offset length` | Bounded paste chunk followed by length bytes. One assembly per worker. |
 | `CANCEL id` | Discard incomplete paste. |
 | `COMMIT id geometry` | Require full assembly, matching geometry, active controls and target focus before clipboard import. Recheck focus before sending paste. |
+| `GIVE id` | Answer ask2 with a full assembly. `GIVE 0` answers that there is nothing. |
+
+A host only accepts newer commands if cap2 lists them. `offer` stands for `O kinds`, the packet type P and GIVE. `O kinds` puts a promise on the Mac's clipboard: 1 for text or 2 for an image, plus 4 if it is a password. The viewer sends it before a click that may open a menu, if the newest copy was made on Linux. The content follows when an app on the Mac asks for it.
 
 A separate worker prepares one paste at a time. Later typing waits behind its barrier. ACKs, pings and releases of already held controls can proceed. Focus reset cancels pending work except for an explicit file drop when the same window already has focus again. A separate bounded worker handles publication. Already running OS clipboard helpers can finish after disconnect. Queued and completed work is scoped to the old sender and cannot be replayed into the new session.
 

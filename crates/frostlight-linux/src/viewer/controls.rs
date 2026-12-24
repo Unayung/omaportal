@@ -18,6 +18,8 @@ use std::{
 
 // Pointer travel that turns a Super+click into the desktop's window drag.
 const WINDOW_DRAG: f32 = 6.;
+// The menu bar's share of a Mac screen, in pointer units. A little generous.
+const MENU_BAR: i32 = 65_535 / 25;
 const UNLOCK_POINTER_RETRY: Duration = Duration::from_secs(1);
 const UNLOCK_POINTER_WRITE_TIMEOUT: Duration = Duration::from_millis(50);
 
@@ -542,6 +544,10 @@ impl Controls {
                 tx.paste(None)?;
             }
         } else if let Some(code) = mac_key(k.key) {
+            if k.down && k.key == SDLK_V && flags & COMMAND != 0 {
+                // Paste and match style, among others.
+                tx.offer()?;
+            }
             self.send(tx, Command::Key(code, k.down, k.repeat, flags))?;
         }
         Ok(())
@@ -678,6 +684,10 @@ impl Controls {
             }
             if !self.unlock_button(b.button, b.down, nx, ny) && self.allowed {
                 let m = self.modifiers();
+                let menu = b.button != 1 || m & CONTROL != 0;
+                if b.down && (menu || !self.bar.app && ny < MENU_BAR) {
+                    tx.offer()?;
+                }
                 tx.send(Command::Move(nx, ny, m))?;
                 tx.send(Command::Button(
                     [0, 0, 2, 1][b.button as usize],
@@ -1076,7 +1086,7 @@ mod tests {
         let mut c = Controls::new(true, &Options::default(), false);
         let (socket, mut peer) = UnixStream::pair()?;
         peer.set_read_timeout(Some(std::time::Duration::from_secs(3)))?;
-        let tx = Sender::start(&socket, false)?;
+        let tx = Sender::start(&socket, false, None)?;
         tx.presented(1);
         let mut lines = BufReader::new(&peer).lines();
         assert_eq!(lines.next().unwrap()?, "PING 1");

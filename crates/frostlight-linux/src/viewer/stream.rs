@@ -5,7 +5,7 @@ use super::{
     display,
     overlay::BlockedKind,
 };
-use crate::protocol::{LIMIT, Size, line, wire::*};
+use crate::protocol::{Abilities, LIMIT, Size, line, wire::*};
 use anyhow::{Result, bail, ensure};
 use std::{
     io::{BufRead, Read},
@@ -369,6 +369,17 @@ impl Stream {
                     }
                 }
                 NAK if tx.transfers() => tx.failed(),
+                ABLE => {
+                    let data = read_inline(r, h, 512)?;
+                    tx.able(&Abilities::parse(&String::from_utf8_lossy(&data)));
+                }
+                KEPT if tx.transfers() => {
+                    tx.kept(read_inline(r, h, 1)? == [KEPT_TOO_LARGE]);
+                }
+                WANTED if tx.transfers() => {
+                    read_inline(r, h, 1)?;
+                    tx.give()?;
+                }
                 CURSOR => {
                     if cursor.push(h, r)? {
                         let bytes = cursor.finish(h.id)?;
@@ -517,7 +528,7 @@ mod tests {
         )?;
         let (s, peer) = UnixStream::pair()?;
         peer.set_read_timeout(Some(Duration::from_secs(2)))?;
-        let tx = Sender::start(&s, false)?;
+        let tx = Sender::start(&s, false, None)?;
         let mut bytes = Vec::new();
         for (kind, payload) in [
             (*b"ext1", &[7u8][..]),

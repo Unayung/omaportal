@@ -11,6 +11,8 @@ enum { AUDIO_RATE = 48000, AUDIO_FRAMES = 960, MAX_OPUS = 1275 };
 
 enum { SHIFT = 1, CONTROL = 2, OPTION = 4, COMMAND = 8 };
 
+enum { CLIP_TEXT = 1, CLIP_IMAGE = 2, CLIP_CONCEALED = 4 };
+
 #define FROST_TAG(a, b, c, d)                                                                      \
     (((uint32_t)(uint8_t)(a) << 24) | ((uint32_t)(uint8_t)(b) << 16) |                             \
      ((uint32_t)(uint8_t)(c) << 8) | (uint32_t)(uint8_t)(d))
@@ -21,4 +23,6 @@ enum {
     RECORD_NAK = FROST_TAG('N', 'A', 'K', '2'),
     RECORD_BLOCKED = FROST_TAG('b', 'l', 'k', '2'),
     RECORD_CHILD_WINDOW = FROST_TAG('w', 'i', 'n', '2'),
+    RECORD_KEPT = FROST_TAG('k', 'p', 't', '2'),
+    RECORD_WANTED = FROST_TAG('a', 's', 'k', '2'),
 };

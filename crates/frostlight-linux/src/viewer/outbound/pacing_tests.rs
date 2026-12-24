@@ -30,7 +30,7 @@ fn refocus_releases_controls_mid_drop_without_restarting_upload() -> Result<()> 
     let (socket, peer) = UnixStream::pair()?;
     peer.set_read_timeout(Some(Duration::from_secs(3)))?;
     let mut reader = BufReader::new(peer);
-    let tx = Sender::with_prepare(&socket, true, |_| Ok(vec![7; CHUNK + 1]))?;
+    let tx = Sender::with_prepare(&socket, true, None, |_| Ok(vec![7; CHUNK + 1]))?;
     let mut text = String::new();
     for expected in ["PING 1", "I 0 C"] {
         line(&mut reader, &mut text)?;
@@ -62,7 +62,7 @@ fn wake_during_pacing_and_cancel_before_typing() -> Result<()> {
     let (socket, peer) = UnixStream::pair()?;
     peer.set_read_timeout(Some(Duration::from_secs(3)))?;
     let mut reader = BufReader::new(peer);
-    let tx = Sender::with_prepare(&socket, true, |_| Ok(vec![7; 2 * CHUNK]))?;
+    let tx = Sender::with_prepare(&socket, true, None, |_| Ok(vec![7; 2 * CHUNK]))?;
     let mut text = String::new();
     line(&mut reader, &mut text)?;
     assert_eq!(text, "PING 1");
@@ -108,7 +108,7 @@ fn upload(paced: bool) -> Result<u128> {
     let (socket, peer) = UnixStream::pair()?;
     peer.set_read_timeout(Some(Duration::from_secs(4)))?;
     let mut reader = BufReader::new(peer);
-    let tx = Sender::with_prepare(&socket, true, |_| Ok(vec![42; SIZE]))?;
+    let tx = Sender::with_prepare(&socket, true, None, |_| Ok(vec![42; SIZE]))?;
     let mut text = String::new();
     if !paced {
         tx.state.queue.lock().unwrap().pace.gap = Duration::ZERO;

@@ -1,6 +1,6 @@
 // One worker per stream. No queue lock is held while writing to SSH's bridge.
 use super::WIRE;
-use crate::protocol::{MAX_TRANSFER, wire::*};
+use crate::protocol::{ABILITIES, MAX_TRANSFER, wire::*};
 use std::{
     collections::VecDeque,
     io::{self, Write},
@@ -62,7 +62,7 @@ impl Queue {
             .iter()
             .enumerate()
             .min_by_key(|(_, p)| match p.h.kind {
-                AUDIO | PONG | NAK | BLOCKED | CHILD_WINDOW => 0,
+                AUDIO | PONG | NAK | BLOCKED | CHILD_WINDOW | KEPT | WANTED => 0,
                 CLIP | DRAG if self.media_chunks >= 8 => 1,
                 CLIP | DRAG => 3,
                 _ => 2,
@@ -267,6 +267,7 @@ impl Output {
                 format!("{CAPS} {} 0\n", String::from_utf8_lossy(rest).trim()).as_bytes(),
             );
             self.started.store(true, Ordering::Release);
+            self.record(ABLE, ABILITIES.as_bytes());
             return;
         }
         if data.starts_with(b"TARGET\t") || data == b"CHOOSE\n" {

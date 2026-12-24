@@ -40,9 +40,17 @@ bool inputFocused(void);
 void focusWindow(void);
 void admitBlockedWindow(void);
 void closeWindow(void);
+// Clipboard sharing starts with watchClipboard. Call beginCopy before every
+// press and click, so a change that follows counts as the viewer's copy.
+void watchClipboard(void);
 void beginCopy(bool drag);
 void exportDrag(void);
 bool importClipboard(const uint8_t *data, size_t length);
+// Promise the Linux clipboard to Mac apps. When one asks, the AppKit thread
+// sends a RECORD_WANTED and waits a few seconds for provideClipboard, so the
+// reader must never wait for AppKit in turn. Length zero means there is none.
+void offerClipboard(uint32_t kinds);
+void provideClipboard(const uint8_t *data, size_t length);
 bool postInput(uint32_t screen, uint8_t kind, int32_t a, int32_t b, int32_t c, int32_t modifiers);
 // FROST2 pairs a validated FIFO ACK with the
 // host's first-chunk send time and complete encoded access unit size.

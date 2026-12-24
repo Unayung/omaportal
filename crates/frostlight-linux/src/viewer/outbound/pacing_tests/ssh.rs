@@ -39,7 +39,7 @@ fn measure(socket: &UnixStream, paced: bool) -> Result<()> {
     let mut text = String::new();
     line(&mut reader, &mut text)?;
     ensure!(text == "ready");
-    let tx = Sender::with_prepare(socket, true, |_| Ok(vec![42; SIZE]))?;
+    let tx = Sender::with_prepare(socket, true, None, |_| Ok(vec![42; SIZE]))?;
     if !paced {
         tx.state.queue.lock().unwrap().pace.gap = Duration::ZERO;
     }

@@ -1,5 +1,10 @@
-use super::clipboard;
-use crate::protocol::{Command, MAX_TRANSFER, wire::CHUNK};
+use super::{
+    clipboard,
+    selection::{Newest, Selection},
+};
+use crate::protocol::{
+    Abilities, COMMAND, Command, IMAGE, MAX_TRANSFER, CONCEALED, TEXT, wire::CHUNK,
+};
 use anyhow::{Result, ensure};
 use std::{
     collections::VecDeque,
@@ -9,17 +14,29 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Condvar, Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{SyncSender, sync_channel},
     },
     thread,
     time::{Duration, Instant},
 };
 
+// How long the Mac may take to answer a copy shortcut.
+const COPYING: Duration = Duration::from_secs(1);
+
 type Paths = Option<Vec<PathBuf>>;
 enum Job {
     Input(Command, u64),
     Barrier(u64, u64),
+    Nothing,
+}
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Purpose {
+    #[default]
+    Paste,
+    Drop,
+    /// An app on the Mac waits for the clipboard Linux offered.
+    Give,
 }
 fn urgent(cmd: Command) -> bool {
     matches!(
@@ -33,14 +50,14 @@ fn urgent(cmd: Command) -> bool {
 
 enum Publish {
     Data(Vec<u8>, bool),
-    Failed,
+    Notice(&'static str),
 }
 #[derive(Default)]
 struct Queue {
     closed: bool,
     next: u64,
     barrier: Option<u64>,
-    file_drop: bool,
+    purpose: Purpose,
     prepared: Option<Vec<u8>>,
     normal: VecDeque<Job>,
     acks: VecDeque<(u64, u64, Instant)>,
@@ -53,6 +70,7 @@ struct State {
     ready: Condvar,
     geometry: AtomicU64,
     max_ack_wait: AtomicU64,
+    takes_offers: AtomicBool,
 }
 pub struct Sender {
     state: Arc<State>,
@@ -61,25 +79,39 @@ pub struct Sender {
 struct Transfers {
     prepare: SyncSender<(u64, Paths)>,
     publish: SyncSender<Publish>,
+    selection: Option<Arc<Selection>>,
+    // The latest change on Linux that the Mac knows about.
+    offered: AtomicU64,
+    copying: Mutex<Option<Instant>>,
 }
 impl Transfers {
     fn start(
         state: &Arc<State>,
+        selection: Option<Arc<Selection>>,
         prepare_fn: impl Fn(Paths) -> Result<Vec<u8>> + Send + 'static,
     ) -> Self {
         let (prepare, requests) = sync_channel::<(u64, Paths)>(1);
         let (publish, publications) = sync_channel(1);
         let s = state.clone();
+        let source = selection.clone();
         thread::spawn(move || {
             for (id, paths) in requests {
                 if s.queue.lock().unwrap().closed {
                     break;
                 }
-                let result = prepare_fn(paths).and_then(|bytes| {
+                let concealed = paths.is_none()
+                    && s.takes_offers.load(Ordering::Relaxed)
+                    && source.as_ref().is_some_and(|source| {
+                        matches!(source.newest().1, Newest::Linux { concealed: true, .. })
+                    });
+                let result = prepare_fn(paths).and_then(|mut bytes| {
                     ensure!(
                         (1..=MAX_TRANSFER).contains(&bytes.len()),
                         "Invalid clipboard size"
                     );
+                    if concealed && bytes[0] == b'T' {
+                        bytes[0] = b'P';
+                    }
                     Ok(bytes)
                 });
                 let mut q = s.queue.lock().unwrap();
@@ -93,9 +125,15 @@ impl Transfers {
                     Ok(bytes) => q.prepared = Some(bytes),
                     Err(e) => {
                         q.barrier = None;
+                        let give = q.purpose == Purpose::Give;
+                        if give {
+                            q.normal.push_front(Job::Nothing);
+                        }
                         drop(q);
                         s.ready.notify_one();
-                        clipboard::notify(&e.to_string());
+                        if !give {
+                            clipboard::notify(&e.to_string());
+                        }
                         continue;
                     }
                 }
@@ -103,6 +141,7 @@ impl Transfers {
             }
         });
         let s = state.clone();
+        let target = selection.clone();
         thread::spawn(move || {
             for item in publications {
                 if s.queue.lock().unwrap().closed {
@@ -110,15 +149,30 @@ impl Transfers {
                 }
                 match item {
                     Publish::Data(bytes, drag) => {
-                        if let Err(e) = clipboard::publish(bytes, drag) {
+                        if let Err(e) = clipboard::publish(bytes, drag, target.as_deref()) {
                             clipboard::notify(&e.to_string());
                         }
                     }
-                    Publish::Failed => clipboard::notify("Mac could not accept the transfer"),
+                    Publish::Notice(text) => clipboard::notify(text),
                 }
             }
         });
-        Self { prepare, publish }
+        Self {
+            prepare,
+            publish,
+            selection,
+            offered: AtomicU64::new(0),
+            copying: Mutex::default(),
+        }
+    }
+    // A paste right after a copy must not send what Linux had before it.
+    fn mac_has_newest(&self) -> bool {
+        let copying = *self.copying.lock().unwrap();
+        copying.is_some_and(|at| at.elapsed() < COPYING)
+            || self
+                .selection
+                .as_ref()
+                .is_some_and(|s| matches!(s.newest().1, Newest::Mac | Newest::Nowhere))
     }
 }
 fn stalled() -> anyhow::Error {
@@ -131,8 +185,12 @@ impl Drop for Sender {
     }
 }
 impl Sender {
-    pub fn start(socket: &UnixStream, transfers: bool) -> Result<Self> {
-        Self::with_prepare(socket, transfers, |paths| match paths {
+    pub fn start(
+        socket: &UnixStream,
+        transfers: bool,
+        selection: Option<Arc<Selection>>,
+    ) -> Result<Self> {
+        Self::with_prepare(socket, transfers, selection, |paths| match paths {
             Some(files) => clipboard::files(&files),
             None => clipboard::local(),
         })
@@ -140,11 +198,12 @@ impl Sender {
     fn with_prepare(
         socket: &UnixStream,
         transfers: bool,
+        selection: Option<Arc<Selection>>,
         prepare_fn: impl Fn(Paths) -> Result<Vec<u8>> + Send + 'static,
     ) -> Result<Self> {
         let mut wire = socket.try_clone()?;
         let state = Arc::<State>::default();
-        let transfers = transfers.then(|| Transfers::start(&state, prepare_fn));
+        let transfers = transfers.then(|| Transfers::start(&state, selection, prepare_fn));
         let s = state.clone();
         thread::spawn(move || {
             if write_loop(&s, &mut wire).is_err() {
@@ -189,16 +248,52 @@ impl Sender {
         let Some(t) = &self.transfers else {
             return Ok(());
         };
+        if !drag && let Some(selection) = &t.selection {
+            selection.kept();
+        }
         t.publish
             .try_send(Publish::Data(data, drag))
             .map_err(|_| stalled())
     }
     pub fn failed(&self) {
+        self.notice("Mac could not accept the transfer");
+    }
+    fn notice(&self, text: &'static str) {
         if let Some(t) = &self.transfers {
-            let _ = t.publish.try_send(Publish::Failed);
+            let _ = t.publish.try_send(Publish::Notice(text));
         }
     }
+    pub fn able(&self, host: &Abilities) {
+        self.state.takes_offers.store(host.offer, Ordering::Relaxed);
+    }
+    /// The Mac's clipboard changed and Linux isn't getting it.
+    pub fn kept(&self, too_large: bool) {
+        if let Some(selection) = self.transfers.as_ref().and_then(|t| t.selection.as_ref()) {
+            selection.kept();
+        }
+        if too_large {
+            self.notice("Copied on the Mac only. It is larger than 64 MiB.");
+        }
+    }
+    /// Before a menu can open on the Mac: let it paste what was last copied on
+    /// Linux. The content only leaves when something there asks for it.
+    pub fn offer(&self) -> Result<()> {
+        if let Some(t) = &self.transfers
+            && self.state.takes_offers.load(Ordering::Relaxed)
+            && let Some((change, newest)) = t.selection.as_ref().map(|s| s.newest())
+            && let Newest::Linux { kind, concealed } = newest
+            && let Some(kind @ (b'T' | b'I')) = kind
+            && t.offered.swap(change, Ordering::Relaxed) != change
+        {
+            let kind = if kind == b'T' { TEXT } else { IMAGE };
+            self.send(Command::Offer(kind | if concealed { CONCEALED } else { 0 }))?;
+        }
+        Ok(())
+    }
     pub fn send(&self, cmd: Command) -> Result<()> {
+        if let (Some(t), Command::Key(7 | 8, true, false, COMMAND)) = (&self.transfers, cmd) {
+            *t.copying.lock().unwrap() = Some(Instant::now());
+        }
         self.enqueue(cmd, false)
     }
     pub fn focus_lost(&self, restored: bool) -> Result<()> {
@@ -208,9 +303,14 @@ impl Sender {
         let g = self.state.geometry.load(Ordering::Acquire);
         let mut q = self.state.queue.lock().unwrap();
         if cmd == Command::Reset && q.barrier.is_some() {
-            // Preserve only an explicit drop back onto this window. Release
-            // held controls immediately and discard typing in either case.
-            let keep_drop = restored && q.file_drop;
+            // Preserve only an explicit drop back onto this window, and what
+            // the Mac waits for. Release held controls immediately and discard
+            // typing in either case.
+            let keep_drop = match q.purpose {
+                Purpose::Paste => false,
+                Purpose::Drop => restored,
+                Purpose::Give => true,
+            };
             if !keep_drop {
                 q.barrier = None;
                 q.prepared = None;
@@ -224,6 +324,7 @@ impl Sender {
                     before_drop = false;
                     keep_drop
                 }
+                Job::Nothing => true,
                 _ => false,
             });
         }
@@ -267,23 +368,43 @@ impl Sender {
         Ok(())
     }
     pub fn paste(&self, paths: Paths) -> Result<()> {
+        if paths.is_some() {
+            return self.transfer(paths, Purpose::Drop);
+        }
+        if self.transfers.as_ref().is_some_and(Transfers::mac_has_newest) {
+            // Its own copy still has all of its formatting.
+            for down in [true, false] {
+                self.send(Command::Key(9, down, false, COMMAND))?;
+            }
+            return Ok(());
+        }
+        self.transfer(None, Purpose::Paste)
+    }
+    pub fn give(&self) -> Result<()> {
+        self.transfer(None, Purpose::Give)
+    }
+    fn transfer(&self, paths: Paths, purpose: Purpose) -> Result<()> {
         let Some(t) = &self.transfers else {
             return Ok(());
         };
         let mut q = self.state.queue.lock().unwrap();
-        if q.barrier.is_some() {
-            self.failed();
-            return Ok(());
-        }
         if q.normal.len() >= 512 {
             return Err(stalled());
         }
+        if q.barrier.is_some() {
+            if purpose == Purpose::Give {
+                q.normal.push_front(Job::Nothing);
+                self.state.ready.notify_one();
+            } else {
+                self.failed();
+            }
+            return Ok(());
+        }
         q.next += 1;
         let id = q.next;
-        let file_drop = paths.is_some();
         t.prepare.try_send((id, paths)).map_err(|_| stalled())?;
         q.barrier = Some(id);
-        q.file_drop = file_drop;
+        q.purpose = purpose;
         q.normal.push_back(Job::Barrier(
             id,
             self.state.geometry.load(Ordering::Acquire),
@@ -340,6 +461,7 @@ enum WriteOp {
     Cancel(u64),
     Chunk,
     Commit(u64, u64),
+    Give(u64),
     Wait(Duration),
 }
 
@@ -393,10 +515,14 @@ fn next_write_op(
             let (id, geometry) = (t.id, t.geometry);
             q.barrier = None;
             *active = None;
-            return WriteOp::Commit(id, geometry);
+            return match q.purpose {
+                Purpose::Give => WriteOp::Give(id),
+                _ => WriteOp::Commit(id, geometry),
+            };
         }
         match q.normal.pop_front() {
             Some(Job::Input(cmd, g)) => return WriteOp::Input(cmd, g),
+            Some(Job::Nothing) => return WriteOp::Give(0),
             Some(Job::Barrier(id, geometry)) => {
                 if q.barrier != Some(id) {
                     continue;
@@ -457,6 +583,7 @@ fn write_loop(s: &State, w: &mut UnixStream) -> io::Result<()> {
                 t.last_write = Some(Instant::now());
             }
             WriteOp::Commit(id, geometry) => writeln!(w, "COMMIT {id} {geometry}")?,
+            WriteOp::Give(id) => writeln!(w, "GIVE {id}")?,
             WriteOp::Wait(_) => unreachable!(),
         }
     }
@@ -475,7 +602,7 @@ mod tests {
         let mut reader = BufReader::new(peer);
         let (release, ready) = sync_channel(1);
         let n = 128 * CHUNK;
-        let tx = Sender::with_prepare(&socket, true, move |_| {
+        let tx = Sender::with_prepare(&socket, true, None, move |_| {
             ready.recv_timeout(Duration::from_secs(4))?;
             Ok(vec![0x5a; n])
         })?;
@@ -551,6 +678,154 @@ mod tests {
         Ok(())
     }
 
+    struct Mac {
+        reader: BufReader<UnixStream>,
+        tx: Sender,
+        linux: Arc<Selection>,
+        pings: u64,
+    }
+    impl Mac {
+        fn new(prepare: impl Fn(Paths) -> Result<Vec<u8>> + Send + 'static) -> Result<Self> {
+            let (socket, peer) = UnixStream::pair()?;
+            peer.set_read_timeout(Some(Duration::from_secs(3)))?;
+            let linux = Selection::without_desktop();
+            let mut mac = Self {
+                reader: BufReader::new(peer),
+                tx: Sender::with_prepare(&socket, true, Some(linux.clone()), prepare)?,
+                linux,
+                pings: 0,
+            };
+            mac.tx.presented(7);
+            assert!(mac.next()?.ends_with(" C"));
+            Ok(mac)
+        }
+        /// The next command, with any upload read as "kind: text".
+        fn next(&mut self) -> Result<String> {
+            let mut text = String::new();
+            loop {
+                line(&mut self.reader, &mut text)?;
+                if text.starts_with("PING ") {
+                    self.pings += 1;
+                    self.tx.pong(self.pings);
+                } else if text.starts_with("X ") {
+                    let len = text.rsplit(' ').next().unwrap().parse()?;
+                    let mut data = vec![0; len];
+                    self.reader.read_exact(&mut data)?;
+                    return Ok(format!("X {}", String::from_utf8(data)?));
+                } else {
+                    return Ok(text);
+                }
+            }
+        }
+        fn expect(&mut self, commands: &[&str]) -> Result<()> {
+            // Anything sent by mistake shows up before this marker.
+            self.tx.send(Command::Focus)?;
+            for expected in commands.iter().chain(&["I 7 F"]) {
+                assert_eq!(self.next()?, *expected);
+            }
+            Ok(())
+        }
+    }
+    const LINUX_TEXT: Newest = Newest::Linux {
+        kind: Some(b'T'),
+        concealed: false,
+    };
+
+    #[test]
+    fn paste_gives_the_newest_copy() -> Result<()> {
+        const NATIVE: [&str; 2] = ["I 7 K 9 1 0 8", "I 7 K 9 0 0 8"];
+        let mut mac = Mac::new(|_| Ok(b"Thi".to_vec()))?;
+        // Nothing to send. The Mac may still have something.
+        mac.tx.paste(None)?;
+        mac.expect(&NATIVE)?;
+        mac.linux.changed(LINUX_TEXT);
+        mac.tx.paste(None)?;
+        mac.expect(&["X Thi", "COMMIT 1 7"])?;
+        // Copied in this mirror, in another mirror of the same Mac, or on the
+        // Mac itself. It has the original and more formats than we do.
+        mac.tx.publish(b"Tfrom the Mac".to_vec(), false)?;
+        mac.tx.paste(None)?;
+        mac.expect(&NATIVE)?;
+        mac.linux.changed(LINUX_TEXT);
+        mac.linux.changed(Newest::Mac);
+        mac.tx.paste(None)?;
+        mac.expect(&NATIVE)?;
+        mac.linux.changed(LINUX_TEXT);
+        mac.tx.kept(false);
+        mac.tx.paste(None)?;
+        mac.expect(&NATIVE)?;
+        // A file dropped on the window is always Linux's.
+        mac.tx.paste(Some(vec![]))?;
+        mac.expect(&["X Thi", "COMMIT 2 7"])?;
+        // Too quick for the Mac's answer. Its clipboard decides.
+        mac.linux.changed(LINUX_TEXT);
+        mac.tx.send(Command::Key(8, true, false, COMMAND))?;
+        mac.tx.paste(None)?;
+        mac.expect(&["I 7 K 8 1 0 8", NATIVE[0], NATIVE[1]])?;
+        // A failed copy doesn't hide the Linux clipboard for long.
+        let t = mac.tx.transfers.as_ref().unwrap();
+        *t.copying.lock().unwrap() = Instant::now().checked_sub(COPYING);
+        mac.tx.paste(None)?;
+        mac.expect(&["X Thi", "COMMIT 3 7"])
+    }
+
+    #[test]
+    fn menus_on_the_mac_can_paste_from_linux() -> Result<()> {
+        let mut mac = Mac::new(|_| Ok(b"Thi".to_vec()))?;
+        mac.linux.changed(LINUX_TEXT);
+        // Older hosts would end the session.
+        mac.tx.offer()?;
+        mac.expect(&[])?;
+        mac.tx.able(&Abilities::parse("0.3.0 offer"));
+        mac.tx.offer()?;
+        mac.tx.offer()?;
+        mac.expect(&["I 7 O 1"])?;
+        for (kind, concealed, sent) in [
+            (Some(b'T'), true, &["I 7 O 5"][..]),
+            (Some(b'I'), false, &["I 7 O 2"]),
+            (Some(b'F'), false, &[]),
+            (None, false, &[]),
+        ] {
+            mac.linux.changed(Newest::Linux { kind, concealed });
+            mac.tx.offer()?;
+            mac.expect(sent)?;
+        }
+        mac.linux.changed(Newest::Mac);
+        mac.tx.offer()?;
+        mac.expect(&[])?;
+        mac.tx.give()?;
+        mac.expect(&["X Thi", "GIVE 1"])?;
+        // Clipboard managers on the Mac must not keep a password.
+        mac.linux.changed(Newest::Linux {
+            kind: Some(b'T'),
+            concealed: true,
+        });
+        mac.tx.paste(None)?;
+        mac.expect(&["X Phi", "COMMIT 2 7"])
+    }
+
+    #[test]
+    fn an_app_never_waits_for_an_answer_in_vain() -> Result<()> {
+        let mut mac = Mac::new(|_| anyhow::bail!("empty"))?;
+        mac.tx.give()?;
+        assert_eq!(mac.next()?, "GIVE 0");
+        let (release, gate) = sync_channel(1);
+        let mut mac = Mac::new(move |_| {
+            gate.recv_timeout(Duration::from_secs(4))?;
+            Ok(b"Thi".to_vec())
+        })?;
+        mac.linux.changed(LINUX_TEXT);
+        // The menu that asked is gone by the time focus moves on.
+        mac.tx.give()?;
+        mac.tx.focus_lost(false)?;
+        assert_eq!(mac.next()?, "I 7 R 0 0 0 0");
+        // Another request can't be served meanwhile.
+        mac.tx.give()?;
+        assert_eq!(mac.next()?, "GIVE 0");
+        release.send(())?;
+        mac.expect(&["X Thi", "GIVE 1"])
+    }
+
     #[test]
     fn refocus_preserves_only_explicit_drops() -> Result<()> {
         for (file, restored) in [(true, true), (true, false), (false, true)] {
@@ -558,7 +833,7 @@ mod tests {
             peer.set_read_timeout(Some(Duration::from_secs(3)))?;
             let mut reader = BufReader::new(peer);
             let (release, gate) = sync_channel(1);
-            let tx = Sender::with_prepare(&socket, true, move |_| {
+            let tx = Sender::with_prepare(&socket, true, None, move |_| {
                 gate.recv()?;
                 Ok(vec![42])
             })?;
@@ -596,7 +871,7 @@ mod tests {
         peer.set_read_timeout(Some(Duration::from_secs(1)))?;
         let mut reader = BufReader::new(peer);
         let (_hold, gate) = sync_channel::<()>(1);
-        let tx = Sender::with_prepare(&socket, true, move |_| {
+        let tx = Sender::with_prepare(&socket, true, None, move |_| {
             let _ = gate.recv();
             Ok(vec![1])
         })?;

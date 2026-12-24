@@ -18,6 +18,8 @@ pub(super) struct Incoming {
 pub(super) enum Action {
     Command(Command),
     Paste(Vec<u8>),
+    /// What the Mac asked for. Empty if there is nothing to give.
+    Give(Vec<u8>),
     Continue,
 }
 fn number(s: &str) -> Result<u64> {
@@ -96,6 +98,8 @@ impl Incoming {
                     return Ok(Action::Paste(bytes));
                 }
             }
+            ["GIVE", "0"] if clipboard => return Ok(Action::Give(vec![])),
+            ["GIVE", id] if clipboard => return Ok(Action::Give(self.paste.finish(number(id)?)?)),
             _ => bail!("Invalid stream command"),
         }
         Ok(Action::Continue)
@@ -114,6 +118,7 @@ fn current_input(cmd: Command, g: u64, actual: u64) -> bool {
                 | Button(_, false, ..)
                 | Mute(_)
                 | Clipboard
+                | Offer(_)
                 | Resize(_)
         )
 }
@@ -125,6 +130,7 @@ fn stale_press_and_release() {
     assert!(current_input(Command::Focus, 3, 4));
     assert!(current_input(Command::Group, 3, 4));
     assert!(current_input(Command::Close, 3, 4));
+    assert!(current_input(Command::Offer(1), 3, 4));
     assert!(!current_input(Command::Move(1, 1, 0), 0, 1));
 }
 
@@ -142,12 +148,17 @@ fn paste_commit_and_cancel() -> Result<()> {
     assert!(matches!(parse(&mut input, "COMMIT 2 0")?, Action::Continue));
     parse(&mut input, "X 3 3 0 3")?;
     assert!(matches!(parse(&mut input,"COMMIT 3 1")?,Action::Paste(b) if b==b"abc"));
-    assert!(parse(&mut input, "X 4 67108865 0 16384").is_err());
+    // An app waiting for the clipboard gets it whatever the window size.
+    assert!(matches!(parse(&mut input, "GIVE 0")?, Action::Give(b) if b.is_empty()));
+    parse(&mut input, "X 4 3 0 3")?;
+    assert!(matches!(parse(&mut input, "GIVE 4")?, Action::Give(b) if b == b"abc"));
+    assert!(parse(&mut input, "GIVE 4").is_err());
+    assert!(parse(&mut input, "X 5 67108865 0 16384").is_err());
     assert!(parse(&mut input, "PING 2").is_err());
     parse(&mut input, "PING 1")?;
     assert!(parse(&mut input, "PING 1").is_err());
     assert!(parse(&mut input, "I 1 A").is_err());
-    assert!(parse(&mut input, "X 4 3 0 3 extra").is_err());
+    assert!(parse(&mut input, "X 5 3 0 3 extra").is_err());
     assert!(parse(&mut input, "P 3").is_err());
     Ok(())
 }

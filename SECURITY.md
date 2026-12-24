@@ -53,8 +53,12 @@ much more access than the window on screen suggests.
 - **Clipboard and files.** Transfers are enabled by default for interactive
   streams. Either endpoint can replace clipboard contents. A connected
   viewer trusts incoming clipboard messages without asking separately for
-  each one. Verify the selection before pasting and treat received files
-  as untrusted. Disable **Clipboard and files** or use `--no-clipboard`
+  each one. The Mac sends what is copied within two seconds of input from
+  the viewer, with a shortcut or from a menu. It announces other changes
+  without their content, and never sends what a password manager marked as
+  concealed. Linux content crosses when you paste it, or when an app on the
+  Mac reads the clipboard after you opened a menu there. Verify the
+  selection before pasting and treat received files as untrusted. Disable **Clipboard and files** or use `--no-clipboard`
   when unnecessary.
 - **Physical access.** Anyone at the Mac can see or interfere with the shared
   login session. Closing a viewer does not lock the Mac.
