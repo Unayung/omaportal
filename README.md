@@ -102,6 +102,7 @@ change it. Your Linux input method and keyboard layout
 | To do this | Use |
 | --- | --- |
 | Pick an existing window | The launcher lists them first. `omaportal pick` lists nothing else |
+| Open an app without the launcher | `omaportal app mail`, with its name or a part of it |
 | See the menu bar, system dialogs or multiple apps | `omaportal desktop` |
 | Use a command from the Mac's menu bar | **Ctrl+Shift+P**, then type its name ([more](docs/shortcuts.md#find-a-menu-command)) |
 | View without remote input, resize or clipboard | `omaportal desktop --view-only` |
@@ -111,6 +112,7 @@ change it. Your Linux input method and keyboard layout
 | Add another computer or test its connection | **Computers** in the launcher |
 | Let others open the windows of this computer | [`omaportal share`](docs/install.md#share-this-computer) |
 | Target a saved computer explicitly | `omaportal --machine studio list` |
+| See all commands and options | `omaportal --help` |
 
 Copy and paste work both ways, with shortcuts, the right-click menu or an
 app's own buttons. Pasting gives whatever you copied last on either computer.

@@ -8,6 +8,43 @@ mod viewer;
 use omaportal_proto::{protocol, quic};
 use omaportal_session::{connection, settings, trouble, versions};
 
+const USAGE: &str = "\
+Usage: omaportal [--machine HOST] [COMMAND] [OPTIONS]
+
+Opens the apps and the desktop of another computer in windows of this one.
+
+Open something:
+  launcher       find an app, a window or a desktop on any of your computers
+  app NAME       open an app, such as omaportal app mail
+  desktop        show the whole desktop, which is also what happens without a command
+  pick           choose one of the windows that are open over there
+  list           print these windows and their numbers
+  window NUMBER  open one of them
+
+Take care of your computers:
+  setup          connect another computer, step by step
+  update         bring all of them to the same version
+  share          let others open the windows of this computer
+  doctor HOST    find out why a connection doesn't work
+  unlock ensure  unlock a Mac. unlock stop locks it again
+  manager        keep the connections ready in the background
+
+Options for everything that opens:
+  --view-only          only watch
+  --mute               start without sound
+  --no-clipboard       keep both clipboards apart
+  --no-resize          leave the size of the window over there as it is
+  --sharp              show colored text as crisp as over there
+  --keyboard           show a keyboard to click on
+  --mbps N             use up to N megabits per second, 20 unless you say otherwise
+  --cursor-percent N   change the size of the pointer
+  --virtual            for a desktop: add a screen in the size of the window
+  --size WxH           for a desktop: use this size
+  --window             for a desktop: don't start in fullscreen
+
+HOST is a computer that you have saved, or anything that ssh takes. Most commands say
+more with --help after them.";
+
 fn exec_sibling(name: &str, args: &[std::ffi::OsString]) -> anyhow::Result<()> {
     use anyhow::Context;
     use std::os::unix::process::CommandExt;
@@ -65,6 +102,10 @@ fn main() -> anyhow::Result<()> {
             let mut forwarded = vec!["--machine".into(), args[1].clone()];
             forwarded.extend_from_slice(&args[3..]);
             return exec_sibling("omaportal-unlock", &forwarded);
+        }
+        _ if args.iter().any(|a| a == "-h" || a == "--help") => {
+            println!("{USAGE}");
+            return Ok(());
         }
         _ => {}
     }

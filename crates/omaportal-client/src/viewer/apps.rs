@@ -1,7 +1,8 @@
-use crate::settings::Machine;
-use anyhow::{Context, Result, ensure};
+use crate::settings::{Machine, valid};
+use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use omaportal_session::pins::{DESKTOP, Pins};
+use serde_json::Value;
 use std::io::BufRead;
 
 #[derive(Debug)]
@@ -20,6 +21,12 @@ impl Window {
         } else {
             format!("{} — {}", self.app, self.title)
         }
+    }
+    /// Whether it belongs to the app with this name or identifier.
+    pub fn of(&self, app: &str) -> bool {
+        [&self.app, &self.bundle]
+            .map(|name| name.to_lowercase())
+            .contains(&app.to_lowercase())
     }
     pub fn identity(&self, m: &Machine) -> Result<String> {
         Pins::here().introduce(m, &self.bundle, &self.app, &self.icon)
@@ -84,9 +91,75 @@ pub(super) fn windows(m: &Machine) -> Result<Vec<Window>> {
     text.lines().map(Window::parse).collect()
 }
 
+/// The identifier of an app that may not be open yet. Part of a name is enough if no
+/// other app has it.
+pub(super) fn find(catalog: &[u8], wanted: &str) -> Result<String> {
+    let catalog: Value =
+        serde_json::from_slice(catalog).context("Could not read the list of apps")?;
+    let apps = catalog["apps"].as_object();
+    let apps: Vec<_> = apps
+        .context("Could not read the list of apps")?
+        .iter()
+        .filter(|(id, _)| valid(id))
+        .map(|(id, app)| (id.as_str(), app["name"].as_str().unwrap_or(id)))
+        .collect();
+    let query = wanted.to_lowercase();
+    let same = |s: &str| s.to_lowercase() == query;
+    let part = |s: &str| s.to_lowercase().contains(&query);
+    let last = |id: &str| id.rsplit('.').next().is_some_and(part);
+    let mut found = apps.clone();
+    found.retain(|(id, name)| same(id) || same(name));
+    if found.is_empty() {
+        found = apps;
+        found.retain(|(id, name)| part(name) || last(id));
+    }
+    match *found.as_slice() {
+        [] => bail!("There is no app called {wanted}. omaportal launcher shows all of them."),
+        [(id, _)] => Ok(id.into()),
+        _ => {
+            let mut names: Vec<_> = found
+                .iter()
+                .map(|(id, name)| format!("{name} ({id})"))
+                .collect();
+            names.sort();
+            bail!("Several apps have this name: {}", names.join(", "))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn finds_apps_by_what_people_call_them() {
+        let catalog = br#"{"windows": [], "apps": {
+            "plain": {"name": "Text Editor", "running": false},
+            "com.google.Chrome": {"name": "Google Chrome", "running": true},
+            "org.gnome.TextEditor": {"name": "Notes", "running": false},
+            "com.apple.Notes": {"name": "Notes", "running": false},
+            "com.apple.mail": {"name": "Mail", "running": false},
+            "com.freron.MailMate": {"name": "MailMate", "running": false},
+            "../odd": {"name": "Odd"}
+        }}"#;
+        let find = |name| find(catalog, name).map_err(|e| e.to_string());
+        for (name, id) in [
+            ("plain", "plain"),
+            ("text editor", "plain"),
+            ("chrome", "com.google.Chrome"),
+            ("COM.GOOGLE.CHROME", "com.google.Chrome"),
+            ("google", "com.google.Chrome"),
+            // The whole name wins over a part of another one.
+            ("Mail", "com.apple.mail"),
+            ("mate", "com.freron.MailMate"),
+        ] {
+            assert_eq!(find(name).as_deref(), Ok(id), "{name}");
+        }
+        assert!(find("odd").unwrap_err().contains("no app called odd"));
+        assert_eq!(
+            find("notes").unwrap_err(),
+            "Several apps have this name: Notes (com.apple.Notes), Notes (org.gnome.TextEditor)"
+        );
+    }
     #[test]
     fn listing() {
         let w = Window::parse("55\t12\tFinder\tHome").unwrap();

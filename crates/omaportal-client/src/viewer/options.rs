@@ -201,9 +201,7 @@ impl Options {
                     settings.mbps = args.next().context("Missing bitrate")?.parse()?;
                     ensure!((1..=100).contains(&settings.mbps), "Expected 1–100 Mbps");
                 }
-                _ => bail!(
-                    "omaportal [--machine HOST] [list | pick | app NAME | window ID | desktop] [--no-resize] [--view-only] [--no-clipboard] [--main | --virtual] [--window] [--mute] [--sharp] [--keyboard] [--cursor-percent N] [--bench | --bench-pattern] [--size WxH] [--mbps N]"
-                ),
+                _ => bail!("Unknown option {arg}. omaportal --help shows all of them."),
             }
         }
         Ok((self, extra))
@@ -299,7 +297,7 @@ fn parse_resolved(
         Some("pick") => Request::Pick,
         Some("app") => Request::App(args.next().context("Expected an application name")?),
         Some("window") => Request::Window(args.next().context("Expected a window ID")?.parse()?),
-        Some(other) => bail!("Unknown command: {other}"),
+        Some(other) => bail!("Unknown command {other}. omaportal --help shows all of them."),
     };
     let (mut opts, extra) = opts.flags(args)?;
     ensure!(
@@ -328,6 +326,15 @@ fn parse_resolved(
         return Ok(Some(opts));
     }
     let windows = apps::windows(&opts.machine)?;
+    if let Request::App(name) = &request
+        && !windows.iter().any(|w| w.of(name))
+    {
+        // It isn't open yet, or this is only a part of its name.
+        let bundle = apps::find(&opts.machine.query("catalog")?, name)?;
+        opts.target = Target::Pinned(bundle);
+        opts.machine.settings.windowed = true;
+        return Ok(Some(opts));
+    }
     let Some(window) = select_window(request, extra.owner, windows, |choices| {
         picker::choose(&opts.machine.host, choices).context("Could not open the SDL window picker")
     })?
@@ -361,12 +368,7 @@ fn select_window(
             return Ok(None);
         }
         Request::App(name) => {
-            let query = name.to_lowercase();
-            windows.retain(|w| w.app.to_lowercase() == query);
-            ensure!(
-                !windows.is_empty(),
-                "No open windows for {name}. Try omaportal list."
-            );
+            windows.retain(|w| w.of(name));
         }
         Request::Window(id) => {
             windows.retain(|w| w.id == *id && owner.is_none_or(|pid| pid == w.pid));
