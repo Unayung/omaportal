@@ -11,12 +11,13 @@ use crate::{
 };
 use anyhow::{Context, Result, bail, ensure};
 use resident::{Link, Op};
+use serde_json::{Value, json};
 use std::{
     collections::{HashMap, hash_map::Entry},
     env, fs,
     io::{self, Read, Write},
     os::{
-        fd::AsRawFd,
+        fd::{AsRawFd, FromRawFd, OwnedFd},
         unix::{
             fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
             net::{UnixListener, UnixStream},
@@ -25,7 +26,7 @@ use std::{
     },
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicBool, AtomicI32, Ordering},
     time::Duration,
 };
 
@@ -34,6 +35,25 @@ const SERVICE: &str = "omaportal-manager.service";
 static STOP: AtomicBool = AtomicBool::new(false);
 extern "C" fn terminate(_: libc::c_int) {
     STOP.store(true, Ordering::Relaxed);
+    ring();
+}
+
+/// Wakes the manager when a connection has news.
+static BELL: AtomicI32 = AtomicI32::new(-1);
+fn ring() {
+    let one = 1u64;
+    // SAFETY: An eventfd takes eight bytes. Signal handlers may write, too.
+    unsafe { libc::write(BELL.load(Ordering::Relaxed), (&raw const one).cast(), 8) };
+}
+fn hang_bell() -> Result<fs::File> {
+    // SAFETY: The descriptor is new and belongs to nobody else.
+    let bell = unsafe {
+        let fd = libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK);
+        ensure!(fd >= 0, io::Error::last_os_error());
+        fs::File::from_raw_fd(fd)
+    };
+    BELL.store(bell.as_raw_fd(), Ordering::Relaxed);
+    Ok(bell)
 }
 
 // Keep the child in the foreground and own its process group, including
@@ -66,6 +86,40 @@ impl Drop for Process {
             let _ = self.0.kill();
             let _ = self.0.wait();
         }
+    }
+}
+
+/// A helper that shows what it gets told, one line of JSON at a time.
+struct Listener {
+    process: Process,
+    pipe: UnixStream,
+    told: Value,
+}
+impl Listener {
+    fn start(helper: &mut Command) -> Result<Self> {
+        let (pipe, stdin) = UnixStream::pair()?;
+        pipe.set_write_timeout(Some(Duration::from_secs(1)))?;
+        helper
+            .stdin(Stdio::from(OwnedFd::from(stdin)))
+            .stdout(Stdio::null());
+        Ok(Self {
+            process: Process::spawn(helper)?,
+            pipe,
+            told: Value::Null,
+        })
+    }
+    fn listens(&mut self) -> bool {
+        matches!(self.process.0.try_wait(), Ok(None))
+    }
+    /// Only what is new. Returns whether anybody listens.
+    fn tell(&mut self, news: Value) -> bool {
+        if self.told != news {
+            if self.pipe.write_all(format!("{news}\n").as_bytes()).is_err() {
+                return false;
+            }
+            self.told = news;
+        }
+        self.listens()
     }
 }
 
@@ -188,7 +242,7 @@ impl Manager {
     }
 
     /// The Macs whose notifications are wanted here.
-    fn sources(&self) -> Vec<serde_json::Value> {
+    fn sources(&self) -> Vec<Value> {
         let source = |m: &Machine| {
             let link = self.links.get(&m.id)?;
             notifications::source(m, link.socket().as_deref())
@@ -196,7 +250,7 @@ impl Manager {
         self.saved.machines.iter().filter_map(source).collect()
     }
 
-    fn summary(&self, socket: UnixStream) {
+    fn summary(&self) -> Value {
         let machines: Vec<_> = self
             .saved
             .machines
@@ -206,7 +260,7 @@ impl Manager {
                     Some(link) => link.state(),
                     None => ("idle", None),
                 };
-                let mut row = serde_json::json!({ "id": m.id, "host": m.host, "state": state });
+                let mut row = json!({ "id": m.id, "host": m.host, "state": state });
                 if let Some(reason) = reason {
                     row["reason"] = reason.title().into();
                     row["hint"] = reason.hint().into();
@@ -214,8 +268,7 @@ impl Manager {
                 row
             })
             .collect();
-        let json = serde_json::json!({ "machines": machines, "autostart": starts_at_login() });
-        reply(socket, b'+', json.to_string().as_bytes());
+        json!({ "machines": machines, "autostart": starts_at_login() })
     }
 
     fn handle(&mut self, socket: UnixStream, dir: &Path, request: Request) -> Result<()> {
@@ -227,7 +280,7 @@ impl Manager {
         }
         self.refresh()?;
         if op == "summary" {
-            self.summary(socket);
+            reply(socket, b'+', self.summary().to_string().as_bytes());
             return Ok(());
         }
         if op == "reconnect" {
@@ -287,16 +340,12 @@ fn autostart(on: bool) -> Result<()> {
     Ok(())
 }
 
-fn tray() -> Option<Process> {
+fn tray() -> Option<Listener> {
     if env::var_os("WAYLAND_DISPLAY").is_none() && env::var_os("DISPLAY").is_none() {
         return None;
     }
-    let exe = env::current_exe().ok()?.with_file_name("omaportal-tray");
-    let mut tray = Command::new(exe);
-    tray.stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    Process::spawn(&mut tray).ok()
+    let program = env::current_exe().ok()?.with_file_name("omaportal-tray");
+    Listener::start(Command::new(program).stderr(Stdio::null())).ok()
 }
 
 pub(crate) fn setup_dir(dir: &Path) -> Result<()> {
@@ -338,6 +387,7 @@ fn serve() -> Result<()> {
         client::socket_file(&path)?;
         fs::remove_file(&path)?;
     }
+    let mut bell = hang_bell()?;
     unsafe {
         libc::umask(0o077);
         libc::signal(libc::SIGTERM, terminate as *const () as _);
@@ -355,33 +405,36 @@ fn serve() -> Result<()> {
     }
     let mut refresh = Duration::ZERO;
     let mut pending: Vec<Pending> = vec![];
-    let mut fds = Vec::with_capacity(33);
+    let mut fds = Vec::with_capacity(34);
     while !STOP.load(Ordering::Relaxed) {
         if now() >= refresh {
             let _ = manager.refresh();
-            notifications.update(&shows_them, manager.sources());
             refresh = now() + Duration::from_secs(1);
-            if let Some(child) = &mut tray
-                && !matches!(child.0.try_wait(), Ok(None))
-            {
-                tray = None;
-            }
+        }
+        notifications.update(&shows_them, manager.sources());
+        if tray.as_mut().is_some_and(|tray| !tray.tell(manager.summary())) {
+            tray = None;
         }
         fds.clear();
-        fds.push(readable(&listener));
+        fds.extend([readable(&listener), readable(&bell)]);
         fds.extend(pending.iter().map(|p| readable(&p.socket)));
+        let next = pending.iter().map(|p| p.deadline).fold(refresh, Ord::min);
+        let patience = next.saturating_sub(now()).as_millis() as i32 + 1;
         // SAFETY: fds is contiguous and lives until poll returns.
-        if unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, 250) } < 0 {
+        if unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, patience) } < 0 {
             let err = io::Error::last_os_error();
             if err.kind() == io::ErrorKind::Interrupted {
                 continue;
             }
             return Err(err.into());
         }
+        if fds[1].revents != 0 {
+            let _ = bell.read(&mut [0; 8]);
+        }
         for i in (0..pending.len()).rev() {
             if now() >= pending[i].deadline {
                 pending.swap_remove(i);
-            } else if fds[i + 1].revents != 0 {
+            } else if fds[i + 2].revents != 0 {
                 let request = pending[i].read();
                 if matches!(request, Ok(None)) {
                     continue;

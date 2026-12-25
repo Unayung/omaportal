@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <!-- SPDX-License-Identifier: MPL-2.0 -->
+  <path d="M6.51 3.4A2.75 6 0 1 0 6.51 12.6" fill="none" stroke="#9aa5ce" stroke-width="1.5"/>
+  <path d="M5.25 5.75H13.75A.5 .5 0 0 1 14.25 6.25V9.75A.5 .5 0 0 1 13.75 10.25H5.25" fill="none" stroke="#9aa5ce" stroke-width="1.5"/>
+</svg>

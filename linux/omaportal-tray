@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Optional StatusNotifierItem owned by the Linux connection manager."""
+"""Optional StatusNotifierItem of the Linux connection manager, which starts it
+and writes a line of JSON whenever there is something new to show."""
 
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import threading
 
 try:
@@ -22,53 +24,14 @@ MENU = "com.canonical.dbusmenu"
 ITEM_PATH = "/StatusNotifierItem"
 MENU_PATH = "/Menu"
 
-# A pixel-aligned ice crystal. SNI pixmaps are network-order ARGB, independent
-# of the host's icon theme. The lower-right light shows aggregate SSH health.
-CRYSTAL = (
-    "       ##       ",
-    "     # ## #     ",
-    "     ######     ",
-    "  #   ####   #  ",
-    "  ##   ##   ##  ",
-    " ####  ##  #### ",
-    "   ##########   ",
-    "     ######     ",
-    "     ######     ",
-    "   ##########   ",
-    " ####  ##  #### ",
-    "  ##   ##   ##  ",
-    "  #   ####   #  ",
-    "     ######     ",
-    "     # ## #     ",
-    "       ##       ",
-)
-LIGHTS = {
-    "connected": "ff55e6aa",
-    "connecting": "ffffc44a",
-    "offline": "ffff737e",
-    "idle": "ff9daabe",
+# They lie next to this program. The end of their names lets a panel draw them
+# in its own color, so their shapes tell the states apart.
+ICONS = {
+    "connected": "omaportal-symbolic",
+    "connecting": "omaportal-connecting-symbolic",
+    "offline": "omaportal-offline-symbolic",
+    "idle": "omaportal-idle-symbolic",
 }
-
-
-def pixmaps(state):
-    light = bytes.fromhex(LIGHTS[state])
-    result = []
-    for scale in (1, 2):
-        size = 16 * scale
-        data = bytearray()
-        for y in range(size):
-            for x in range(size):
-                radius = ((x + .5) / scale - 13) ** 2 + ((y + .5) / scale - 13) ** 2
-                if radius <= 7:
-                    data.extend(light)
-                elif radius <= 12:
-                    data.extend(b"\xff\x13\x23\x37")
-                elif CRYSTAL[y // scale][x // scale] == "#":
-                    data.extend(b"\xff\x8d\xdc\xff")
-                else:
-                    data.extend(bytes(4))
-        result.append((size, size, bytes(data)))
-    return V("a(iiay)", result)
 
 
 def interface(name, properties, methods, signals):
@@ -87,34 +50,38 @@ def interface(name, properties, methods, signals):
     return Gio.DBusNodeInfo.new_for_xml(xml + "</interface></node>").interfaces[0]
 
 
-def command(args, callback, timeout=5, detached=False):
+def command(args, callback, timeout=None):
     # Neither a slow SSH check nor a long-lived launcher should block D-Bus.
     def run():
         try:
-            result = subprocess.run(args, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                    stdout=subprocess.PIPE if timeout else subprocess.DEVNULL,
-                                    start_new_session=detached, check=True, timeout=timeout)
-            output = (result.stdout or b"").decode().strip()
-        except (OSError, subprocess.SubprocessError, UnicodeError):
-            output = None
-        GLib.idle_add(callback, output)
+            subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, start_new_session=timeout is None,
+                           check=True, timeout=timeout)
+            done = True
+        except (OSError, subprocess.SubprocessError):
+            done = False
+        GLib.idle_add(callback, done)
 
     threading.Thread(target=run, daemon=True).start()
 
 
 OPEN = ("launcher",)
+# The most important one comes first.
+STATES = {
+    "offline": "Offline",
+    "connecting": "Connecting…",
+    "connected": "Connected",
+    "idle": "Not connected",
+}
 
 
 class Tray:
-    def __init__(self, bus):
+    def __init__(self, bus, line):
         self.bus = bus
         self.watcher = None
-        self.polling = False
         self.busy = None
         self.message = ""
         self.clear_timer = None
-        self.machines = None
-        self.autostart = None
         self.revision = 0
         self.rows = {}
         self.actions = {}
@@ -128,6 +95,7 @@ class Tray:
             "WindowId": V("u", 0),
             "IconName": V("s", ""),
             "IconPixmap": V("a(iiay)", []),
+            "IconThemePath": V("s", str(Path(__file__).absolute().parent)),
             "OverlayIconName": V("s", ""),
             "OverlayIconPixmap": V("a(iiay)", []),
             "AttentionIconName": V("s", ""),
@@ -143,7 +111,7 @@ class Tray:
             "Status": V("s", "normal"),
             "IconThemePath": V("as", []),
         }
-        self.refresh(emit=False)
+        self.received(line, emit=False)
         item = interface(ITEM, self.item, {
             "Activate": ("i i", ""), "SecondaryActivate": ("i i", ""),
             "ContextMenu": ("i i", ""), "Scroll": ("i s", ""),
@@ -159,12 +127,10 @@ class Tray:
         bus.register_object(MENU_PATH, menu, self.call, lambda *a: self.menu[a[4]], None)
         Gio.bus_watch_name_on_connection(bus, WATCHER, Gio.BusNameWatcherFlags.NONE,
                                          self.appeared, self.vanished)
-        GLib.timeout_add_seconds(5, self.poll)
 
     def appeared(self, bus, name, owner):
         self.watcher = owner
         self.register(owner)
-        self.poll()
 
     def vanished(self, bus, name):
         self.watcher = None
@@ -182,29 +148,9 @@ class Tray:
         self.bus.call(owner, "/StatusNotifierWatcher", WATCHER, "RegisterStatusNotifierItem",
                       V("(s)", (ITEM_PATH,)), None, Gio.DBusCallFlags.NONE, 3000, None, registered)
 
-    def poll(self):
-        if self.watcher and not self.polling:
-            self.polling = True
-            command([CLI, "manager", "status", "--json"], self.received)
-        return True
-
-    def received(self, output):
-        self.polling = False
-        autostart = None
-        try:
-            status = json.loads(output)
-            machines, autostart = status["machines"], status.get("autostart")
-            if not isinstance(machines, list) or not all(
-                all(isinstance(m[k], str) for k in ("id", "host", "state"))
-                and isinstance(m.get("reason", ""), str)
-                for m in machines
-            ):
-                raise ValueError
-        except (ValueError, TypeError, KeyError):
-            machines = None
-        if (self.machines, self.autostart) != (machines, autostart):
-            self.machines, self.autostart = machines, autostart
-            self.refresh()
+    def received(self, line, emit=True):
+        self.status = json.loads(line)
+        self.refresh(emit)
 
     def refresh(self, emit=True):
         rows = {0: {"children-display": V("s", "submenu")}}
@@ -226,34 +172,36 @@ class Tray:
         add("open", "Open Omaportal", OPEN)
         add("divider")
         lines = []
-        states = set()
-        for m in self.machines or []:
+        states = {}
+        for m in self.status["machines"]:
             host, state = m["host"], m["state"]
-            states.add(state)
-            lines.append(m.get("reason") or f"{host} · {state.capitalize()}")
+            lines.append(m.get("reason") or f"{host} · {STATES[state]}")
+            states.setdefault(state, lines[-1])
             add(("state", m["id"]), lines[-1])
             add(("reconnect", m["id"]), f"Reconnect {host}",
                 ("manager", "reconnect", "--machine", m["id"]))
         if not lines:
-            lines.append("Manager unavailable" if self.machines is None else "No Macs configured")
+            lines.append("No computers yet")
             add("empty", lines[-1])
         if self.message:
             lines.append(self.message)
             add("message", self.message)
-        if self.autostart is not None and shutil.which("systemctl"):
+        if shutil.which("systemctl"):
+            autostart = self.status["autostart"]
             add("second divider")
             add("autostart", "Start at login",
-                ("manager", "autostart", "off" if self.autostart else "on"), bool(self.autostart))
+                ("manager", "autostart", "off" if autostart else "on"), autostart)
 
-        state = next((s for s in ("offline", "connecting", "connected") if s in states), "idle")
-        if self.machines is None:
-            state = "offline"
+        state = next((s for s in STATES if s in states), "idle")
+        title = f"Omaportal: {states.get(state, lines[0])}"
         if self.state != state:
             self.state = state
-            self.item["IconPixmap"] = pixmaps(state)
+            self.item["IconName"] = V("s", ICONS[state])
             if emit:
                 self.bus.emit_signal(None, ITEM_PATH, ITEM, "NewIcon", None)
-        self.item["ToolTip"] = V("(sa(iiay)ss)", ("", [], "Omaportal", "\n".join(lines)))
+        # Some panels only show the first part.
+        rest = "\n".join(lines) if len(lines) > 1 else ""
+        self.item["ToolTip"] = V("(sa(iiay)ss)", ("", [], title, rest))
         self.rows, self.actions = rows, actions
         self.revision += 1
         if emit:
@@ -267,22 +215,21 @@ class Tray:
             # manager shutdown) and the manager's systemd control group.
             if os.getenv("INVOCATION_ID") and shutil.which("systemd-run"):
                 args = ["systemd-run", "--user", "--scope", "--quiet", "--", *args]
-            command(args, self.opened, timeout=None, detached=True)
+            command(args, self.opened)
         elif action and not self.busy:
             self.busy = action
             self.message = "Reconnecting…" if "reconnect" in action else ""
             self.refresh()
             command([CLI, *action], self.finished, timeout=20)
 
-    def opened(self, output):
-        if output is None:
+    def opened(self, done):
+        if not done:
             self.report("Could not open Omaportal")
 
-    def finished(self, output):
+    def finished(self, done):
         failed = "Reconnect failed" if "reconnect" in self.busy else "Could not change that"
         self.busy = None
-        self.report(failed if output is None else "")
-        self.poll()
+        self.report("" if done else failed)
 
     def report(self, message):
         if self.clear_timer:
@@ -339,22 +286,12 @@ class Tray:
                 elif event == "clicked":
                     self.activate(self.actions.get(i))
             return V("(ai)", (errors,)) if method == "EventGroup" else None
-        self.poll()
         if method == "AboutToShowGroup":
             return V("(aiai)", ([], [i for i in args[0] if i not in self.rows]))
         return V("(b)", (False,))
 
 
 def main():
-    parent = os.getppid()
-    loop = GLib.MainLoop()
-
-    def alive():
-        if os.getppid() != parent:
-            loop.quit()
-            return False
-        return True
-
     if not os.getenv("DBUS_SESSION_BUS_ADDRESS"):
         runtime = Path(os.getenv("XDG_RUNTIME_DIR", ""))
         if not runtime.is_absolute() or not (runtime / "bus").is_socket():
@@ -366,9 +303,24 @@ def main():
                           None, Gio.DBusCallFlags.NONE, 3000, None)
     if reply.unpack()[0] != 1:  # DO_NOT_QUEUE, only the primary owner registers
         return
+    loop = GLib.MainLoop()
     bus.connect("closed", lambda *_: loop.quit())
-    Tray(bus)
-    GLib.timeout_add_seconds(1, alive)
+    tray = None
+
+    def read(*_):
+        nonlocal tray
+        line = sys.stdin.readline()
+        if not line:  # The manager has ended.
+            loop.quit()
+        elif tray:
+            tray.received(line)
+        else:
+            tray = Tray(bus, line)
+        return bool(line)
+
+    # Without a buffer, what is left to read is what the loop sees.
+    sys.stdin = open(sys.stdin.fileno(), "rb", buffering=0)
+    GLib.io_add_watch(sys.stdin.fileno(), GLib.PRIORITY_DEFAULT, GLib.IO_IN | GLib.IO_HUP, read)
     loop.run()
 
 

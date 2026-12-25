@@ -1,23 +1,30 @@
 # Linux tray
 
 With the [connection manager](manager.md) running in a graphical session,
-a blue snowflake appears in panels that support StatusNotifierItem. The tray
+a small portal appears in panels that support StatusNotifierItem. The tray
 uses Python 3 with PyGObject and Gio (`python-gobject` on Arch) and your
 session D-Bus. On Waybar, the panel needs its tray module.
 
-Click the snowflake to open Omaportal. Hover for details or right-click
-to see each Mac, why it is offline, and reconnect it. The dot is green for a verified connection,
-amber while connecting, red for an offline Mac or unavailable manager, and
-gray when idle. If several Macs are saved, an offline or connecting Mac takes
-priority. The menu distinguishes the Macs by SSH destination.
+Click it to open Omaportal. Hover for details or right-click to see each
+computer, why it is offline, and reconnect it. The shape tells how things are:
+
+| In the portal | Meaning |
+| --- | --- |
+| A window | Connected |
+| The outline of a window | Not connected, because nothing was opened yet |
+| Three dots | Connecting |
+| A cross | Offline |
+
+If several computers are saved, one that is offline or connecting takes
+priority. The icon has one color, so that panels such as Omarchy's can draw it
+in that of the theme.
 
 **Start at login** in the menu [connects your default Mac](manager.md#start-at-login)
 whenever you log in. It is off until you choose it, and only there on systems
 with systemd.
 
-A verified SSH connection can reach a locked Mac. Unlock it on the Mac.
-The alpha excludes experimental Apple sign-in. Closing a viewer or
-stopping the manager does not lock the desktop.
+A verified SSH connection can reach a locked Mac. Closing a viewer or stopping
+the manager does not lock it.
 
 ## If the icon is missing
 
@@ -31,7 +38,9 @@ support, use the launcher and manager commands.
 The installer places `omaportal-manager.service` in
 `$XDG_DATA_HOME/systemd/user` (normally `~/.local/share/systemd/user`).
 It reloads available user unit definitions without enabling or restarting the
-service. Uninstalling also removes what **Start at login** added. The manager starts one tray helper, which exits with it. To exercise
-the tray in isolation, run `./tests/tray` on Linux with `dbus-run-session`,
-PyGObject and desktop-file-utils. The test uses a temporary home, a private
-bus and fake commands.
+service. Uninstalling also removes what **Start at login** added. The manager
+starts one tray helper, tells it what changes, and ends it with itself. The
+helper never asks, so an idle tray costs nothing. To exercise the tray in
+isolation, run `./tests/tray` on Linux with `dbus-run-session`, PyGObject and
+desktop-file-utils. The test uses a temporary home, a private bus and fake
+commands.

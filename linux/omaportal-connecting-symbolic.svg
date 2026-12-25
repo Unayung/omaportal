@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <!-- SPDX-License-Identifier: MPL-2.0 -->
+  <ellipse cx="4.75" cy="8" rx="2.75" ry="6" fill="none" stroke="#9aa5ce" stroke-width="1.5"/>
+  <circle cx="9.9" cy="8" r="1" fill="#9aa5ce"/>
+  <circle cx="12.4" cy="8" r="1" fill="#9aa5ce"/>
+  <circle cx="14.9" cy="8" r="1" fill="#9aa5ce"/>
+</svg>

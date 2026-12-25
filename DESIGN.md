@@ -60,5 +60,9 @@ small window in the middle, like the questions of the system itself.
 - A password never leaves the program that asks, other than through the socket
   that it was given. Caps Lock gets a warning. Input methods stay out.
 
+## Tray
+
+The icon has one color, which the panel chooses. Its shape tells the state.
+
 See [Linux integration](crates/omaportal-launcher/LINUX.md) for how the
 launcher and viewers work together.

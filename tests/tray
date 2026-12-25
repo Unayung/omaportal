@@ -8,7 +8,7 @@ export HOME="$root" XDG_RUNTIME_DIR="$root" XDG_CONFIG_HOME="$root/config" XDG_D
 unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET HYPRLAND_INSTANCE_SIGNATURE OMAPORTAL_DEV_DIR DBUS_SESSION_BUS_ADDRESS
 cp install-linux "$root/"
 mkdir "$root/linux" "$root/packaging"
-cp linux/omaportal.{desktop,svg} linux/omaportal-{tray,notifications,saved,setup,manager.service} "$root/linux/"
+cp linux/omaportal.desktop linux/*.svg linux/omaportal-{tray,notifications,saved,setup,manager.service} "$root/linux/"
 cp packaging/doctor "$root/packaging/"
 cd "$root"
 cat > omaportal <<'EOF'
@@ -16,7 +16,6 @@ cat > omaportal <<'EOF'
 if [[ ${1:-} == launcher ]]; then shift; exec "$HOME/.local/lib/omaportal/omaportal-launcher" "$@"; fi
 echo "${0##*/} $*" >> "$HOME/events"
 case "$*" in
-    'manager status --json') cat "$HOME/status" ;;
     'manager reconnect --machine 0123456789abcdef') exit 0 ;;
     'manager autostart on') exit 0 ;;
     'manager stop') echo "test error" >&2; exit 19 ;;
@@ -46,8 +45,8 @@ test "$code" = 19
 grep -qx 'test error' err
 grep -qx original omaportal.log
 : > events
-timeout 3 python3 -S "$tray"
-timeout 3 "$tray"
+timeout 3 python3 -S "$tray" < /dev/null
+timeout 3 "$tray" < /dev/null
 export PATH="$HOME:$PATH" INVOCATION_ID=test
 dbus-run-session -- python3 - "$tray" <<'PY'
 from gi.repository import Gio, GLib
@@ -134,28 +133,28 @@ other = dict(host="studio", id="fedcba9876543210", state="offline")
 asleep = other | dict(reason="studio doesn’t answer", hint="It may be asleep.")
 
 
-def status(*rows, **more):
-    Path("status").write_text(json.dumps(dict(machines=rows, **more)))
-    call(menu, "AboutToShow", "i", (0,))
+def status(*rows, autostart=False):
+    """What the manager writes whenever something changes."""
+    manager.stdin.write(json.dumps(dict(machines=rows, autostart=autostart)).encode() + b"\n")
+    manager.stdin.flush()
 
 
-# Manager starts before its watcher. Only the owner should poll or launch.
-parent = subprocess.Popen(["bash", "-c", '"$1" & echo $!; read -r line', "manager", tray],
-                          stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-assert parent.stdout.readline().strip().isdigit()
+# Manager starts before its watcher. Only the owner of the name does anything.
+manager = subprocess.Popen([tray], stdin=subprocess.PIPE)
 try:
     wait(owns_name)
-    subprocess.run([tray], check=True, timeout=2)
-    assert not events.read_text()
+    subprocess.run([tray], check=True, timeout=2, input=b'{"machines":[],"autostart":false}\n')
     status(mini)
     owner = watch()
     wait(lambda: registered and "mac-mini · Connected" in labels())
     assert registered[0][1] == "/StatusNotifierItem"
-    assert set(events.read_text().splitlines()) == {"omaportal manager status --json"}
     p = props()
     assert p["Id"] == "omaportal" and p["Menu"] == "/Menu"
-    assert "mac-mini · Connected" in p["ToolTip"][3]
-    assert all(len(data) == w*h*4 for w, h, data in p["IconPixmap"])
+    assert p["ToolTip"][2:] == ("Omaportal: mac-mini · Connected", "")
+    # A panel finds the icons beside the program, and may give them its own color.
+    assert p["IconName"] == "omaportal-symbolic"
+    icons = Path(p["IconThemePath"])
+    assert (icons / "omaportal-symbolic.svg").is_file()
     assert call(menu, "GetGroupProperties", "aias", ([], ["label"]))[0]
     launch = labels()["Open Omaportal"]
     assert call(menu, "GetProperty", "is", (launch, "label")) == ("Open Omaportal",)
@@ -163,6 +162,8 @@ try:
     call(menu, "EventGroup", "a(isvu)", ([(launch, "clicked", v("s", ""), 0)],))
     wait(lambda: events.read_text().count("omaportal-launcher") == 2)
     assert events.read_text().count("scope") == 2
+    # It never asks. The manager tells.
+    assert not any("manager" in line for line in events.read_text().splitlines())
     reconnect = labels()["Reconnect mac-mini"]
     click(reconnect)
     wait(lambda: "manager reconnect --machine 0123456789abcdef" in events.read_text()
@@ -181,20 +182,28 @@ try:
     if Dbusmenu:
         wait(lambda: "studio · Offline" in client_labels())
         del client
-    assert props()["IconPixmap"] != p["IconPixmap"]
-    status(asleep, mini)
+    names = {p["IconName"]}
+    for state in ("offline", "connecting", "idle"):
+        status(mini | dict(state=state))
+        wait(lambda: props()["IconName"] not in names)
+        names.add(props()["IconName"])
+        assert (icons / f"{props()['IconName']}.svg").is_file()
+    status(mini, asleep)
     wait(lambda: "studio doesn’t answer" in labels() and "studio · Offline" not in labels())
-    assert props()["ToolTip"][3].splitlines() == ["studio doesn’t answer", "mac-mini · Connected"]
+    assert props()["IconName"] == "omaportal-offline-symbolic"
+    # What needs attention comes first, for panels that show no more.
+    title, rest = props()["ToolTip"][2:]
+    assert title == "Omaportal: studio doesn’t answer"
+    assert rest.splitlines() == ["mac-mini · Connected", "studio doesn’t answer"]
     Gio.bus_unown_name(owner)
     owner = watch()
     wait(lambda: len(registered) == 2)
     assert "LayoutUpdated" in changes and "NewIcon" in changes and "NewToolTip" in changes
     status()
-    wait(lambda: "No Macs configured" in labels())
+    wait(lambda: "No computers yet" in labels())
     click(reconnect)  # A delayed event on a stale menu must not trigger a different action.
-    assert "Start at login" not in labels()  # an earlier manager
-    status(mini, autostart=False)
-    wait(lambda: "Start at login" in labels())
+    status(mini)
+    wait(lambda: "mac-mini · Connected" in labels())
     login = labels()["Start at login"]
     assert call(menu, "GetProperty", "is", (login, "toggle-type")) == ("checkmark",)
     assert call(menu, "GetProperty", "is", (login, "toggle-state")) == (0,)
@@ -204,30 +213,26 @@ try:
     wait(lambda: call(menu, "GetProperty", "is", (login, "toggle-state")) == (1,))
     click(login)
     wait(lambda: "manager autostart off" in events.read_text() and "Could not change that" in labels())
-    Path("status").write_text("broken")
-    call(menu, "AboutToShow", "i", (0,))
-    wait(lambda: "Manager unavailable" in labels())
     assert Path("omaportal.log").read_text().strip() == "original"
 finally:
-    parent.communicate(input=b"exit\n", timeout=3)
+    manager.communicate(timeout=3)  # It ends with the manager.
 wait(lambda: not owns_name())
 
 # A minimal session without systemd-run, even with an inherited INVOCATION_ID.
-Path("status").write_text(json.dumps(dict(machines=[mini], autostart=False)))
 registered.clear()
 tools = Path("tools").absolute()
 tools.mkdir()
 for name_ in ("bash", "cat", "python3"):
     (tools / name_).symlink_to(shutil.which(name_))
-parent = subprocess.Popen(["bash", "-c", '"$1" & read -r line', "manager", tray],
-                          stdin=subprocess.PIPE, env=dict(os.environ, PATH=str(tools)))
+manager = subprocess.Popen([tray], stdin=subprocess.PIPE, env=dict(os.environ, PATH=str(tools)))
 try:
+    status(mini)
     wait(lambda: registered and "mac-mini · Connected" in labels())
     click(labels()["Open Omaportal"])
     wait(lambda: events.read_text().count("omaportal-launcher") == 3)
     assert events.read_text().count("scope") == 2 and "Start at login" not in labels()
 finally:
-    parent.communicate(input=b"exit\n", timeout=3)
+    manager.communicate(timeout=3)
 wait(lambda: not owns_name())
 print("Omaportal tray and wrapper passed on private D-Bus")
 PY

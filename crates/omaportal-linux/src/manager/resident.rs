@@ -1,6 +1,6 @@
 //! One worker serializes a Mac's resident protocol, heartbeat and cache.
 //! Stream bytes always use separate ssh processes and SSH channels.
-use super::{Process, now, reply};
+use super::{Process, now, reply, ring};
 use crate::connection::{BRIDGE, client, transport};
 use crate::helper::Said;
 use crate::trouble::{Kind, Trouble};
@@ -330,14 +330,17 @@ impl Drop for Link {
 }
 
 fn run(host: &str, root: &Path, state: &Mutex<State>, signals: &Signals, rx: Receiver<Job>) {
-    let show = |next| *state.lock().unwrap() = next;
+    let show = |next| {
+        *state.lock().unwrap() = next;
+        ring();
+    };
     let mut master: Option<Master> = None;
     let mut retry = Some(Duration::ZERO);
     let mut delay = SECOND;
     while !signals.stop.load(Ordering::Relaxed) {
-        let Job { op, socket } = rx
-            .recv_timeout(Duration::from_millis(200))
-            .unwrap_or_default();
+        let next = retry.filter(|_| master.is_none());
+        let patience = next.map_or(SECOND, |at| at.saturating_sub(now()).min(SECOND));
+        let Job { op, socket } = rx.recv_timeout(patience).unwrap_or_default();
         if signals.stop.load(Ordering::Relaxed) {
             break;
         }

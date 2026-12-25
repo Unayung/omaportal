@@ -146,10 +146,14 @@ docs/transport.md
 docs/tray.md
 docs/typing.md
 install-linux
+linux/omaportal-connecting-symbolic.svg
+linux/omaportal-idle-symbolic.svg
 linux/omaportal-manager.service
 linux/omaportal-notifications
+linux/omaportal-offline-symbolic.svg
 linux/omaportal-saved
 linux/omaportal-setup
+linux/omaportal-symbolic.svg
 linux/omaportal-tray
 linux/omaportal.desktop
 linux/omaportal.svg

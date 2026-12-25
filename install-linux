@@ -25,12 +25,14 @@ ARCH = os.uname().machine
 SOURCE = "source.tar.gz"
 SCRIPTS = ("omaportal-tray", "omaportal-notifications", "omaportal-saved", "omaportal-setup")
 ICON = Path("icons/hicolor/scalable/apps/omaportal.svg")
+TRAY_ICONS = tuple(f"omaportal{state}-symbolic.svg" for state in ("", "-idle", "-connecting", "-offline"))
 # Earlier versions had these.
 RETIRED = ("omaportal-drop",)
 EXECUTABLES = (VIEWER, LAUNCHER, UNLOCK, "install-linux", *("linux/" + name for name in SCRIPTS),
                "packaging/doctor")
 NOTICES = ("LICENSE", "THIRD_PARTY_NOTICES.md")
 PAYLOAD = (*EXECUTABLES, "linux/omaportal.desktop", "linux/omaportal.svg", "linux/omaportal-manager.service",
+           *("linux/" + name for name in TRAY_ICONS),
            "docs/install.md", "docs/decoder.md", *NOTICES, "ARCH", SOURCE)
 # What a package may have in addition: its own FFmpeg, so that it runs where the
 # distribution has another version, apps for Macs, the licenses of it all, and
@@ -81,7 +83,8 @@ class Layout:
         self.shortcut = self.bin_dir / "omaportal-launcher"
         self.managed = {self.cli, self.shortcut, self.menu, self.palette, self.icon, self.unit}
         self.retired = {self.lib / name for name in RETIRED}
-        self.managed.update(self.lib / name for name in (*COMMANDS, SOURCE, CHECKOUT, *NOTICES, *RETIRED))
+        self.managed.update(self.lib / name for name in (*COMMANDS, SOURCE, CHECKOUT, *TRAY_ICONS, *NOTICES,
+                                                         *RETIRED))
 
     def extras(self, owned):
         """Files that not every version has, or not under this name."""
@@ -208,7 +211,7 @@ def uninstall(layout, owned):
 
 def contents(programs):
     """What belongs beside the viewer."""
-    files = {name: Path("linux", name) for name in SCRIPTS}
+    files = {name: Path("linux", name) for name in (*SCRIPTS, *TRAY_ICONS)}
     files.update({"doctor": Path("packaging/doctor"), "install-linux": Path("install-linux")})
     files.update({name: Path(name) for name in NOTICES if Path(name).exists()})
     files.update({name: Path(path) for name, path in programs.items()})
