@@ -15,7 +15,7 @@ use crate::protocol::{Command, Phase, Size, line};
 use anyhow::{Result, bail, ensure};
 use std::{
     env,
-    io::{self, BufReader},
+    io::{self, BufReader, Read, Write},
     net::Shutdown,
     os::unix::net::{UnixListener, UnixStream},
     sync::{
@@ -93,18 +93,32 @@ fn bridge(args: &[String]) -> Result<()> {
     }
     let mut input = socket.try_clone()?;
     thread::spawn(move || {
-        let _ = io::copy(&mut io::stdin().lock(), &mut input);
+        let _ = pass_on(&mut io::stdin().lock(), &mut input);
         let _ = input.shutdown(Shutdown::Write);
     });
     // Bypass stdout line buffering for binary frames.
     use std::os::fd::{AsFd, OwnedFd};
     let fd: OwnedFd = io::stdout().as_fd().try_clone_to_owned()?;
-    if let Err(e) = io::copy(&mut socket, &mut std::fs::File::from(fd))
+    if let Err(e) = pass_on(&mut socket, &mut std::fs::File::from(fd))
         && e.kind() != io::ErrorKind::BrokenPipe
     {
         return Err(e.into());
     }
     Ok(())
+}
+
+/// Each piece as soon as it is there. With io::copy, Linux would move them from a socket
+/// to a pipe by itself, and lock that while it waits for more. sshd then hangs, too.
+fn pass_on(from: &mut impl Read, to: &mut impl Write) -> io::Result<()> {
+    let mut piece = vec![0; 1 << 16];
+    loop {
+        match from.read(&mut piece) {
+            Ok(0) => return Ok(()),
+            Ok(len) => to.write_all(&piece[..len])?,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
 }
 
 // Streaming workers only. Reconnecting must not wait on a blocked video
@@ -506,7 +520,6 @@ pub fn run() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Read;
 
     /// The viewer's end of the connection that all tests share.
     fn peer() -> &'static UnixStream {
@@ -722,5 +735,29 @@ mod tests {
             let end = (b'W', 0, 0, Phase::Ended as i32);
             assert_eq!(events, vec![end; ends.into()], "{phases:?}");
         }
+    }
+
+    #[test]
+    fn nothing_waits_between_a_socket_and_a_pipe() -> Result<()> {
+        let (mut picture, mut socket) = UnixStream::pair()?;
+        let (mut reader, mut pipe) = io::pipe()?;
+        let (tell, told) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            let mut piece = [0; 4096];
+            while let Ok(len @ 1..) = reader.read(&mut piece) {
+                let _ = tell.send(len);
+            }
+        });
+        let passing = thread::spawn(move || pass_on(&mut socket, &mut pipe));
+        for round in 0..20 {
+            picture.write_all(&[round; 3000])?;
+            let mut arrived = 0;
+            while arrived < 3000 {
+                arrived += told.recv_timeout(Duration::from_secs(3))?;
+            }
+        }
+        drop(picture);
+        passing.join().unwrap()?;
+        Ok(())
     }
 }

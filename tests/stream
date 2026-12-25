@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""Pictures of a Linux host through a real SSH server, by SSH alone and by UDP.
+
+The server is the test's own and only listens to this computer. SSH takes as long as in
+a real network, because some mistakes only show there. The pictures are made up, so this
+needs no desktop and shows nothing on one. Needs a release build."""
+import json
+import os
+from pathlib import Path
+import queue
+import re
+import shlex
+import shutil
+import signal
+import socket
+import subprocess
+import tempfile
+import threading
+import time
+
+target = Path(os.environ.get("CARGO_TARGET_DIR", Path(__file__).resolve().parents[1] / "target"))
+programs = Path(os.environ.get("OMAPORTAL_TEST_PROGRAMS", target / "release")).absolute()
+# It only starts by its whole path.
+server = shutil.which("sshd") or "/usr/sbin/sshd"
+
+
+def carry(source, target):
+    """Everything gets there, 50 ms later."""
+    under_way = queue.Queue()
+
+    def arrive():
+        while (piece := under_way.get())[1]:
+            time.sleep(max(0, piece[0] - time.monotonic()))
+            target.sendall(piece[1])
+        target.shutdown(socket.SHUT_WR)
+    threading.Thread(target=arrive, daemon=True).start()
+    while data := source.recv(1 << 16):
+        under_way.put((time.monotonic() + .05, data))
+    under_way.put((0, b""))
+
+
+def network(near, port):
+    while True:
+        viewer = near.accept()[0]
+        host = socket.create_connection(("127.0.0.1", port))
+        for ends in ((viewer, host), (host, viewer)):
+            threading.Thread(target=carry, args=ends, daemon=True).start()
+
+
+with tempfile.TemporaryDirectory() as directory:
+    root = Path(directory)
+    host, viewer = root / "host", root / "viewer"
+    for home in (host, viewer):
+        (home / "run").mkdir(parents=True, mode=0o700)
+    installed = host / ".local/lib/omaportal"
+    installed.mkdir(parents=True)
+    (installed / "omaportal-host").symlink_to(programs / "omaportal-host")
+    for key in ("server", "key"):
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "", "-f", root / key], check=True)
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+    near = socket.create_server(("127.0.0.1", 0))
+    threading.Thread(target=network, args=(near, port), daemon=True).start()
+    far = near.getsockname()[1]
+    (root / "sshd_config").write_text(f"""Port {port}
+ListenAddress 127.0.0.1
+HostKey {root}/server
+AuthorizedKeysFile {root}/key.pub
+StrictModes no
+UsePAM no
+PidFile none
+ForceCommand {root}/enter
+""")
+    (root / "enter").write_text(f"""#!/bin/sh
+exec env -i HOME={host} XDG_RUNTIME_DIR={host}/run PATH=/usr/bin:/bin \\
+    SSH_CONNECTION="$SSH_CONNECTION" /bin/sh -c "$SSH_ORIGINAL_COMMAND"
+""")
+    (root / "known").write_text(f"[127.0.0.1]:{far} {(root / 'server.pub').read_text()}")
+    (root / "config").write_text(f"""Host desk
+    HostName 127.0.0.1
+    Port {far}
+    IdentityFile {root}/key
+    IdentitiesOnly yes
+    UserKnownHostsFile {root}/known
+""")
+    saved = viewer / ".config/omaportal/machines.json"
+    saved.parent.mkdir(parents=True)
+    saved.write_text(json.dumps(dict(default="1" * 16, machines=[dict(id="1" * 16, host="desk")])))
+    (viewer / "bin").mkdir()
+    (viewer / "bin/ssh").write_text(f"""#!/bin/sh
+exec {shlex.quote(shutil.which('ssh'))} -F {root}/config "$@"
+""")
+    for script in (root / "enter", viewer / "bin/ssh"):
+        script.chmod(0o755)
+    # Nothing of the user's session gets to either of them.
+    env = dict(HOME=str(viewer), XDG_RUNTIME_DIR=f"{viewer}/run", PATH=f"{viewer}/bin:/usr/bin:/bin",
+               SDL_VIDEO_DRIVER="offscreen", SDL_AUDIO_DRIVER="dummy", SDL_RENDER_DRIVER="software",
+               OMAPORTAL_DECODER="software", LANG="C.UTF-8")
+    omaportal = programs / "omaportal"
+    daemon = subprocess.Popen([server, "-D", "-e", "-f", root / "sshd_config"], stderr=(root / "log").open("w"))
+    try:
+        for _ in range(100):
+            with socket.socket() as knock:
+                if knock.connect_ex(("127.0.0.1", port)) == 0:
+                    break
+            time.sleep(.05)
+        for way in ("ssh", "udp"):
+            shown = subprocess.Popen(
+                [omaportal, "--machine", "desk", "desktop", "--bench-pattern", "--size", "1024x768"],
+                env=env | ({"OMAPORTAL_TRANSPORT": "ssh"} if way == "ssh" else {}),
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            time.sleep(4)
+            shown.send_signal(signal.SIGTERM)
+            said = shown.communicate(timeout=10)[0]
+            count = re.search(r"presented=(\d+)", said)
+            # There are 60 in a second. A slow computer may leave some out, but they keep coming.
+            assert count and int(count[1]) >= 20, f"{way}: {said}\n{(root / 'log').read_text()}"
+            assert "falling back" not in said, said
+            print(f"{way}: {count[1]} pictures in 4 seconds")
+    finally:
+        subprocess.run([omaportal, "manager", "stop"], env=env, capture_output=True, timeout=10)
+        daemon.terminate()
+        daemon.wait()

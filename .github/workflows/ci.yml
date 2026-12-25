@@ -63,7 +63,7 @@ jobs:
         if: matrix.installer
         run: |
           sudo apt-get install -y --no-install-recommends \
-            openssh-client dbus-daemon python3-gi gir1.2-glib-2.0 libssl-dev \
+            openssh-client openssh-server dbus-daemon python3-gi gir1.2-glib-2.0 libssl-dev \
             libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libfontconfig-dev \
             libvulkan-dev sway xwayland x11-xkb-utils iptables
 
@@ -123,6 +123,7 @@ jobs:
           PATH="/usr/bin:$PATH" tests/tray
           PATH="/usr/bin:$PATH" tests/notifications
           tests/setup
+          tests/stream
           tests/saved
           # Ubuntu keeps user namespaces from most programs.
           OMAPORTAL_TEST_ROOT=sudo tests/firewall

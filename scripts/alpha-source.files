@@ -271,6 +271,7 @@ tests/scroll.m
 tests/setup
 tests/setup.m
 tests/setup_fixture.py
+tests/stream
 tests/test_alpha_source.py
 tests/test_release.py
 tests/test_release_preflight.py
