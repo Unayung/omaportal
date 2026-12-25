@@ -64,10 +64,12 @@ crates/omaportal-linux/src/viewer/outbound.rs
 crates/omaportal-linux/src/viewer/outbound/pacing_tests.rs
 crates/omaportal-linux/src/viewer/outbound/pacing_tests/ssh.rs
 crates/omaportal-linux/src/viewer/overlay.rs
+crates/omaportal-linux/src/viewer/panel.rs
 crates/omaportal-linux/src/viewer/picker.rs
 crates/omaportal-linux/src/viewer/selection.rs
 crates/omaportal-linux/src/viewer/shortcuts.rs
 crates/omaportal-linux/src/viewer/stream.rs
+crates/omaportal-linux/src/viewer/style.rs
 crates/omaportal-linux/src/viewer/touchpad.rs
 crates/omaportal-linux/src/viewer/typing.rs
 crates/omaportal-mac/Cargo.toml

@@ -398,6 +398,41 @@ impl Look {
         self.radius.min(size)
     }
 
+    /// For words and symbols that should stand out among others.
+    pub fn strong(&self) -> Color {
+        self.vivid(self.accent)
+    }
+
+    /// For words and symbols about something bad.
+    pub fn alarm(&self) -> Color {
+        self.vivid(self.urgent)
+    }
+
+    // The gray of some themes would make them stand back instead.
+    fn vivid(&self, color: Color) -> Color {
+        let Color {
+            red, green, blue, ..
+        } = color;
+        let colorful = red.max(green).max(blue) - red.min(green).min(blue);
+        if colorful < 0.1 {
+            self.foreground
+        } else {
+            color
+        }
+    }
+
+    /// The button that most people want, and the color of its text.
+    pub fn main(&self, hot: bool) -> (Control, Color) {
+        let light = self.foreground.fade(if hot { 0.2 } else { 0. });
+        let fill = light.over(self.accent);
+        let button = Control {
+            fill,
+            border: fill,
+            width: 1.,
+        };
+        (button, self.text_on(fill))
+    }
+
     /// Text that can be read on a color of the theme.
     pub fn text_on(&self, fill: Color) -> Color {
         let fill = fill.over(self.background);
@@ -435,6 +470,17 @@ fn family(pattern: &str) -> String {
     } else {
         name
     }
+}
+
+/// Tells how everything should look, first now and then whenever that changes.
+/// Ends when it returns false, because nobody is interested anymore.
+pub fn follow(mut tell: impl FnMut(Look) -> bool + Send + 'static) {
+    std::thread::spawn(move || {
+        // Nothing that happens while it loads gets lost.
+        let mut watch = Watch::new(Look::default());
+        watch.current = Look::load();
+        while tell(watch.current.clone()) && watch.changed().is_some() {}
+    });
 }
 
 /// Tells when something else than before should be shown.
@@ -679,6 +725,14 @@ base-size = 12
             );
             let l = look(&colors, &[]);
             assert!(l.text_on(l.accent).contrast(l.accent) > 4., "{accent}");
+            for hot in [false, true] {
+                let (button, text) = l.main(hot);
+                assert!(text.contrast(button.fill) > 3.5, "{accent}");
+                assert!(button.fill.contrast(l.background) > 3.5, "{accent}");
+            }
+            // A gray accent looks like something that can't be used.
+            let gray = accent[..2] == accent[2..4];
+            assert_eq!(l.strong(), if gray { l.foreground } else { l.accent });
             assert_eq!(l.text_on(l.selected), l.foreground);
         }
     }

@@ -67,8 +67,9 @@ Omaportal tracks newly opened windows from the same process:
 - Detached floating or preview windows can automatically spawn a companion
   mirror on Linux so they don't disappear behind the main window.
 - If another Mac window steals keyboard or pointer focus from an isolated
-  window mirror, the viewer displays a local recovery banner (**Focus on Mac**,
-  **Include window**, or **Dismiss**) instead of silently dropping input.
+  window mirror, the viewer displays a local recovery banner (**Bring
+  forward**, **Show window**, or **Dismiss**) instead of silently dropping
+  input.
 
 ## The Apple Screen Sharing control channel
 

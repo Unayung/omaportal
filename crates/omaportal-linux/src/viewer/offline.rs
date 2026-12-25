@@ -5,6 +5,7 @@ use super::{
     display::Display,
     options::Options,
     overlay::Card,
+    style,
 };
 use crate::clock::Tick;
 use crate::trouble::{self, Kind, Trouble};
@@ -121,6 +122,9 @@ impl Offline {
                 return Ok(Some(choice));
             }
             trouble::in_terminal(&self.command);
+        }
+        if style::changed() {
+            self.drawn = None;
         }
         if self.card.note != note {
             self.card.note = note.into();

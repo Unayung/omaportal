@@ -7,6 +7,8 @@ says when they change. Everywhere else, Omaportal is dark.
 
 - Take every color, size and corner from there. Look at each change in a light
   theme, with square corners and with larger text, too.
+- Some themes have a gray accent. Use it for lines and areas, and `strong()` for
+  words and symbols that should stand out.
 - React to events. Only pictures of windows are asked for again and again, and
   only while the launcher has the focus.
 - Never change the configuration of Omarchy or Hyprland.
@@ -30,6 +32,23 @@ There is one list and one field. No tabs, no title.
 - The pane on the right shows the selected window live, says where it is and
   has the actions. For everything else, it explains in a sentence.
 - Name the computer whenever there is more than one.
+
+## Mirrors
+
+A mirror shows the app of the other computer, and nothing else that isn't
+needed right now.
+
+- The toolbar waits outside. Its handle appears when the pointer comes close,
+  and for a moment in a new mirror, so that everyone knows where it is.
+- What Omaportal draws in a mirror looks like the popups of the desktop. It
+  covers what is below completely, because that has other colors.
+- Draw in the pixels of the display, not in those of the picture. Everything
+  grows with the text of the desktop and shrinks in a small window.
+- Around a picture of another shape is the color of the theme. It is black in
+  fullscreen.
+- When the picture stops, the last one stays, dimmed. A card says what is wrong
+  in one sentence. Its first button helps.
+- Text that an input method composes appears where the app would write it.
 
 See [Linux integration](crates/omaportal-launcher/LINUX.md) for how the
 launcher and viewers work together.

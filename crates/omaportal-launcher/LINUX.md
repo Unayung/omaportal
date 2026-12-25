@@ -28,12 +28,12 @@ OMAPORTAL_LAUNCHER=sdl omaportal launcher
 OMAPORTAL_LAUNCHER=gpui omaportal launcher --windows
 ```
 
-The SDL picker searches existing windows on one Mac. Choose with a click or
-Enter, or cancel with Esc. Use `omaportal desktop` for a desktop session.
-Apps, previews, settings and changes to the saved computers require GPUI.
-An explicit `launcher BUNDLE` request in SDL mode uses `remote BUNDLE` and
-may open the app on the Mac. The optional Hyprland floating rule is skipped
-in explicit SDL mode. Other compositors need no control utility.
+The SDL picker searches existing windows on one Mac, also with an input method.
+Choose with a click or Enter, or cancel with Esc. Use `omaportal desktop` for a
+desktop session. Apps, previews, settings and changes to the saved computers
+require GPUI. An explicit `launcher BUNDLE` request in SDL mode uses `remote
+BUNDLE` and may open the app on the Mac. The optional Hyprland floating rule is
+skipped in explicit SDL mode. Other compositors need no control utility.
 
 ## Using the launcher
 
@@ -56,9 +56,9 @@ finished.
 | **Ctrl+U**, **Ctrl+W** | Clear the text, or its last word |
 | **F1** | Shows the keys |
 
-On Omarchy, the launcher follows the theme, the monospace font, the text size
-and Hyprland's corners, also while it is open. It asks Hyprland to let its
-window float in the middle, for this session only.
+On Omarchy, launcher and mirrors follow the theme, the monospace font, the text
+size and Hyprland's corners, also while they are open. The launcher asks
+Hyprland to let its window float in the middle, for this session only.
 
 ## Launch handoffs
 

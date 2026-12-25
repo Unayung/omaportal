@@ -18,12 +18,26 @@ Super with apps** turns this off.
 **Super+Q** disconnects and leaves the app open. **Shift+Insert** pastes and
 **Ctrl+Insert** copies.
 
+## The toolbar
+
+Move the pointer to the middle of the right edge. A tab appears there, and a
+click on it opens the toolbar. It has fullscreen, sound, a search through the
+app's menus and a keyboard to click on. It also brings the app to the front on
+the Mac. A new mirror shows the tab for a few seconds.
+
+| You press | What happens |
+| --- | --- |
+| **Ctrl+Shift+P** | Searches the menus |
+| **Ctrl+Shift+Enter** | Fullscreen, or a window again |
+| **Ctrl+Shift+M** | Sound on or off |
+| **Ctrl+Shift+Esc** or **Ctrl+Shift+F12** | Disconnects |
+
 ## Find a menu command
 
 The menu bar stays on the Mac's screen. **Ctrl+Shift+P**, or the magnifying
-glass in the toolbar, searches the menus from the mirror. Type a part of the
-name and press Return. The mouse and the arrow keys work, too, and Escape
-leaves. What you used last is at the top.
+glass in the [toolbar](#the-toolbar), searches the menus from the mirror. Type a
+part of the name and press Return. The mouse and the arrow keys work, too, and
+Escape leaves. What you used last is at the top.
 
 Next to a command is its shortcut, written as on the Mac: ⌃ is Ctrl, ⌥ is
 Option (Alt), ⇧ is Shift and ⌘ is Command (Super). In app mirrors,

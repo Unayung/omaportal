@@ -1,3 +1,4 @@
+use super::style::{inside, style};
 use crate::protocol::*;
 use sdl3_sys::everything::*;
 
@@ -130,7 +131,11 @@ pub struct Keyboard {
     pub pressed: Option<Cap>,
 }
 
-#[derive(Clone, Copy)]
+/// How large the keyboard is.
+pub const WIDTH: f64 = 780.;
+pub const HEIGHT: f64 = 310.;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect(pub f64, pub f64, pub f64, pub f64);
 impl Rect {
     pub fn contains(self, x: f64, y: f64) -> bool {
@@ -249,16 +254,17 @@ impl Keyboard {
     }
     pub fn bounds(&self, Size(w, h): Size) -> Rect {
         let (w, h) = (w as f64, h as f64);
-        let scale = ((w - 140.) / 780.).min((h - 80.) / 310.).clamp(0.01, 1.);
+        let room = ((w - 140.) / WIDTH).min((h - 80.) / HEIGHT);
+        let scale = room.clamp(0.01, style().scale());
         Rect(
-            (w - 780. * scale) / 2.,
+            ((w - WIDTH * scale) / 2.).round(),
             if self.bottom {
-                h - 310. * scale - 20.
+                (h - HEIGHT * scale - 20.).round()
             } else {
                 52.
             },
-            780. * scale,
-            310. * scale,
+            WIDTH * scale,
+            HEIGHT * scale,
         )
     }
     pub fn hit(&self, window: Size, x: f64, y: f64) -> Option<Cap> {
@@ -269,7 +275,7 @@ impl Keyboard {
         if !b.contains(x, y) {
             return None;
         }
-        let (x, y) = ((x - b.0) * 780. / b.2, (y - b.1) * 310. / b.3);
+        let (x, y) = inside(b, WIDTH, x, y);
         Some(
             layout()
                 .iter()

@@ -4,14 +4,16 @@ use super::{
     drag::Drags,
     geometry::Geometry,
     keys::{Keyboard, Rect},
-    overlay::{self, Banner, Bar, Card, Commands, DraftStyle},
+    overlay::{self, Banner, Bar, Card, DraftStyle, List},
     shortcuts::Desktop,
     stream::Shape,
+    style::{self, style},
     touchpad::Touchpad,
 };
 use crate::protocol::Size;
 
 use anyhow::{Result, ensure};
+use omaportal_session::look::Color;
 use sdl3_sys::everything::*;
 use std::{
     ffi::CStr,
@@ -139,8 +141,10 @@ impl Drop for Sdl {
 // Textures are children of the renderer. Each overlay holds just its most
 // recent rasterization and reuses its GPU allocation when state changes.
 struct Layer<T> {
-    state: Option<T>,
+    // What it shows, and in which look.
+    state: Option<(u32, T)>,
     texture: *mut SDL_Texture,
+    size: (i32, i32),
 }
 pub(super) unsafe fn upload_surface(
     texture: *mut SDL_Texture,
@@ -178,12 +182,45 @@ unsafe fn window_units(
         error()
     );
     let (sx, sy) = (f64::from(pw) / f64::from(w), f64::from(ph) / f64::from(h));
+    style::fit(sx);
     Ok(move |Rect(x, y, w, h): Rect| SDL_FRect {
         x: (x * sx) as f32,
         y: (y * sy) as f32,
         w: (w * sx) as f32,
         h: (h * sy) as f32,
     })
+}
+
+/// Around a picture of another shape is the color of the desktop's windows, or
+/// black where there is no desktop to see.
+pub(super) unsafe fn clear(r: *mut SDL_Renderer, full: bool) -> Result<()> {
+    let color = if full {
+        Color::rgb(0)
+    } else {
+        style().look.background
+    };
+    ensure!(
+        unsafe {
+            SDL_SetRenderDrawColorFloat(r, color.red, color.green, color.blue, 1.)
+                && SDL_RenderClear(r)
+        },
+        error()
+    );
+    Ok(())
+}
+
+/// What is below isn't up to date.
+unsafe fn veil(r: *mut SDL_Renderer) -> Result<()> {
+    let color = style().look.background;
+    ensure!(
+        unsafe {
+            SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND)
+                && SDL_SetRenderDrawColorFloat(r, color.red, color.green, color.blue, 0.7)
+                && SDL_RenderFillRect(r, null())
+        },
+        error()
+    );
+    Ok(())
 }
 
 fn initial_size(size: Size, floating: bool, geometry: Option<&Geometry>) -> Size {
@@ -209,6 +246,20 @@ impl<T: Clone + Eq> Layer<T> {
         Self {
             state: None,
             texture: null_mut(),
+            size: (0, 0),
+        }
+    }
+    /// Pixel for pixel, unless there is too little room for that.
+    fn sharp(&self, at: SDL_FRect) -> SDL_FRect {
+        let (w, h) = (self.size.0 as f32, self.size.1 as f32);
+        if (at.w - w).abs() > 2. || (at.h - h).abs() > 2. {
+            return at;
+        }
+        SDL_FRect {
+            x: at.x.round(),
+            y: at.y.round(),
+            w,
+            h,
         }
     }
     fn draw(
@@ -219,9 +270,16 @@ impl<T: Clone + Eq> Layer<T> {
         dest: SDL_FRect,
     ) -> Result<()> {
         unsafe {
-            if self.state.as_ref() != Some(&state) {
+            let turn = style().turn;
+            let same = |(before, shown): &(u32, T)| *before == turn && *shown == state;
+            if !self.state.as_ref().is_some_and(same) {
                 let mut surface = paint(state.clone())?;
-                if self.texture.is_null() {
+                let size = (surface.width(), surface.height());
+                if self.size != size {
+                    if !self.texture.is_null() {
+                        SDL_DestroyTexture(self.texture);
+                    }
+                    self.size = size;
                     self.texture = SDL_CreateTexture(
                         renderer,
                         SDL_PIXELFORMAT_ARGB8888,
@@ -239,10 +297,10 @@ impl<T: Clone + Eq> Layer<T> {
                     );
                 }
                 upload_surface(self.texture, &mut surface)?;
-                self.state = Some(state);
+                self.state = Some((turn, state));
             }
             ensure!(
-                SDL_RenderTexture(renderer, self.texture, null(), &dest),
+                SDL_RenderTexture(renderer, self.texture, null(), &self.sharp(dest)),
                 error()
             );
         }
@@ -254,7 +312,7 @@ pub struct Overlays {
     pub bar: Bar,
     pub keyboard: Keyboard,
     pub banner: Option<Banner>,
-    pub commands: Option<Commands>,
+    pub commands: Option<List>,
 }
 pub struct Display {
     pub(super) window: *mut SDL_Window,
@@ -277,7 +335,7 @@ pub struct Display {
     grab_error: std::cell::Cell<Option<(std::time::Instant, &'static str)>>,
     notice: Layer<&'static str>,
     card: Layer<Card>,
-    commands: Layer<Commands>,
+    commands: Layer<List>,
     composition: Layer<DraftStyle>,
     // What the input method is composing, and where that is drawn.
     pub(super) draft: std::cell::RefCell<Option<(DraftStyle, Rect)>>,
@@ -572,15 +630,16 @@ impl Display {
         }
         unsafe {
             SDL_SetCursor(SDL_GetDefaultCursor());
-            ensure!(SDL_RenderClear(r), error());
+            clear(r, false)?;
             if self.live {
-                SDL_SetTextureColorMod(self.texture, 96, 96, 96);
                 let drawn = SDL_RenderTexture(r, self.texture, null(), null());
-                SDL_SetTextureColorMod(self.texture, 255, 255, 255);
                 ensure!(drawn, error());
             }
             let place = window_units(r, size)?;
-            let at = place(Card::bounds(size));
+            if self.live {
+                veil(r)?;
+            }
+            let at = place(card.bounds(size)?);
             self.card.draw(r, card.clone(), overlay::card, at)?;
             set_letterbox(r, self.size)?;
             ensure!(SDL_RenderPresent(r), error());
@@ -590,10 +649,8 @@ impl Display {
     pub fn present(&mut self, ui: Option<Overlays>) -> Result<()> {
         let r = self.renderer;
         unsafe {
-            ensure!(
-                SDL_RenderClear(r) && SDL_RenderTexture(r, self.texture, null(), null()),
-                error()
-            );
+            clear(r, self.full())?;
+            ensure!(SDL_RenderTexture(r, self.texture, null(), null()), error());
             if let Some(Overlays {
                 bar,
                 keyboard: k,
@@ -607,37 +664,27 @@ impl Display {
                 }
                 let dst = window_units(r, Size(w, h))?;
                 if let Some((draft, at)) = self.draft.get_mut() {
-                    // The surface is always as large as the longest one.
-                    let canvas = overlay::DRAFT_SIZE;
-                    let at = Rect(at.0, at.1, canvas.0.into(), canvas.1.into());
                     self.composition
-                        .draw(r, draft.clone(), overlay::draft, dst(at))?;
+                        .draw(r, draft.clone(), overlay::draft, dst(*at))?;
                 }
                 if let Some((_, message)) = self.grab_error.get() {
-                    let (nw, nh) = (overlay::NOTICE_SIZE.0 as f64, overlay::NOTICE_SIZE.1 as f64);
-                    self.notice.draw(
-                        r,
-                        message,
-                        overlay::notice,
-                        dst(Rect((w as f64 - nw) / 2., 8., nw, nh)),
-                    )?;
+                    let at = dst(overlay::notice_bounds(message, Size(w, h)));
+                    self.notice.draw(r, message, overlay::notice, at)?;
                 } else if let Some(banner) = banner {
-                    self.banner.draw(
-                        r,
-                        banner,
-                        overlay::banner,
-                        dst(Banner::bounds(Size(w, h))),
-                    )?;
+                    let at = dst(banner.bounds(Size(w, h)));
+                    self.banner.draw(r, banner, overlay::banner, at)?;
                 }
                 if k.open {
                     self.keyboard
                         .draw(r, k, overlay::keyboard, dst(k.bounds(Size(w, h))))?;
                 }
-                self.bar
-                    .draw(r, bar, overlay::toolbar, dst(Bar::bounds(Size(w, h))))?;
+                if bar.visible() {
+                    self.bar
+                        .draw(r, bar, overlay::toolbar, dst(Bar::bounds(Size(w, h))))?;
+                }
                 if let Some(commands) = commands {
-                    let at = dst(Commands::bounds(Size(w, h)));
-                    self.commands.draw(r, commands, overlay::commands, at)?;
+                    let at = dst(List::bounds(Size(w, h)));
+                    self.commands.draw(r, commands, overlay::list, at)?;
                 }
                 set_letterbox(r, self.size)?;
             }

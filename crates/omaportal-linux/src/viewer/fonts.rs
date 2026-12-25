@@ -1,14 +1,13 @@
-// Cairo draws a string with a single font, and the usual "sans" has no Chinese,
-// Japanese or Korean. Ask fontconfig, which Cairo already uses, for one that
-// covers the text.
+// Cairo draws a string with a single font, and few fonts have both Latin
+// letters and Chinese, Japanese or Korean. Ask fontconfig, which Cairo already
+// uses, who has what, and take each part of a text from a font that has it.
 use std::{
     cell::RefCell,
     collections::HashMap,
-    ffi::{CStr, c_char, c_int, c_void},
+    ffi::{CStr, CString, c_char, c_int, c_void},
     ptr::null_mut,
+    rc::Rc,
 };
-
-const SANS: &str = "sans";
 
 type Pattern = *mut c_void;
 type CharSet = *mut c_void;
@@ -17,7 +16,7 @@ unsafe extern "C" {
     fn FcCharSetCreate() -> CharSet;
     fn FcCharSetAddChar(set: CharSet, c: u32) -> c_int;
     fn FcCharSetDestroy(set: CharSet);
-    fn FcCharSetIsSubset(part: CharSet, whole: CharSet) -> c_int;
+    fn FcCharSetHasChar(set: CharSet, c: u32) -> c_int;
     fn FcPatternCreate() -> Pattern;
     fn FcPatternAddString(p: Pattern, object: *const c_char, s: *const c_char) -> c_int;
     fn FcPatternAddCharSet(p: Pattern, object: *const c_char, set: CharSet) -> c_int;
@@ -35,78 +34,167 @@ unsafe extern "C" {
     fn FcFontMatch(config: *mut c_void, p: Pattern, result: *mut c_int) -> Pattern;
 }
 
-/// A family for these characters, and whether it really has them all.
-fn covering(text: &str) -> Option<(String, bool)> {
-    unsafe {
-        let set = FcCharSetCreate();
-        let wanted = FcPatternCreate();
-        for c in text.chars() {
-            FcCharSetAddChar(set, c.into());
+/// A font, and the characters that it has.
+struct Face {
+    family: Rc<str>,
+    font: Pattern,
+    // Belongs to the font.
+    characters: CharSet,
+}
+impl Face {
+    /// What fontconfig prefers for these characters, or in general without any.
+    fn matching(families: &[&str], text: &str) -> Option<Self> {
+        // SAFETY: Each object is valid until it is destroyed here, or by Drop.
+        // The strings outlive the calls, which copy them.
+        unsafe {
+            let wanted = FcPatternCreate();
+            for name in families.iter().filter_map(|name| CString::new(*name).ok()) {
+                FcPatternAddString(wanted, c"family".as_ptr(), name.as_ptr());
+            }
+            if !text.is_empty() {
+                let set = FcCharSetCreate();
+                for c in text.chars() {
+                    FcCharSetAddChar(set, c.into());
+                }
+                FcPatternAddCharSet(wanted, c"charset".as_ptr(), set);
+                FcCharSetDestroy(set);
+            }
+            FcConfigSubstitute(null_mut(), wanted, 0);
+            FcDefaultSubstitute(wanted);
+            let mut result = 0;
+            let font = FcFontMatch(null_mut(), wanted, &mut result);
+            FcPatternDestroy(wanted);
+            if font.is_null() {
+                return None;
+            }
+            let mut face = Self {
+                family: "".into(),
+                font,
+                characters: null_mut(),
+            };
+            let mut name = null_mut();
+            if FcPatternGetString(font, c"family".as_ptr(), 0, &mut name) != 0
+                || FcPatternGetCharSet(font, c"charset".as_ptr(), 0, &mut face.characters) != 0
+            {
+                return None;
+            }
+            face.family = CStr::from_ptr(name).to_string_lossy().into();
+            Some(face)
         }
-        FcPatternAddString(wanted, c"family".as_ptr(), c"sans".as_ptr());
-        FcPatternAddCharSet(wanted, c"charset".as_ptr(), set);
-        FcConfigSubstitute(null_mut(), wanted, 0);
-        FcDefaultSubstitute(wanted);
-        let mut result = 0;
-        let found = FcFontMatch(null_mut(), wanted, &mut result);
-        FcPatternDestroy(wanted);
-        if found.is_null() {
-            FcCharSetDestroy(set);
-            return None;
-        }
-        let mut has = null_mut();
-        let all = FcPatternGetCharSet(found, c"charset".as_ptr(), 0, &mut has) == 0
-            && FcCharSetIsSubset(set, has) != 0;
-        FcCharSetDestroy(set);
-        let mut name = null_mut();
-        // The string belongs to the pattern.
-        let family = (FcPatternGetString(found, c"family".as_ptr(), 0, &mut name) == 0)
-            .then(|| CStr::from_ptr(name).to_string_lossy().into_owned());
-        FcPatternDestroy(found);
-        family.map(|family| (family, all))
+    }
+    fn has(&self, c: char) -> bool {
+        // SAFETY: The set lives as long as the font, which this owns.
+        unsafe { FcCharSetHasChar(self.characters, c.into()) != 0 }
+    }
+}
+impl Drop for Face {
+    fn drop(&mut self) {
+        // SAFETY: Nobody else has this font.
+        unsafe { FcPatternDestroy(self.font) }
     }
 }
 
 /// The signs Mac menus use for keys.
-pub const KEY_SIGNS: &str = "⌃⌥⇧⌘↩⇥⌫⎋⌤↖⇞⌦↘⇟←→↓↑";
+const KEY_SIGNS: &str = "⌃⌥⇧⌘↩⇥⌫⎋⌤↖⇞⌦↘⇟←→↓↑";
 
-/// A font family that has them, if there is one.
-pub fn key_signs() -> Option<String> {
-    thread_local!(static FAMILY: Option<String> =
-        covering(KEY_SIGNS).and_then(|(family, all)| all.then_some(family)));
-    FAMILY.with(Clone::clone)
+/// A font for everything, and others for what it doesn't have.
+struct Fonts {
+    name: String,
+    usual: Option<Face>,
+    signs: Option<Face>,
+    others: HashMap<char, Rc<str>>,
+}
+impl Fonts {
+    fn new(name: &str) -> Self {
+        // They look best if they all come from the same one.
+        let signs = Face::matching(&[name, "sans"], KEY_SIGNS);
+        Self {
+            name: name.to_owned(),
+            usual: Face::matching(&[name], ""),
+            signs: signs.filter(|face| KEY_SIGNS.chars().all(|c| face.has(c))),
+            others: HashMap::new(),
+        }
+    }
+    fn family(&mut self, c: char) -> Rc<str> {
+        if let Some(signs) = self.signs.as_ref().filter(|_| KEY_SIGNS.contains(c)) {
+            return signs.family.clone();
+        }
+        let Some(usual) = &self.usual else {
+            return self.name.as_str().into();
+        };
+        if c.is_ascii() || usual.has(c) {
+            return usual.family.clone();
+        }
+        let find = || {
+            let face = Face::matching(&[&self.name, "sans"], c.encode_utf8(&mut [0; 4]));
+            face.map_or_else(|| usual.family.clone(), |face| face.family.clone())
+        };
+        self.others.entry(c).or_insert_with(find).clone()
+    }
 }
 
-thread_local!(static FAMILIES: RefCell<HashMap<u32, String>> = RefCell::default());
+thread_local!(static FONTS: RefCell<Option<Fonts>> = const { RefCell::new(None) });
 
-/// The font family to draw this text with.
-pub fn family(text: &str) -> String {
-    // The first letter of another script decides. Every font has the general
-    // punctuation before it, and no text font has the emoji.
-    let Some(c) = text.chars().find(
-        |c| matches!(*c, '\u{300}'..='\u{1fff}' | '\u{2c00}'..='\u{d7ff}' | '\u{f900}'..='\u{1cfff}' | '\u{20000}'..),
-    ) else {
-        return SANS.to_owned();
-    };
-    FAMILIES.with_borrow_mut(|known| {
-        let family = || {
-            covering(c.encode_utf8(&mut [0; 4]))
-                .map_or_else(|| SANS.to_owned(), |(family, _)| family)
+fn with<T>(name: &str, ask: impl FnOnce(&mut Fonts) -> T) -> T {
+    FONTS.with_borrow_mut(|fonts| {
+        let fonts = match fonts {
+            Some(fonts) if fonts.name == name => fonts,
+            other => other.insert(Fonts::new(name)),
         };
-        known.entry(c as u32 >> 8).or_insert_with(family).clone()
+        ask(fonts)
+    })
+}
+
+/// Whether some font has all the signs of keys. Words have to do otherwise.
+pub fn key_signs(font: &str) -> bool {
+    with(font, |fonts| fonts.signs.is_some())
+}
+
+/// The parts of a text, each with the family that it is in.
+pub fn parts<'a>(font: &str, text: &'a str) -> Vec<(Rc<str>, &'a str)> {
+    with(font, |fonts| {
+        let mut parts: Vec<(Rc<str>, usize)> = vec![];
+        for (at, c) in text.char_indices() {
+            // These only change the character in front of them.
+            let joins = matches!(c, '\u{300}'..='\u{36f}' | '\u{200d}' | '\u{fe00}'..='\u{fe0f}');
+            if joins && !parts.is_empty() {
+                continue;
+            }
+            let family = fonts.family(c);
+            if parts.last().is_none_or(|(last, _)| *last != family) {
+                parts.push((family, at));
+            }
+        }
+        let ends = parts.iter().skip(1).map(|(_, at)| *at).chain([text.len()]);
+        let ends: Vec<_> = ends.collect();
+        let parts = parts.into_iter().zip(ends);
+        parts
+            .map(|((family, from), to)| (family, &text[from..to]))
+            .collect()
     })
 }
 
 #[test]
-fn latin_needs_no_lookup() {
-    for text in ["", "Notes", "Zoë — “résumé” · 100 %", "🎉 party"] {
-        assert_eq!(family(text), SANS);
+fn takes_each_part_from_a_font_that_has_it() {
+    let whole = |text| parts("monospace", text);
+    assert!(whole("").is_empty());
+    for text in ["Notes", "100 % (a, b)"] {
+        assert_eq!(whole(text).len(), 1, "{text}");
+        assert_eq!(whole(text)[0].1, text);
     }
-    // Whatever is installed, this answers with a family.
-    assert!(!family("備忘錄").is_empty());
-    assert_eq!(family("備忘錄"), family("Notes 備"));
-    // Nothing has a character that will never exist.
-    assert!(covering("\u{fdd0}").is_none_or(|(_, all)| !all));
-    assert!(covering("A").is_none_or(|(_, all)| all));
-    key_signs();
+    let usual = whole("Notes")[0].0.clone();
+    assert!(!usual.is_empty());
+    // Nothing gets lost, whatever is installed. No font has the last one.
+    let mixed = "Zoë — 備忘錄 2 · e\u{301} 👩\u{200d}💻\u{fe0f} \u{fdd0}";
+    let text: String = whole(mixed).iter().map(|(_, part)| *part).collect();
+    assert_eq!(text, mixed);
+    // A font without Chinese doesn't have to be used for it.
+    let has = |family: &str, c| Face::matching(&[family], "").is_some_and(|face| face.has(c));
+    if Face::matching(&["sans"], "備").is_some_and(|face| face.has('備')) {
+        assert!(whole("備忘錄 2").iter().any(|(family, part)| {
+            part.starts_with('備') && (has(family, '備') || *family != usual)
+        }));
+    }
+    assert_eq!(whole("備 2").last().unwrap().0, usual);
+    key_signs("monospace");
 }

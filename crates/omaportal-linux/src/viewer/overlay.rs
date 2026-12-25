@@ -1,13 +1,24 @@
 use super::{
-    fonts::{KEY_SIGNS, family, key_signs},
+    fonts::key_signs,
     keys::{self, Keyboard, Rect},
     menu::VISIBLE,
+    style::{Pen, inside, scale},
     typing::Draft,
 };
 use crate::protocol::Size;
 use anyhow::Result;
-use cairo::{Context, FontSlant, FontWeight, Format, ImageSurface, LineCap, LineJoin};
+use cairo::ImageSurface;
+use omaportal_session::look::{Color, Control};
 use std::f64::consts::{FRAC_PI_2 as HALF, PI};
+
+/// In the middle of a window from left to right, and as far down as this says.
+fn centered(size: Size, (w, h): (f64, f64), top: impl FnOnce(f64, f64) -> f64) -> Rect {
+    let scale = scale(size, (w, h));
+    let (w, h) = (w * scale, h * scale);
+    let left = (f64::from(size.0) - w) / 2.;
+    Rect(left.round(), top(scale, h).round(), w, h)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum BannerKind {
     /// Something on the Mac keeps input from getting there.
@@ -28,84 +39,107 @@ pub struct Banner {
     pub kind: BannerKind,
     pub hover: Option<BannerAction>,
 }
-const BANNER_W: i32 = 420;
-const BANNER_H: i32 = 76;
+const BANNER_TITLE: f64 = 38.;
+const BANNER_ROW: f64 = 34.;
 
 impl Banner {
-    pub fn bounds(Size(w, _): Size) -> Rect {
-        Rect(
-            (w - BANNER_W) as f64 / 2.,
-            10.,
-            BANNER_W as f64,
-            BANNER_H as f64,
-        )
-    }
-    fn buttons(&self) -> &'static [(BannerAction, &'static str, Rect)] {
+    fn title(&self) -> &'static str {
         match self.kind {
-            BannerKind::SameApp => &[
-                (BannerAction::Focus, "Bring forward", Rect(22., 38., 124., 22.)),
-                (BannerAction::Admit, "Show window", Rect(154., 38., 124., 22.)),
-                (BannerAction::Dismiss, "Dismiss", Rect(286., 38., 112., 22.)),
-            ],
-            BannerKind::OtherApp => &[
-                (BannerAction::Focus, "Bring forward", Rect(76., 38., 136., 22.)),
-                (BannerAction::Dismiss, "Dismiss", Rect(220., 38., 124., 22.)),
-            ],
-            BannerKind::Link => &[
-                (BannerAction::OnMac, "Open on the Mac instead", Rect(62., 38., 176., 22.)),
-                (BannerAction::Dismiss, "Dismiss", Rect(246., 38., 112., 22.)),
-            ],
+            BannerKind::SameApp => "Another window in this app is blocking input",
+            BannerKind::OtherApp => "Another Mac window is blocking input",
+            BannerKind::Link => "The link is open in your browser on this computer",
         }
     }
-    fn local(size: Size, x: f64, y: f64) -> (f64, f64) {
-        let Rect(bx, by, _, _) = Self::bounds(size);
-        (x - bx, y - by)
+    fn actions(&self) -> &'static [(BannerAction, &'static str)] {
+        use BannerAction::*;
+        match self.kind {
+            BannerKind::SameApp => &[
+                (Focus, "Bring forward"),
+                (Admit, "Show window"),
+                (Dismiss, "Dismiss"),
+            ],
+            BannerKind::OtherApp => &[(Focus, "Bring forward"), (Dismiss, "Dismiss")],
+            BannerKind::Link => &[(OnMac, "Open on the Mac instead"), (Dismiss, "Dismiss")],
+        }
+    }
+    fn size(&self) -> (f64, f64) {
+        let width = || {
+            let pen = Pen::ruler()?;
+            pen.font(12., true);
+            let title = pen.width(self.title())? + 36.;
+            pen.font(12., false);
+            let mut widest: f64 = 0.;
+            for (_, label) in self.actions() {
+                widest = widest.max(pen.width(label)? + 24.);
+            }
+            anyhow::Ok(title.max(widest * self.actions().len() as f64))
+        };
+        let width = width().unwrap_or(400.);
+        (width.max(360.).ceil(), BANNER_TITLE + BANNER_ROW)
+    }
+    /// Its parts share the width, as those of a notification do.
+    fn part(&self, width: f64, index: usize) -> Rect {
+        let each = width / self.actions().len() as f64;
+        Rect(each * index as f64, BANNER_TITLE, each, BANNER_ROW)
+    }
+    pub fn bounds(&self, size: Size) -> Rect {
+        centered(size, self.size(), |scale, _| 10. * scale)
     }
     pub fn contains(&self, size: Size, x: f64, y: f64) -> bool {
-        let (lx, ly) = Self::local(size, x, y);
-        (6.0..=414.0).contains(&lx) && (4.0..=68.0).contains(&ly)
+        self.bounds(size).contains(x, y)
     }
     pub fn hit(&self, size: Size, x: f64, y: f64) -> Option<BannerAction> {
-        let (lx, ly) = Self::local(size, x, y);
-        self.buttons().iter().find_map(|&(action, _, Rect(rx, ry, rw, rh))| {
-            ((rx..=rx + rw).contains(&lx) && (ry..=ry + rh).contains(&ly)).then_some(action)
-        })
+        let width = self.size().0;
+        let (x, y) = inside(self.bounds(size), width, x, y);
+        let mut actions = self.actions().iter().enumerate();
+        actions.find_map(|(i, (action, _))| self.part(width, i).contains(x, y).then_some(*action))
+    }
+    #[cfg(test)]
+    pub fn center(&self, size: Size, action: BannerAction) -> (f64, f64) {
+        let Rect(left, top, w, _) = self.bounds(size);
+        let width = self.size().0;
+        let index = self.actions().iter().position(|(a, _)| *a == action);
+        let Rect(x, y, pw, ph) = self.part(width, index.unwrap());
+        let scale = w / width;
+        (left + (x + pw / 2.) * scale, top + (y + ph / 2.) * scale)
     }
 }
 
 pub fn banner(banner: Banner) -> Result<ImageSurface> {
-    let (surface, c) = canvas(BANNER_W, BANNER_H)?;
-    panel(&c, Rect(6., 4., 408., 64.), 14.)?;
-    let title = match banner.kind {
-        BannerKind::SameApp => "Another window in this app is blocking input",
-        BannerKind::OtherApp => "Another Mac window is blocking input",
-        BannerKind::Link => "The link is open in your browser on this computer",
-    };
-    c.set_source_rgb(0.95, 0.96, 1.);
-    legend(&c, title, 210., 22., 13.5)?;
-    for &(action, label, rect) in banner.buttons() {
-        let hovered = banner.hover == Some(action);
-        match action {
-            BannerAction::Focus | BannerAction::OnMac => {
-                c.set_source_rgba(0.24, 0.50, 0.88, if hovered { 0.55 } else { 0.36 });
-            }
-            BannerAction::Admit => {
-                c.set_source_rgba(1., 1., 1., if hovered { 0.24 } else { 0.14 });
-            }
-            BannerAction::Dismiss => {
-                c.set_source_rgba(1., 1., 1., if hovered { 0.18 } else { 0.08 });
-            }
+    let (w, h) = banner.size();
+    let (surface, pen) = Pen::new(w, h)?;
+    let look = pen.look();
+    let text = look.popup.text;
+    pen.panel(Rect(0., 0., w, h), &look.popup)?;
+    pen.font(12., true);
+    pen.ink(text);
+    pen.write(banner.title(), 18., BANNER_TITLE / 2. + 1.)?;
+    pen.font(12., false);
+    let edge = f64::from(look.popup.border.width);
+    let rule = text.fade(0.18);
+    pen.fill(Rect(edge, BANNER_TITLE, w - 2. * edge, 1.), 0., rule)?;
+    // Whatever is filled ends where the corners of the panel are.
+    pen.outline(
+        Rect(edge, edge, w - 2. * edge, h - 2. * edge),
+        pen.corner() - edge,
+    );
+    pen.c.clip();
+    for (i, (action, label)) in banner.actions().iter().enumerate() {
+        let Rect(x, y, pw, ph) = banner.part(w, i);
+        let hot = banner.hover == Some(*action);
+        if hot {
+            pen.fill(Rect(x, y + 1., pw, ph), 0., look.hot.fill)?;
         }
-        rounded(&c, rect, 6.);
-        c.fill()?;
-        c.set_source_rgb(0.95, 0.97, 1.);
-        legend(
-            &c,
-            label,
-            rect.0 + rect.2 / 2.,
-            rect.1 + rect.3 / 2.,
-            12.,
-        )?;
+        if i > 0 {
+            pen.fill(Rect(x, y, 1., ph), 0., rule)?;
+        }
+        // The first one helps, the last one only hides this.
+        pen.ink(match i {
+            0 => look.strong(),
+            _ if hot => text,
+            _ => text.fade(0.75),
+        });
+        pen.center(label, x + pw / 2., y + ph / 2.)?;
     }
     Ok(surface)
 }
@@ -127,6 +161,8 @@ pub struct Bar {
     /// The Mac can list the app's menus.
     pub menu: bool,
     pub expanded: bool,
+    /// The pointer is on its way there. Nothing is in the way of the app else.
+    pub near: bool,
     pub muted: bool,
     pub keyboard: bool,
     pub full: bool,
@@ -134,8 +170,12 @@ pub struct Bar {
 }
 const ROW: f64 = 38.;
 const PADDING: f64 = 5.;
-const WIDTH: i32 = 256;
-const HEIGHT: i32 = 304;
+/// With room for a tooltip.
+const WIDTH: f64 = 256.;
+const HEIGHT: f64 = 304.;
+/// From the right edge to the middle of the buttons.
+const MIDDLE: f64 = 36.;
+const REACH: f64 = 90.;
 const ACTIONS: &[Action] = &[
     Refocus,
     Menu,
@@ -147,13 +187,11 @@ const ACTIONS: &[Action] = &[
 ];
 
 impl Bar {
-    pub fn bounds(Size(w, h): Size) -> Rect {
-        Rect(
-            (w - WIDTH) as f64,
-            (h - HEIGHT) as f64 / 2.,
-            WIDTH as f64,
-            HEIGHT as f64,
-        )
+    pub fn bounds(size: Size) -> Rect {
+        let scale = scale(size, (2. * MIDDLE, HEIGHT));
+        let (w, h) = (WIDTH * scale, HEIGHT * scale);
+        let top = (f64::from(size.1) - h) / 2.;
+        Rect(f64::from(size.0) - w, top, w, h)
     }
     fn actions(&self) -> impl Iterator<Item = Action> {
         let Self { app, menu, .. } = *self;
@@ -166,31 +204,50 @@ impl Bar {
     fn half_height(&self) -> f64 {
         self.actions().count() as f64 * ROW / 2. + PADDING
     }
-    pub fn hit(&self, Size(w, h): Size, x: f64, y: f64) -> Option<Action> {
-        let dy = y - h as f64 / 2.;
-        let dx = w as f64 - x;
+    /// From the middle of the right edge.
+    fn local(size: Size, x: f64, y: f64) -> (f64, f64) {
+        let (x, y) = inside(Self::bounds(size), WIDTH, x, y);
+        (WIDTH - x, y - HEIGHT / 2.)
+    }
+    pub fn hit(&self, size: Size, x: f64, y: f64) -> Option<Action> {
+        let (dx, dy) = Self::local(size, x, y);
         if !self.expanded {
             return ((0.0..=24.).contains(&dx) && dy.abs() <= 24.).then_some(Fold);
         }
         let half = self.half_height();
-        if (dx - 36.).abs() > 24. || dy.abs() > half {
+        if (dx - MIDDLE).abs() > 24. || dy.abs() > half {
             return None;
         }
         let row = ((dy + half - PADDING) / ROW) as usize;
         self.actions().nth(row).or(Some(Disconnect))
     }
+    /// Whether somebody may be looking for it.
+    pub fn reached(size: Size, x: f64, y: f64) -> bool {
+        let (dx, dy) = Self::local(size, x, y);
+        (0.0..=REACH).contains(&dx) && dy.abs() <= REACH
+    }
+    pub fn visible(&self) -> bool {
+        self.expanded || self.near
+    }
+    fn on(&self, action: Action) -> bool {
+        match action {
+            Mute => self.muted,
+            KeyboardToggle => self.keyboard,
+            _ => false,
+        }
+    }
 
     fn tooltip(&self, action: Action) -> (&'static str, &'static str) {
         match action {
             Refocus => ("Focus on Mac", ""),
-            Menu => ("Search menus", "Ctrl + Shift + P"),
+            Menu => ("Search menus", "Ctrl+Shift+P"),
             Fullscreen => (
                 if self.full {
                     "Exit fullscreen"
                 } else {
                     "Enter fullscreen"
                 },
-                "Ctrl + Shift + Enter",
+                "Ctrl+Shift+Enter",
             ),
             Mute => (
                 if self.muted {
@@ -198,7 +255,7 @@ impl Bar {
                 } else {
                     "Mute audio"
                 },
-                "Ctrl + Shift + M",
+                "Ctrl+Shift+M",
             ),
             KeyboardToggle => (
                 if self.keyboard {
@@ -208,54 +265,12 @@ impl Bar {
                 },
                 "",
             ),
-            Disconnect => ("Disconnect", "Ctrl + Shift + Esc"),
-            Fold => ("", ""),
+            Disconnect => ("Disconnect", "Ctrl+Shift+Esc"),
+            Fold => ("Hide this", ""),
         }
     }
 }
-pub(super) fn canvas(w: i32, h: i32) -> Result<(ImageSurface, Context)> {
-    let surface = ImageSurface::create(Format::ARgb32, w * 2, h * 2)?;
-    let c = Context::new(&surface)?;
-    c.scale(2., 2.);
-    c.set_line_join(LineJoin::Round);
-    c.set_line_cap(LineCap::Round);
-    c.select_font_face("sans", FontSlant::Normal, FontWeight::Normal);
-    Ok((surface, c))
-}
-pub(super) fn rounded(c: &Context, Rect(x, y, w, h): Rect, r: f64) {
-    c.new_sub_path();
-    c.arc(x + w - r, y + r, r, -HALF, 0.);
-    c.arc(x + w - r, y + h - r, r, 0., HALF);
-    c.arc(x + r, y + h - r, r, HALF, PI);
-    c.arc(x + r, y + r, r, PI, PI + HALF);
-    c.close_path()
-}
-fn panel(c: &Context, b: Rect, r: f64) -> Result<()> {
-    let Rect(x, y, w, h) = b;
-    for i in 1..=6 {
-        let d = i as f64;
-        rounded(c, Rect(x - d, y + 2. - d, w + 2. * d, h + 2. * d), r + d);
-        c.set_source_rgba(0., 0., 0., 0.035);
-        c.fill()?;
-    }
-    rounded(c, b, r);
-    c.set_source_rgba(0.075, 0.085, 0.115, 0.96);
-    c.fill_preserve()?;
-    c.set_line_width(1.);
-    c.set_source_rgba(1., 1., 1., 0.2);
-    c.stroke()?;
-    Ok(())
-}
-fn legend(c: &Context, s: &str, x: f64, y: f64, size: f64) -> Result<()> {
-    c.set_font_size(size);
-    let e = c.text_extents(s)?;
-    c.move_to(
-        x - e.width() / 2. - e.x_bearing(),
-        y - e.height() / 2. - e.y_bearing(),
-    );
-    c.show_text(s)?;
-    Ok(())
-}
+
 /// A composition as it is drawn, next to text of the given height.
 #[derive(Clone, PartialEq, Eq)]
 pub struct DraftStyle {
@@ -264,14 +279,14 @@ pub struct DraftStyle {
     // Of the whole text.
     width: i32,
 }
-pub const DRAFT_SIZE: (i32, i32) = (480, 48);
+const DRAFT_MOST: i32 = 480;
 const DRAFT_PAD: i32 = 6;
 impl DraftStyle {
     pub fn new(draft: Draft, line: f64) -> Self {
         let size = (line * 0.8).clamp(13., 28.) as i32;
-        let width = canvas(1, 1).and_then(|(_, c)| {
-            draft_font(&c, &draft.text, size);
-            Ok(c.text_extents(&draft.text)?.x_advance())
+        let width = Pen::ruler().and_then(|pen| {
+            pen.font(size.into(), false);
+            pen.width(&draft.text)
         });
         Self {
             draft,
@@ -279,64 +294,58 @@ impl DraftStyle {
             width: width.unwrap_or_default().ceil() as i32,
         }
     }
-    fn height(&self) -> i32 {
-        self.size + 12
+    fn shown(&self) -> (i32, i32) {
+        let width = (self.width + 2 * DRAFT_PAD).min(DRAFT_MOST);
+        (width, self.size + 12)
     }
     /// Over the caret, but never outside the window.
     pub fn bounds(&self, Rect(x, y, _, line): Rect, Size(w, h): Size) -> Rect {
-        let width = (self.width + 2 * DRAFT_PAD).min(DRAFT_SIZE.0);
+        let (width, height) = self.shown();
         let inside = |v: f64, size: i32, limit: i32| v.min(f64::from(limit - size)).max(0.);
         Rect(
             inside(x - f64::from(DRAFT_PAD), width, w).round(),
-            inside(y + (line - f64::from(self.height())) / 2., self.height(), h).round(),
+            inside(y + (line - f64::from(height)) / 2., height, h).round(),
             width.into(),
-            self.height().into(),
+            height.into(),
         )
     }
 }
-fn draft_font(c: &Context, text: &str, size: i32) {
-    c.select_font_face(&family(text), FontSlant::Normal, FontWeight::Normal);
-    c.set_font_size(size.into());
-}
 pub fn draft(style: DraftStyle) -> Result<ImageSurface> {
-    let (surface, c) = canvas(DRAFT_SIZE.0, DRAFT_SIZE.1)?;
+    let (shown, height) = style.shown();
+    let (shown, height) = (f64::from(shown), f64::from(height));
+    // As large as the text of the app, whatever the size of ours is.
+    let (surface, pen) = Pen::unscaled(shown, height)?;
     let DraftStyle { draft, size, width } = &style;
-    let (height, pad) = (f64::from(style.height()), f64::from(DRAFT_PAD));
-    let shown = f64::from((width + 2 * DRAFT_PAD).min(DRAFT_SIZE.0));
-    rounded(&c, Rect(0.5, 0.5, shown - 1., height - 1.), 5.);
-    c.set_source_rgba(0.075, 0.085, 0.115, 0.96);
-    c.fill_preserve()?;
-    c.set_line_width(1.);
-    c.set_source_rgba(1., 1., 1., 0.25);
-    c.stroke_preserve()?;
-    c.clip();
-    draft_font(&c, &draft.text, *size);
-    let font = c.font_extents()?;
+    let (look, pad) = (pen.look(), f64::from(DRAFT_PAD));
+    let all = Rect(0., 0., shown, height);
+    pen.control(
+        all,
+        &Control {
+            fill: look.background,
+            border: look.foreground.fade(0.3).over(look.background),
+            width: 1.,
+        },
+    )?;
+    pen.outline(Rect(1., 1., shown - 2., height - 2.), 0.);
+    pen.c.clip();
+    pen.font((*size).into(), false);
     // The end is where typing goes on.
     let left = pad.min(shown - pad - f64::from(*width));
-    let baseline = (height + font.ascent() - font.descent()) / 2.;
     let after = |chars: usize| -> Result<f64> {
         let part: String = draft.text.chars().take(chars).collect();
-        Ok(left + c.text_extents(&part)?.x_advance())
+        Ok(left + pen.width(&part)?)
     };
     // fcitx5 keeps the cursor in front to align its candidates.
     if let Some((start, length)) = draft.chosen.filter(|chosen| *chosen != (0, 0)) {
         let (from, to) = (after(start)?, after(start + length)?);
-        if length > 0 {
-            c.set_source_rgba(0.35, 0.6, 1., 0.45);
-        } else {
-            c.set_source_rgb(0.58, 0.79, 0.99);
-        }
-        c.rectangle(from, 4., (to - from).max(1.5), height - 8.);
-        c.fill()?;
+        let color = look.accent.fade(if length > 0 { 0.35 } else { 1. });
+        let at = Rect(from, 4., (to - from).max(1.5), height - 8.);
+        pen.fill(at, 0., color)?;
     }
-    c.set_source_rgb(1., 1., 1.);
-    c.move_to(left, baseline);
-    c.show_text(&draft.text)?;
-    c.new_path();
-    c.set_source_rgba(1., 1., 1., 0.6);
-    c.rectangle(left, height - 4.5, f64::from(*width), 1.);
-    c.fill()?;
+    pen.ink(look.foreground);
+    pen.write(&draft.text, left, height / 2.)?;
+    let line = Rect(left, height - 4.5, f64::from(*width), 1.);
+    pen.fill(line, 0., look.accent)?;
     Ok(surface)
 }
 
@@ -349,137 +358,120 @@ pub struct Card {
     pub buttons: Vec<&'static str>,
     pub hover: Option<usize>,
 }
-const CARD_W: i32 = 460;
-const CARD_H: i32 = 210;
-const BUTTON: (f64, f64) = (150., 34.);
+const CARD_W: f64 = 480.;
+const CARD_EDGE: f64 = 20.;
+const CARD_LINE: f64 = 19.;
+const BUTTON_H: f64 = 34.;
+
+/// Where everything on a card is.
+struct Plan {
+    height: f64,
+    title: String,
+    hint: Vec<String>,
+    /// The line in the middle of the note.
+    note: f64,
+    buttons: Vec<Rect>,
+}
 
 impl Card {
-    /// In the middle, and smaller in a small window.
-    pub fn bounds(Size(w, h): Size) -> Rect {
-        let (w, h) = (f64::from(w), f64::from(h));
-        let (cw, ch) = (f64::from(CARD_W), f64::from(CARD_H));
-        let scale = (w / cw).min(h / ch).min(1.);
-        let (cw, ch) = (cw * scale, ch * scale);
-        Rect(((w - cw) / 2.).round(), ((h - ch) / 2.).round(), cw, ch)
+    fn plan(&self) -> Result<Plan> {
+        let pen = Pen::ruler()?;
+        let room = CARD_W - 2. * CARD_EDGE;
+        pen.font(14., true);
+        let title = pen.fitted(&self.title, room)?;
+        pen.font(12., false);
+        let hint = pen.wrap(&self.hint, room, 5)?;
+        let mut top = CARD_EDGE + 32. + CARD_LINE * hint.len() as f64;
+        // From the right, the last one first.
+        let mut buttons = vec![];
+        let mut right = CARD_W - CARD_EDGE;
+        for label in self.buttons.iter().rev() {
+            let width = (pen.width(label)? + 28.).max(88.).ceil();
+            buttons.push((right - width, width));
+            right -= width + 10.;
+        }
+        buttons.reverse();
+        // Next to them, if there is room.
+        pen.font(11., false);
+        let beside = pen.width(&self.note)? <= right - CARD_EDGE;
+        let note = if beside {
+            top + 14. + BUTTON_H / 2.
+        } else {
+            top += CARD_LINE + 4.;
+            top - CARD_LINE / 2.
+        };
+        top += 14.;
+        let button = |(x, width)| Rect(x, top, width, BUTTON_H);
+        Ok(Plan {
+            height: top + BUTTON_H + CARD_EDGE,
+            title,
+            hint,
+            note,
+            buttons: buttons.into_iter().map(button).collect(),
+        })
     }
-    fn button(&self, index: usize) -> Rect {
-        let (w, h) = BUTTON;
-        let step = w + 12.;
-        let left = (f64::from(CARD_W) - step * self.buttons.len() as f64 + 12.) / 2.;
-        Rect(left + step * index as f64, 124., w, h)
+    fn place(size: Size, plan: &Plan) -> Rect {
+        let middle = |_, h| (f64::from(size.1) - h) / 2.;
+        centered(size, (CARD_W, plan.height), middle)
+    }
+    /// In the middle, and smaller in a small window.
+    pub fn bounds(&self, size: Size) -> Result<Rect> {
+        Ok(Self::place(size, &self.plan()?))
     }
     pub fn hit(&self, size: Size, x: f64, y: f64) -> Option<usize> {
-        let Rect(left, top, w, _) = Self::bounds(size);
-        let scale = w / f64::from(CARD_W);
-        let (x, y) = ((x - left) / scale, (y - top) / scale);
-        (0..self.buttons.len()).find(|&i| {
-            let Rect(bx, by, bw, bh) = self.button(i);
-            (bx..=bx + bw).contains(&x) && (by..=by + bh).contains(&y)
-        })
+        let plan = self.plan().ok()?;
+        let (x, y) = inside(Self::place(size, &plan), CARD_W, x, y);
+        plan.buttons.iter().position(|button| button.contains(x, y))
     }
     #[cfg(test)]
     pub fn center(&self, size: Size, button: usize) -> (f64, f64) {
-        let Rect(left, top, w, _) = Self::bounds(size);
-        let scale = w / f64::from(CARD_W);
-        let Rect(x, y, w, h) = self.button(button);
-        (left + (x + w / 2.) * scale, top + (y + h / 2.) * scale)
+        let plan = self.plan().unwrap();
+        let Rect(left, top, w, _) = Self::place(size, &plan);
+        let Rect(x, y, bw, bh) = plan.buttons[button];
+        let scale = w / CARD_W;
+        (left + (x + bw / 2.) * scale, top + (y + bh / 2.) * scale)
     }
-}
-
-// Break between words, or anywhere in a text without spaces.
-fn wrap(c: &Context, text: &str, width: f64, rows: usize) -> Result<Vec<String>> {
-    let fits = |s: &str| -> Result<bool> { Ok(c.text_extents(s)?.x_advance() <= width) };
-    let mut lines = vec![];
-    let mut rest = text.trim();
-    while !rest.is_empty() {
-        if fits(rest)? {
-            lines.push(rest.to_owned());
-            break;
-        }
-        let last = lines.len() + 1 == rows;
-        let (mut end, mut space) = (0, None);
-        for (at, ch) in rest.char_indices() {
-            let next = at + ch.len_utf8();
-            let line = &rest[..next];
-            if !(if last {
-                fits(&format!("{line}…"))?
-            } else {
-                fits(line)?
-            }) {
-                break;
-            }
-            if ch == ' ' {
-                space = Some(at);
-            }
-            end = next;
-        }
-        if last {
-            lines.push(format!("{}…", rest[..end].trim_end()));
-            break;
-        }
-        // Even a single character may be too wide. Never loop forever.
-        let end = space
-            .unwrap_or(end)
-            .max(rest.chars().next().map_or(0, char::len_utf8));
-        lines.push(rest[..end].trim_end().to_owned());
-        rest = rest[end..].trim_start();
-    }
-    Ok(lines)
 }
 
 pub fn card(card: Card) -> Result<ImageSurface> {
-    let (surface, c) = canvas(CARD_W, CARD_H)?;
-    let (w, h) = (f64::from(CARD_W), f64::from(CARD_H));
-    panel(&c, Rect(8., 6., w - 16., h - 18.), 18.)?;
-    let font = |text: &str, size: f64, weight| {
-        c.select_font_face(&family(text), FontSlant::Normal, weight);
-        c.set_font_size(size);
-    };
-    // On one line whether or not a text has letters that reach below it.
-    let write = |text: &str, x: f64, y: f64| -> Result<()> {
-        let font = c.font_extents()?;
-        let left = x - c.text_extents(text)?.x_advance() / 2.;
-        c.move_to(left, y + (font.ascent() - font.descent()) / 2.);
-        c.show_text(text)?;
-        Ok(())
-    };
-    font(&card.title, 17., FontWeight::Bold);
-    let title = wrap(&c, &card.title, w - 60., 1)?;
-    c.set_source_rgb(0.96, 0.97, 1.);
-    write(title.first().map_or("", String::as_str), w / 2., 42.)?;
-    font(&card.hint, 13.5, FontWeight::Normal);
-    c.set_source_rgb(0.76, 0.80, 0.88);
-    let lines = wrap(&c, &card.hint, w - 60., 2)?;
-    // One line sits between title and buttons, like two do.
-    let top = if lines.len() == 1 { 82. } else { 73. };
-    for (i, line) in lines.iter().enumerate() {
-        write(line, w / 2., top + 20. * i as f64)?;
+    let plan = card.plan()?;
+    let (surface, pen) = Pen::new(CARD_W, plan.height)?;
+    let look = pen.look();
+    let text = look.popup.text;
+    pen.panel(Rect(0., 0., CARD_W, plan.height), &look.popup)?;
+    pen.font(14., true);
+    pen.ink(text);
+    pen.write(&plan.title, CARD_EDGE, CARD_EDGE + 9.)?;
+    pen.font(12., false);
+    pen.ink(text.fade(0.75));
+    for (i, line) in plan.hint.iter().enumerate() {
+        let middle = CARD_EDGE + 34. + CARD_LINE * i as f64;
+        pen.write(line, CARD_EDGE, middle)?;
     }
-    font("", 13.5, FontWeight::Normal);
-    for (i, label) in card.buttons.iter().enumerate() {
-        let rect = card.button(i);
-        let hovered = card.hover == Some(i);
-        // The first one helps, the other gives up.
-        if i == 0 && card.buttons.len() > 1 {
-            c.set_source_rgba(0.24, 0.50, 0.88, if hovered { 1. } else { 0.85 });
-        } else {
-            c.set_source_rgba(1., 1., 1., if hovered { 0.22 } else { 0.12 });
-        }
-        rounded(&c, rect, 9.);
-        c.fill()?;
-        c.set_source_rgb(0.97, 0.98, 1.);
-        write(label, rect.0 + rect.2 / 2., rect.1 + rect.3 / 2.)?;
+    for (i, (label, rect)) in card.buttons.iter().zip(&plan.buttons).enumerate() {
+        // The first one helps, the other gives up. Enter is for the first.
+        let helps = i == 0 && card.buttons.len() > 1;
+        let hot = card.hover == Some(i);
+        let (button, text) = match (helps, hot) {
+            (true, _) => look.main(hot),
+            (false, true) => (look.hot, text),
+            (false, false) => (look.normal, text),
+        };
+        pen.control(*rect, &button)?;
+        pen.ink(text);
+        pen.center(label, rect.0 + rect.2 / 2., rect.1 + rect.3 / 2.)?;
     }
-    c.set_source_rgb(0.56, 0.61, 0.70);
-    c.set_font_size(11.5);
-    write(&card.note, w / 2., 176.)?;
+    pen.font(11., false);
+    pen.ink(text.fade(0.55));
+    pen.write(&card.note, CARD_EDGE, plan.note)?;
     Ok(surface)
 }
 
-/// A command in a menu of the Mac app.
+/// A command in a menu of the Mac app, or a window to pick.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
-pub struct CommandRow {
+pub struct Row {
     pub title: String,
+    /// The menus that lead there, or the app.
     pub path: String,
     pub keys: String,
     pub enabled: bool,
@@ -487,230 +479,231 @@ pub struct CommandRow {
 }
 /// The search through all of them.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
-pub struct Commands {
+pub struct List {
+    pub placeholder: &'static str,
     pub query: String,
     pub draft: Draft,
-    pub rows: Vec<CommandRow>,
+    pub rows: Vec<Row>,
     pub chosen: usize,
     /// There are more before or after these.
     pub above: bool,
     pub below: bool,
     pub note: &'static str,
+    /// Where all of this is.
+    pub place: String,
 }
-const LIST_W: f64 = 600.;
+pub const LIST_W: f64 = 640.;
 const LIST_ROW: f64 = 34.;
 const FIELD_H: f64 = 50.;
 const LIST_EDGE: f64 = 8.;
-const LIST_H: f64 = FIELD_H + LIST_ROW * VISIBLE as f64 + 3. * LIST_EDGE;
-const FIELD_LEFT: f64 = 52.;
+const LIST_H: f64 = list_height(VISIBLE);
+const FIELD_LEFT: f64 = 20.;
+const FIELD_SIZE: f64 = 16.;
 
-impl Commands {
-    pub fn bounds(Size(w, h): Size) -> Rect {
-        let (w, h) = (f64::from(w), f64::from(h));
-        let scale = (w / LIST_W).min(h / LIST_H).min(1.);
-        let (lw, lh) = (LIST_W * scale, LIST_H * scale);
+pub const fn list_height(rows: usize) -> f64 {
+    let rows = if rows == 0 { 1 } else { rows };
+    FIELD_H + rows as f64 * LIST_ROW + LIST_EDGE
+}
+
+impl List {
+    pub fn bounds(size: Size) -> Rect {
         // A little above the middle, so that the first rows are where one looks.
-        Rect(((w - lw) / 2.).round(), ((h - lh) * 0.3).round(), lw, lh)
-    }
-    fn local(size: Size, x: f64, y: f64) -> (f64, f64) {
-        let Rect(left, top, w, _) = Self::bounds(size);
-        let scale = w / LIST_W;
-        ((x - left) / scale, (y - top) / scale)
-    }
-    fn height(&self) -> f64 {
-        let rows = self.rows.len().max(1) as f64;
-        FIELD_H + rows * LIST_ROW + LIST_EDGE
+        let top = |_, h| (f64::from(size.1) - h) * 0.3;
+        centered(size, (LIST_W, LIST_H), top)
     }
     pub fn contains(&self, size: Size, x: f64, y: f64) -> bool {
-        let (x, y) = Self::local(size, x, y);
-        (LIST_EDGE..=LIST_W - LIST_EDGE).contains(&x)
-            && (LIST_EDGE..=LIST_EDGE + self.height()).contains(&y)
+        let (x, y) = inside(Self::bounds(size), LIST_W, x, y);
+        Rect(0., 0., LIST_W, list_height(self.rows.len())).contains(x, y)
     }
     pub fn hit(&self, size: Size, x: f64, y: f64) -> Option<usize> {
-        let (_, inside) = Self::local(size, x, y);
-        let row = (inside - LIST_EDGE - FIELD_H) / LIST_ROW;
-        (self.contains(size, x, y) && row >= 0.)
+        let (x, y) = inside(Self::bounds(size), LIST_W, x, y);
+        self.row_at(x, y)
+    }
+    /// In its own units.
+    pub fn row_at(&self, x: f64, y: f64) -> Option<usize> {
+        let row = (y - FIELD_H) / LIST_ROW;
+        ((0.0..LIST_W).contains(&x) && row >= 0.)
             .then_some(row as usize)
             .filter(|row| *row < self.rows.len())
     }
+    fn typed(&self, pen: &Pen, text: &str) -> Result<f64> {
+        pen.font(FIELD_SIZE, false);
+        pen.width(text)
+    }
+    fn room(&self, pen: &Pen) -> Result<f64> {
+        pen.font(11., false);
+        let place = pen.width(&self.place)?;
+        let taken = if place > 0. { place + 20. } else { 0. };
+        Ok(LIST_W - 2. * FIELD_LEFT - taken)
+    }
     /// Where typing goes on, for the input method's candidates.
-    pub fn caret(&self, size: Size) -> Rect {
-        let Rect(left, top, w, _) = Self::bounds(size);
-        let scale = w / LIST_W;
-        let typed = canvas(1, 1).and_then(|(_, c)| {
-            c.select_font_face(&family(&self.query), FontSlant::Normal, FontWeight::Normal);
-            c.set_font_size(FIELD_SIZE);
-            Ok(c.text_extents(&self.query)?.x_advance())
+    pub fn caret(&self, bounds: Rect) -> Rect {
+        let scale = bounds.2 / LIST_W;
+        let at = Pen::ruler().and_then(|pen| {
+            let room = self.room(&pen)?;
+            Ok(self.typed(&pen, &self.query)?.min(room))
         });
-        let x = FIELD_LEFT + typed.unwrap_or_default().min(LIST_W - FIELD_LEFT - 40.);
         Rect(
-            left + x * scale,
-            top + (LIST_EDGE + 14.) * scale,
+            bounds.0 + (FIELD_LEFT + at.unwrap_or_default()) * scale,
+            bounds.1 + (FIELD_H / 2. - 11.) * scale,
             1.,
             22. * scale,
         )
     }
-}
-const FIELD_SIZE: f64 = 16.;
+    fn draw_field(&self, pen: &Pen) -> Result<()> {
+        let (look, middle) = (pen.look(), FIELD_H / 2. + 1.);
+        let text = look.menu.text;
+        let room = self.room(pen)?;
+        pen.font(11., false);
+        pen.ink(text.fade(0.5));
+        let place = LIST_W - FIELD_LEFT - pen.width(&self.place)?;
+        pen.write(&self.place, place, middle)?;
 
-pub fn commands(list: Commands) -> Result<ImageSurface> {
-    let (surface, c) = canvas(LIST_W as i32, LIST_H as i32)?;
-    let w = LIST_W - 2. * LIST_EDGE;
-    let font = |text: &str, size: f64| {
-        c.select_font_face(&family(text), FontSlant::Normal, FontWeight::Normal);
-        c.set_font_size(size);
-    };
-    // Returns where the text ends.
-    let write = |text: &str, x: f64, middle: f64| -> Result<f64> {
-        let font = c.font_extents()?;
-        c.move_to(x, middle + (font.ascent() - font.descent()) / 2.);
-        c.show_text(text)?;
-        c.new_path();
-        Ok(x + c.text_extents(text)?.x_advance())
-    };
-    let fit = |text: &str, width: f64| -> Result<String> {
-        Ok(wrap(&c, text, width, 1)?.pop().unwrap_or_default())
-    };
-    panel(&c, Rect(LIST_EDGE, LIST_EDGE, w, list.height()), 14.)?;
-    c.rectangle(LIST_EDGE, LIST_EDGE, w, list.height());
-    c.clip();
-    let line = LIST_EDGE + FIELD_H / 2.;
-    c.save()?;
-    c.translate(32., line);
-    c.set_source_rgb(0.62, 0.68, 0.78);
-    c.set_line_width(1.8);
-    c.new_sub_path();
-    c.arc(-1.5, -1.5, 6., 0., 2. * PI);
-    c.move_to(3., 3.);
-    c.line_to(8., 8.);
-    c.stroke()?;
-    c.restore()?;
-    c.set_source_rgba(1., 1., 1., 0.12);
-    c.rectangle(LIST_EDGE, LIST_EDGE + FIELD_H - 4., w, 1.);
-    c.fill()?;
-
-    // The end of a long text is where typing goes on.
-    let text = format!("{}{}", list.query, list.draft.text);
-    font(&text, FIELD_SIZE);
-    let room = LIST_W - FIELD_LEFT - 32.;
-    let width = c.text_extents(&text)?.x_advance();
-    let left = FIELD_LEFT + (room - width).min(0.);
-    c.save()?;
-    c.rectangle(FIELD_LEFT - 2., LIST_EDGE, room + 4., FIELD_H);
-    c.clip();
-    if text.is_empty() {
-        c.set_source_rgb(0.50, 0.55, 0.64);
-        write("Search menus", FIELD_LEFT + 4., line - 2.)?;
-    } else {
-        c.set_source_rgb(0.97, 0.98, 1.);
-        write(&text, left, line - 2.)?;
-    }
-    let before = |chars: usize| -> Result<f64> {
-        let part: String = list.draft.text.chars().take(chars).collect();
-        Ok(left + c.text_extents(&(list.query.clone() + &part))?.x_advance())
-    };
-    let drafted = list.draft.text.chars().count();
-    if drafted > 0 {
-        let from = before(0)?;
-        c.set_source_rgba(1., 1., 1., 0.6);
-        c.rectangle(from, line + 10., before(drafted)? - from, 1.);
-        c.fill()?;
-    }
-    let at = match list.draft.chosen {
-        Some((start, length)) if length > 0 => {
-            let from = before(start)?;
-            c.set_source_rgba(0.35, 0.6, 1., 0.35);
-            c.rectangle(from, line - 13., before(start + length)? - from, 22.);
-            c.fill()?;
-            start + length
-        }
-        _ => drafted,
-    };
-    c.set_source_rgb(0.42, 0.68, 1.);
-    c.rectangle(before(at)? + 1., line - 12., 1.6, 21.);
-    c.fill()?;
-    c.restore()?;
-
-    let first = LIST_EDGE + FIELD_H;
-    if !list.note.is_empty() {
-        c.set_source_rgb(0.62, 0.67, 0.76);
-        font(list.note, 13.5);
-        write(list.note, 24., first + LIST_ROW / 2.)?;
-    }
-    let signs = key_signs();
-    for (i, row) in list.rows.iter().enumerate() {
-        let top = first + LIST_ROW * i as f64;
-        let middle = top + LIST_ROW / 2.;
-        let chosen = i == list.chosen;
-        if chosen {
-            rounded(&c, Rect(14., top + 1., LIST_W - 28., LIST_ROW - 2.), 8.);
-            c.set_source_rgba(0.24, 0.50, 0.88, if row.enabled { 0.9 } else { 0.35 });
-            c.fill()?;
-        }
-        let shade = |bright: f64| {
-            let dim = if row.enabled { 1. } else { 0.5 };
-            c.set_source_rgba(0.96, 0.97, 1., bright * dim);
+        // The end of a long text is where typing goes on.
+        let all = format!("{}{}", self.query, self.draft.text);
+        let left = FIELD_LEFT + (room - self.typed(pen, &all)?).min(0.);
+        pen.c.save()?;
+        pen.outline(Rect(FIELD_LEFT - 2., 0., room + 4., FIELD_H), 0.);
+        pen.c.clip();
+        let before = |chars: usize| -> Result<f64> {
+            let part: String = self.draft.text.chars().take(chars).collect();
+            Ok(left + self.typed(pen, &(self.query.clone() + &part))?)
         };
-        // From the right: how to do this without looking for it.
-        let mut right = LIST_W - 26.;
-        shade(if chosen { 0.95 } else { 0.62 });
-        for part in key_parts(&row.keys, signs.is_some()).iter().rev() {
-            match &signs {
-                Some(signs) if part.chars().all(|c| KEY_SIGNS.contains(c)) => {
-                    c.select_font_face(signs, FontSlant::Normal, FontWeight::Normal);
-                    c.set_font_size(13.);
-                }
-                _ => font(part, 13.),
+        let drafted = self.draft.text.chars().count();
+        let at = match self.draft.chosen {
+            Some((start, length)) if length > 0 => {
+                let (from, to) = (before(start)?, before(start + length)?);
+                let chosen = Rect(from, middle - 11., to - from, 22.);
+                pen.fill(chosen, 0., look.accent.fade(0.35))?;
+                start + length
             }
-            right -= c.text_extents(part)?.x_advance();
-            write(part, right, middle)?;
+            _ => drafted,
+        };
+        pen.font(FIELD_SIZE, false);
+        if all.is_empty() {
+            pen.ink(text.fade(0.55));
+            pen.write(self.placeholder, FIELD_LEFT + 4., middle)?;
+        } else {
+            pen.ink(text);
+            pen.write(&all, left, middle)?;
         }
-        shade(1.);
+        if drafted > 0 {
+            let from = before(0)?;
+            let line = Rect(from, middle + 11., before(drafted)? - from, 1.);
+            pen.fill(line, 0., look.accent)?;
+        }
+        let caret = Rect(before(at)?, middle - 11., 2., 22.);
+        pen.fill(caret, 0., look.accent)?;
+        pen.c.restore()?;
+        Ok(())
+    }
+    fn draw_row(&self, pen: &Pen, row: &Row, top: f64, chosen: bool) -> Result<()> {
+        let (look, middle) = (pen.look(), top + LIST_ROW / 2.);
+        let dim = if row.enabled { 1. } else { 0.5 };
+        let text = |bright: f32| pen.ink(look.menu.text.fade(bright * dim));
+        if chosen {
+            let at = Rect(LIST_EDGE, top, LIST_W - 2. * LIST_EDGE, LIST_ROW);
+            pen.fill(at, look.corner(6.).into(), look.selected.fade(dim))?;
+        }
+        // From the right: how to do this without looking for it.
+        pen.font(12., false);
+        text(if chosen { 0.9 } else { 0.6 });
+        let mut right = LIST_W - FIELD_LEFT;
+        let signs = key_signs(&look.font);
+        for part in key_parts(&row.keys, signs).iter().rev() {
+            right -= pen.width(part)?;
+            pen.write(part, right, middle)?;
+            // Some fonts draw signs wider than they say.
+            right -= if signs { 3. } else { 0. };
+        }
+        if !row.keys.is_empty() {
+            right -= 13.;
+        }
+        pen.font(13., false);
+        if chosen {
+            pen.ink(look.selected_text.fade(dim));
+        } else {
+            text(1.);
+        }
+        let room = right - FIELD_LEFT - if row.marked { 20. } else { 0. };
+        let title = pen.fitted(&row.title, room.max(60.))?;
+        let mut end = pen.write(&title, FIELD_LEFT, middle)?;
         if row.marked {
-            c.set_line_width(1.6);
-            c.move_to(20., middle);
-            c.line_to(22.5, middle + 3.);
-            c.line_to(27., middle - 3.5);
-            c.stroke()?;
+            pen.ink(look.accent.fade(dim));
+            pen.c.set_line_width(1.6);
+            pen.c.move_to(end + 9., middle);
+            pen.c.line_to(end + 12.5, middle + 3.5);
+            pen.c.line_to(end + 18.5, middle - 4.);
+            pen.c.stroke()?;
+            end += 20.;
         }
-        font(&row.title, 14.);
-        let title = fit(&row.title, (right - 48.).max(60.))?;
-        let end = write(&title, 32., middle)? + 14.;
-        if right - end > 70. {
-            shade(if chosen { 0.8 } else { 0.5 });
-            font(&row.path, 12.);
-            write(&fit(&row.path, right - end - 16.)?, end, middle)?;
+        end += 14.;
+        if right - end > 60. {
+            text(if chosen { 0.7 } else { 0.5 });
+            pen.font(11., false);
+            pen.write(&pen.fitted(&row.path, right - end)?, end, middle)?;
         }
+        Ok(())
     }
-    // Something half hidden tells that there is more.
-    for (more, y) in [
-        (list.above, first),
-        (list.below, first + LIST_ROW * list.rows.len() as f64 - 1.),
-    ] {
-        if more {
-            c.set_source_rgba(1., 1., 1., 0.28);
-            rounded(&c, Rect(LIST_W / 2. - 14., y, 28., 2.), 1.);
-            c.fill()?;
+    fn draw(&self, pen: &Pen) -> Result<()> {
+        self.draw_field(pen)?;
+        let text = pen.look().menu.text;
+        if !self.note.is_empty() {
+            pen.ink(text.fade(0.6));
+            pen.font(12., false);
+            pen.write(self.note, FIELD_LEFT, FIELD_H + LIST_ROW / 2.)?;
         }
+        for (i, row) in self.rows.iter().enumerate() {
+            let top = FIELD_H + LIST_ROW * i as f64;
+            self.draw_row(pen, row, top, i == self.chosen)?;
+        }
+        // Something half hidden tells that there is more.
+        let end = FIELD_H + LIST_ROW * self.rows.len() as f64;
+        for (more, y) in [(self.above, FIELD_H - 4.), (self.below, end + 2.)] {
+            if more {
+                let at = Rect(LIST_W / 2. - 14., y, 28., 2.);
+                pen.fill(at, 1., text.fade(0.3))?;
+            }
+        }
+        Ok(())
     }
+}
+
+/// Over the picture of an app.
+pub fn list(list: List) -> Result<ImageSurface> {
+    let (surface, pen) = Pen::new(LIST_W, LIST_H)?;
+    let shown = Rect(0., 0., LIST_W, list_height(list.rows.len()));
+    pen.panel(shown, &pen.look().menu)?;
+    list.draw(&pen)?;
+    Ok(surface)
+}
+/// In a window of its own, which the desktop has given a border.
+pub fn full_list(list: &List, height: f64) -> Result<ImageSurface> {
+    let (surface, pen) = Pen::new(LIST_W, height)?;
+    pen.ink(Color {
+        alpha: 1.,
+        ..pen.look().menu.background
+    });
+    pen.c.paint()?;
+    list.draw(&pen)?;
     Ok(surface)
 }
 
-// The signs come from a font of their own. Without one, words have to do.
+// The signs come from a font that has them all. Without one, words have to do.
 fn key_parts(keys: &str, signs: bool) -> Vec<String> {
     let mut rest = keys;
-    let mut before = String::new();
+    let mut parts = vec![];
     while let Some(sign) = rest
         .chars()
         .next()
         .filter(|c| "⌃⌥⇧⌘".contains(*c) && rest.chars().count() > 1)
     {
-        before.push_str(match sign {
-            _ if signs => &rest[..sign.len_utf8()],
-            '⌃' => "Ctrl+",
-            '⌥' => "Alt+",
-            '⇧' => "Shift+",
-            _ => "Super+",
+        parts.push(match sign {
+            _ if signs => sign.to_string(),
+            '⌃' => "Ctrl+".into(),
+            '⌥' => "Alt+".into(),
+            '⇧' => "Shift+".into(),
+            _ => "Super+".into(),
         });
         rest = &rest[sign.len_utf8()..];
     }
@@ -726,131 +719,180 @@ fn key_parts(keys: &str, signs: bool) -> Vec<String> {
         "↘" if !signs => "End",
         key => key,
     };
-    vec![before, key.into()]
+    parts.push(key.into());
+    parts
 }
 
-pub const NOTICE_SIZE: (i32, i32) = (308, 84);
+const NOTICE_HINT: &str = "Ctrl+Shift+Esc to disconnect";
+const NOTICE_H: f64 = 58.;
 
+fn notice_width(notice: &str) -> f64 {
+    let width = || {
+        let pen = Pen::ruler()?;
+        pen.font(13., true);
+        let first = pen.width(notice)?;
+        pen.font(11., false);
+        anyhow::Ok(first.max(pen.width(NOTICE_HINT)?))
+    };
+    (width().unwrap_or(260.) + 40.).ceil()
+}
+pub fn notice_bounds(notice: &str, size: Size) -> Rect {
+    centered(size, (notice_width(notice), NOTICE_H), |scale, _| {
+        10. * scale
+    })
+}
 pub fn notice(notice: &'static str) -> Result<ImageSurface> {
-    let (surface, c) = canvas(NOTICE_SIZE.0, NOTICE_SIZE.1)?;
-    panel(&c, Rect(7., 6., 294., 68.), 16.)?;
-    c.set_source_rgb(0.94, 0.95, 1.);
-    legend(&c, notice, 154., 29., 16.)?;
-    c.set_source_rgb(0.70, 0.76, 0.86);
-    legend(&c, "Ctrl + Shift + Esc to disconnect", 154., 52., 13.)?;
+    let width = notice_width(notice);
+    let (surface, pen) = Pen::new(width, NOTICE_H)?;
+    let popup = &pen.look().popup;
+    pen.panel(Rect(0., 0., width, NOTICE_H), popup)?;
+    pen.font(13., true);
+    pen.ink(popup.text);
+    pen.center(notice, width / 2., 21.)?;
+    pen.font(11., false);
+    pen.ink(popup.text.fade(0.6));
+    pen.center(NOTICE_HINT, width / 2., 40.)?;
     Ok(surface)
 }
+
 pub fn keyboard(k: Keyboard) -> Result<ImageSurface> {
-    let (s, c) = canvas(780, 310)?;
-    rounded(&c, Rect(0., 0., 780., 310.), 18.);
-    c.set_source_rgb(0.085, 0.095, 0.125);
-    c.fill()?;
-    c.set_source_rgb(0.81, 0.85, 0.93);
-    legend(&c, "US keyboard", 70., 25., 15.)?;
+    let (surface, pen) = Pen::new(keys::WIDTH, keys::HEIGHT)?;
+    let look = pen.look();
+    let text = look.popup.text;
+    pen.panel(Rect(0., 0., keys::WIDTH, keys::HEIGHT), &look.popup)?;
+    pen.font(12., false);
+    pen.ink(text.fade(0.6));
+    pen.write("US keyboard", 20., 25.)?;
     for key in keys::layout() {
         let hover = k.hover == Some(key.cap);
-        let text = if k.shifted(key.cap) {
+        let label = if k.shifted(key.cap) {
             &key.shifted
         } else {
             &key.normal
         };
         let Rect(x, y, w, h) = key.rect;
-        let single = text.chars().count() == 1;
-        if k.active(key.cap) || (hover && k.pressed == k.hover) {
-            c.set_source_rgb(0.20, 0.45, 0.78)
-        } else if hover {
-            c.set_source_rgb(0.35, 0.39, 0.47)
-        } else if single {
-            c.set_source_rgb(0.25, 0.27, 0.32)
+        let single = label.chars().count() == 1;
+        let down = k.active(key.cap) || (hover && k.pressed == k.hover);
+        let fill = match () {
+            _ if down => look.accent,
+            _ if hover => text.fade(0.2),
+            _ if single => text.fade(0.1),
+            _ => text.fade(0.05),
+        };
+        pen.fill(key.rect, look.corner(6.).into(), fill)?;
+        pen.ink(if down {
+            look.text_on(look.accent)
         } else {
-            c.set_source_rgb(0.18, 0.20, 0.25)
-        }
-        rounded(&c, key.rect, 8.);
-        c.fill()?;
-        c.set_source_rgb(0.96, 0.97, 1.);
+            text
+        });
         let (x, y) = (x + w / 2., y + h / 2.);
-        let angle = match text.as_str() {
+        let angle = match label.as_str() {
             "↑" => -HALF,
             "↓" => HALF,
             "←" => PI,
             "→" => 0.,
             _ => {
-                legend(&c, text, x, y, if single { 19. } else { 14. })?;
+                pen.font(if single { 17. } else { 12. }, false);
+                pen.center(label, x, y)?;
                 continue;
             }
         };
+        let c = &pen.c;
         c.save()?;
         c.translate(x, y);
         c.rotate(angle);
-        c.set_line_width(1.8);
-        c.move_to(-7., 0.);
-        c.line_to(7., 0.);
-        c.move_to(1., -6.);
-        c.line_to(7., 0.);
-        c.line_to(1., 6.);
+        c.set_line_width(1.6);
+        c.move_to(-6., 0.);
+        c.line_to(6., 0.);
+        c.move_to(1., -5.);
+        c.line_to(6., 0.);
+        c.line_to(1., 5.);
         c.stroke()?;
         c.restore()?;
-    }
-    Ok(s)
-}
-pub fn toolbar(bar: Bar) -> Result<ImageSurface> {
-    let (surface, c) = canvas(WIDTH, HEIGHT)?;
-    c.translate(WIDTH as f64 - 36., HEIGHT as f64 / 2.);
-    if !bar.expanded {
-        c.translate(24., 0.);
-        panel(&c, Rect(-12., -24., 40., 48.), 14.)?;
-        c.scale(-1., 1.);
-        icon(&c, bar, Fold)?;
-        return Ok(surface);
-    }
-    let half = bar.half_height();
-    panel(&c, Rect(-24., -half, 48., 2. * half), 24.)?;
-    c.translate(0., -half + PADDING + ROW / 2.);
-    for action in bar.actions() {
-        c.save()?;
-        if action != Disconnect {
-            c.set_source_rgba(1., 1., 1., 0.15);
-            c.rectangle(-12., ROW / 2. - 0.5, 24., 1.);
-            c.fill()?;
-        }
-        if bar.hover == Some(action) && action != Fold {
-            tooltip(&c, bar, action)?;
-        }
-        icon(&c, bar, action)?;
-        c.restore()?;
-        c.translate(0., ROW);
     }
     Ok(surface)
 }
 
-fn tooltip(c: &Context, bar: Bar, action: Action) -> Result<()> {
-    let (label, shortcut) = bar.tooltip(action);
-    c.arc(0., 0., 18., 0., 2. * PI);
-    if action == Disconnect {
-        c.set_source_rgba(1., 0.25, 0.28, 0.22)
-    } else {
-        c.set_source_rgba(1., 1., 1., 0.14)
+pub fn toolbar(bar: Bar) -> Result<ImageSurface> {
+    let (surface, pen) = Pen::new(WIDTH, HEIGHT)?;
+    let (c, look) = (&pen.c, pen.look());
+    if !bar.expanded {
+        // The rest of it is outside of the window.
+        pen.panel(Rect(WIDTH - 20., HEIGHT / 2. - 22., 60., 44.), &look.popup)?;
+        c.translate(WIDTH - 9., HEIGHT / 2.);
+        c.scale(-1., 1.);
+        icon(&pen, bar, Fold)?;
+        return Ok(surface);
     }
-    c.fill()?;
-    panel(c, Rect(-186., -23., 152., 46.), 12.)?;
-    c.select_font_face("sans", FontSlant::Normal, FontWeight::Bold);
-    c.set_font_size(13.);
-    c.set_source_rgb(1., 1., 1.);
-    c.move_to(-173., if shortcut.is_empty() { 5. } else { -3. });
-    c.show_text(label)?;
-    c.select_font_face("sans", FontSlant::Normal, FontWeight::Normal);
-    c.set_font_size(11.5);
-    c.set_source_rgb(0.73, 0.76, 0.82);
-    c.move_to(-173., 13.);
-    c.show_text(shortcut)?;
-    c.new_path();
+    let half = bar.half_height();
+    let (left, top) = (WIDTH - MIDDLE - 24., HEIGHT / 2. - half);
+    pen.panel(Rect(left, top, 48., 2. * half), &look.popup)?;
+    for (i, action) in bar.actions().enumerate() {
+        let middle = top + PADDING + ROW * (i as f64 + 0.5);
+        // What is about this window, and what is about the connection.
+        if action == Fold {
+            let line = Rect(left + 12., middle - ROW / 2. - 0.5, 24., 1.);
+            pen.fill(line, 0., look.popup.text.fade(0.18))?;
+        }
+        let at = Rect(left + 7., middle - 16., 34., 32.);
+        if bar.on(action) {
+            pen.control(at, &look.chosen)?;
+        }
+        if bar.hover == Some(action) {
+            pen.control(at, &hovered(&pen, action))?;
+            tooltip(&pen, bar, action, left - 8., middle)?;
+        }
+        c.save()?;
+        c.translate(WIDTH - MIDDLE, middle);
+        icon(&pen, bar, action)?;
+        c.restore()?;
+    }
+    Ok(surface)
+}
+
+fn hovered(pen: &Pen, action: Action) -> Control {
+    let look = pen.look();
+    if action != Disconnect {
+        return look.hot;
+    }
+    Control {
+        fill: look.alarm().fade(0.16),
+        border: look.alarm().fade(0.5),
+        width: look.hot.width,
+    }
+}
+
+fn tooltip(pen: &Pen, bar: Bar, action: Action, right: f64, middle: f64) -> Result<()> {
+    let (label, shortcut) = bar.tooltip(action);
+    let text = pen.look().popup.text;
+    pen.font(11., false);
+    let below = pen.width(shortcut)?;
+    pen.font(12., false);
+    let width = pen.width(label)?.max(below) + 24.;
+    let height = if shortcut.is_empty() { 30. } else { 46. };
+    // The first and the last one have less room.
+    let top = (middle - height / 2.).clamp(0., HEIGHT - height);
+    let left = right - width;
+    pen.panel(Rect(left, top, width, height), &pen.look().popup)?;
+    pen.ink(text);
+    pen.write(label, left + 12., top + 15.)?;
+    pen.font(11., false);
+    pen.ink(text.fade(0.6));
+    pen.write(shortcut, left + 12., top + 31.)?;
     Ok(())
 }
 
-fn icon(c: &Context, bar: Bar, action: Action) -> Result<()> {
+fn icon(pen: &Pen, bar: Bar, action: Action) -> Result<()> {
+    let (c, look) = (&pen.c, pen.look());
+    let hover = bar.hover == Some(action);
     c.new_path();
-    c.set_line_width(1.9);
-    c.set_source_rgb(0.96, 0.97, 1.);
+    c.set_line_width(1.7);
+    pen.ink(match action {
+        Disconnect if hover => look.alarm(),
+        _ if bar.on(action) => look.strong(),
+        _ if hover => look.popup.text,
+        _ => look.popup.text.fade(0.8),
+    });
     match action {
         Fullscreen => {
             for _ in 0..4 {
@@ -863,7 +905,7 @@ fn icon(c: &Context, bar: Bar, action: Action) -> Result<()> {
             c.stroke()?;
         }
         Refocus => {
-            rounded(c, Rect(-9., -7., 18., 14.), 2.);
+            pen.outline(Rect(-9., -7., 18., 14.), look.corner(2.).into());
             c.stroke()?;
             c.move_to(-9., -3.);
             c.line_to(9., -3.);
@@ -897,10 +939,7 @@ fn icon(c: &Context, bar: Bar, action: Action) -> Result<()> {
             c.stroke()?;
         }
         KeyboardToggle => {
-            if bar.keyboard {
-                c.set_source_rgb(0.45, 0.78, 1.)
-            }
-            rounded(c, Rect(-10., -7., 20., 14.), 3.);
+            pen.outline(Rect(-10., -7., 20., 14.), look.corner(3.).into());
             c.stroke()?;
             for y in [-4., 0.] {
                 for x in [-6., -2., 2., 6.] {
@@ -911,7 +950,6 @@ fn icon(c: &Context, bar: Bar, action: Action) -> Result<()> {
             c.fill()?;
         }
         Disconnect => {
-            c.set_source_rgb(1., 0.45, 0.45);
             c.new_sub_path();
             c.arc(0., 0., 8., -0.87, PI + 0.87);
             c.move_to(0., -9.);
@@ -919,12 +957,6 @@ fn icon(c: &Context, bar: Bar, action: Action) -> Result<()> {
             c.stroke()?;
         }
         Fold => {
-            if bar.hover == Some(Fold) {
-                c.set_source_rgb(1., 1., 1.)
-            } else {
-                c.set_source_rgb(0.74, 0.79, 0.88)
-            }
-            c.set_line_width(2.);
             c.move_to(-2.5, -5.);
             c.line_to(2.5, 0.);
             c.line_to(-2.5, 5.);
@@ -940,190 +972,286 @@ pub fn dragged(label: &str, ready: bool) -> Result<ImageSurface> {
     // Beside the pointer, not under it.
     const LEFT: f64 = 16.;
     const TOP: f64 = 12.;
-    const SIZE: f64 = 13.;
-    let font = |c: &Context| {
-        c.select_font_face(&family(label), FontSlant::Normal, FontWeight::Normal);
-        c.set_font_size(SIZE);
-    };
-    let (_, c) = canvas(1, 1)?;
-    font(&c);
-    let label = wrap(&c, label, 260., 1)?.pop().unwrap_or_default();
-    let width = c.text_extents(&label)?.x_advance().ceil();
-    let (w, h) = (width + 44., 30.);
-    let (surface, c) = canvas((LEFT + w + 8.) as i32, (TOP + h + 10.) as i32)?;
-    panel(&c, Rect(LEFT, TOP, w, h), 8.)?;
-    let middle = TOP + h / 2.;
+    const HIGH: f64 = 32.;
+    let pen = Pen::ruler()?;
+    pen.font(12., false);
+    let label = pen.fitted(label, 280.)?;
+    let width = pen.width(&label)?.ceil() + 46.;
+    let (surface, pen) = Pen::doubled(LEFT + width, TOP + HIGH)?;
+    let look = pen.look();
+    pen.panel(Rect(LEFT, TOP, width, HIGH), &look.popup)?;
+    let middle = TOP + HIGH / 2.;
     let bright = if ready { 1. } else { 0.45 };
     // A sheet of paper with a folded corner.
-    c.set_source_rgba(0.58, 0.79, 0.99, bright);
+    pen.ink(look.accent.fade(bright));
+    let c = &pen.c;
     c.set_line_width(1.4);
     c.new_path();
-    c.move_to(LEFT + 17., middle - 6.5);
-    c.line_to(LEFT + 12., middle - 6.5);
-    c.line_to(LEFT + 12., middle + 6.5);
-    c.line_to(LEFT + 22., middle + 6.5);
-    c.line_to(LEFT + 22., middle - 1.5);
-    c.line_to(LEFT + 17., middle - 6.5);
-    c.line_to(LEFT + 17., middle - 1.5);
-    c.line_to(LEFT + 22., middle - 1.5);
+    c.move_to(LEFT + 18., middle - 6.5);
+    c.line_to(LEFT + 13., middle - 6.5);
+    c.line_to(LEFT + 13., middle + 6.5);
+    c.line_to(LEFT + 23., middle + 6.5);
+    c.line_to(LEFT + 23., middle - 1.5);
+    c.line_to(LEFT + 18., middle - 6.5);
+    c.line_to(LEFT + 18., middle - 1.5);
+    c.line_to(LEFT + 23., middle - 1.5);
     c.stroke()?;
-    c.set_source_rgba(0.95, 0.97, 1., bright);
-    font(&c);
-    let font = c.font_extents()?;
-    c.move_to(LEFT + 32., middle + (font.ascent() - font.descent()) / 2.);
-    c.show_text(&label)?;
+    pen.ink(look.popup.text.fade(bright));
+    pen.font(12., false);
+    pen.write(&label, LEFT + 32., middle)?;
     Ok(surface)
 }
 
-#[test]
-fn toolbar_rows() {
-    let size = Size(1200, 800);
-    for (app, menu, top, rows) in [
-        (
-            false,
-            false,
-            300,
-            &[Fullscreen, Mute, KeyboardToggle, Fold, Disconnect][..],
-        ),
-        (false, true, 281, &ACTIONS[1..]),
-        (true, true, 262, ACTIONS),
-    ] {
-        let bar = Bar {
-            app,
-            menu,
-            expanded: true,
-            muted: false,
-            keyboard: false,
-            full: false,
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::viewer::style::wear;
+    use omaportal_session::look::Look;
+
+    /// Ordinary text, and larger one.
+    fn at_each_size(check: impl Fn(f64) -> Result<()>) -> Result<()> {
+        for scale in [1., 1.5] {
+            wear(Look {
+                scale: scale as f32,
+                ..Look::default()
+            });
+            check(scale)?;
+        }
+        Ok(())
+    }
+    fn fits(Rect(x, y, w, h): Rect, size: Size) -> bool {
+        // Whole units, so that half of one may be missing.
+        x >= -0.5 && y >= -0.5 && x + w <= size.0 as f64 + 1. && y + h <= size.1 as f64 + 1.
+    }
+
+    #[test]
+    fn toolbar_rows() {
+        let size = Size(1200, 800);
+        for (app, menu, top, rows) in [
+            (
+                false,
+                false,
+                300,
+                &[Fullscreen, Mute, KeyboardToggle, Fold, Disconnect][..],
+            ),
+            (false, true, 281, &ACTIONS[1..]),
+            (true, true, 262, ACTIONS),
+        ] {
+            let bar = Bar {
+                app,
+                menu,
+                expanded: true,
+                near: false,
+                muted: false,
+                keyboard: false,
+                full: false,
+                hover: None,
+            };
+            for y in 0..800 {
+                let expected = if (top..=800 - top).contains(&y) {
+                    let row = ((y - top - 5) / 38) as usize;
+                    Some(rows[row.min(rows.len() - 1)])
+                } else {
+                    None
+                };
+                assert_eq!(bar.hit(size, 1164., y as f64), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn toolbar_waits_for_the_pointer() -> Result<()> {
+        let size = Size(1200, 800);
+        let mut bar = Bar {
+            app: true,
+            menu: true,
+            expanded: false,
+            near: false,
+            muted: true,
+            keyboard: true,
+            full: true,
             hover: None,
         };
-        for y in 0..800 {
-            let expected = if (top..=800 - top).contains(&y) {
-                let row = ((y - top - 5) / 38) as usize;
-                Some(rows[row.min(rows.len() - 1)])
-            } else {
-                None
+        assert!(!bar.visible());
+        at_each_size(|scale| {
+            // It appears before a click could hit it.
+            for (dx, dy) in [(1., 0.), (24., 24.), (24., -24.)] {
+                let (x, y) = (1200. - dx * scale, 400. + dy * scale);
+                assert_eq!(bar.hit(size, x, y), Some(Fold));
+                assert!(Bar::reached(size, x, y));
+            }
+            assert!(Bar::reached(size, 1200. - 80. * scale, 400.));
+            assert!(!Bar::reached(size, 1200. - 100. * scale, 400.));
+            assert!(!Bar::reached(size, 1190., 400. - 100. * scale));
+            assert_eq!(bar.hit(size, 1190., 400. - 40. * scale), None);
+            Ok(())
+        })?;
+        bar.near = true;
+        assert!(bar.visible());
+        bar.expanded = true;
+        for action in ACTIONS {
+            bar.hover = Some(*action);
+            assert_eq!(toolbar(bar)?.width(), 2 * 384);
+        }
+        // All of it is in a small window, too.
+        let small = Size(300, 200);
+        assert!(fits(Bar::bounds(small), small));
+        assert_eq!(bar.hit(small, 276., 100.), Some(Mute));
+        Ok(())
+    }
+
+    #[test]
+    fn banner_hits_and_renders() -> Result<()> {
+        use BannerAction::*;
+        at_each_size(|_| {
+            for (kind, actions) in [
+                (BannerKind::SameApp, &[Focus, Admit, Dismiss][..]),
+                (BannerKind::OtherApp, &[Focus, Dismiss]),
+                (BannerKind::Link, &[OnMac, Dismiss]),
+            ] {
+                for size in [Size(1200, 800), Size(320, 200)] {
+                    let mut shown = Banner { kind, hover: None };
+                    let Rect(x, y, w, _) = shown.bounds(size);
+                    assert!(fits(shown.bounds(size), size));
+                    assert!(shown.contains(size, x + 9., y + 9.));
+                    assert!(!shown.contains(size, x - 2., y + 9.));
+                    assert_eq!(shown.hit(size, x + w / 2., y + 4.), None);
+                    for action in actions {
+                        let (x, y) = shown.center(size, *action);
+                        assert_eq!(shown.hit(size, x, y), Some(*action));
+                        shown.hover = Some(*action);
+                        assert!(banner(shown)?.width() > 700);
+                    }
+                }
+            }
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn a_list_fits_its_window() -> Result<()> {
+        let row = |title: &str| Row {
+            title: title.into(),
+            path: "檔案 › 輸出".into(),
+            keys: "⇧⌘S".into(),
+            enabled: true,
+            marked: true,
+        };
+        at_each_size(|_| {
+            let mut shown = List {
+                query: "存".into(),
+                rows: vec![row("儲存為…"), row(&"Very long ".repeat(40)), row("")],
+                above: true,
+                below: true,
+                note: "note",
+                ..List::default()
             };
-            assert_eq!(bar.hit(size, 1164., y as f64), expected);
-        }
+            for size in [Size(1200, 800), Size(300, 200)] {
+                let bounds = List::bounds(size);
+                assert!(fits(bounds, size));
+                let Rect(x, y, w, _) = bounds;
+                let scale = w / LIST_W;
+                let at = |inside: f64| y + inside * scale;
+                let middle = x + w / 2.;
+                assert_eq!(shown.hit(size, middle, at(20.)), None);
+                assert_eq!(shown.hit(size, middle, at(FIELD_H + 2.)), Some(0));
+                let third = at(FIELD_H + 2.5 * LIST_ROW);
+                assert_eq!(shown.hit(size, middle, third), Some(2));
+                let after = at(FIELD_H + 3.5 * LIST_ROW);
+                assert_eq!(shown.hit(size, middle, after), None);
+                assert!(shown.contains(size, middle, at(20.)));
+                assert!(!shown.contains(size, middle, after));
+                assert_eq!(shown.hit(size, x - 1., at(FIELD_H + 2.)), None);
+                let caret = shown.caret(bounds);
+                assert!(caret.0 > x + FIELD_LEFT * scale && caret.0 < x + w);
+            }
+            let bounds = List::bounds(Size(1200, 800));
+            let short = shown.caret(bounds).0;
+            shown.query = "a long search ".repeat(20);
+            let long = shown.caret(bounds).0;
+            assert!(long > short && long < bounds.0 + bounds.2);
+            shown.place = "studio".into();
+            assert!(shown.caret(bounds).0 < long);
+            shown.draft.text = "嘸蝦米".into();
+            for chosen in [None, Some((0, 0)), Some((1, 1)), Some((9, 9))] {
+                shown.draft.chosen = chosen;
+                assert!(list(shown.clone())?.width() >= 2 * LIST_W as i32);
+                full_list(&shown, 300.)?;
+            }
+            Ok(())
+        })?;
+        assert_eq!(key_parts("⌃⌥⇧⌘E", false).concat(), "Ctrl+Alt+Shift+Super+E");
+        assert_eq!(key_parts("⌥↩", false), ["Alt+", "Enter"]);
+        assert_eq!(key_parts("⇧⌘S", true), ["⇧", "⌘", "S"]);
+        assert_eq!(key_parts("⌘", true), ["⌘"]);
+        assert_eq!(key_parts("", true), [""]);
+        Ok(())
     }
-}
 
-#[test]
-fn banner_hits_and_renders() {
-    let size = Size(1200, 800);
-    let Rect(bx, by, _, _) = Banner::bounds(size);
-    let same = Banner {
-        kind: BannerKind::SameApp,
-        hover: None,
-    };
-    assert!(same.contains(size, bx + 50., by + 20.));
-    assert!(!same.contains(size, bx - 5., by + 20.));
-    assert_eq!(same.hit(size, bx + 80., by + 48.), Some(BannerAction::Focus));
-    assert_eq!(same.hit(size, bx + 210., by + 48.), Some(BannerAction::Admit));
-    assert_eq!(
-        same.hit(size, bx + 340., by + 48.),
-        Some(BannerAction::Dismiss)
-    );
-    let other = Banner {
-        kind: BannerKind::OtherApp,
-        hover: Some(BannerAction::Focus),
-    };
-    assert_eq!(
-        other.hit(size, bx + 140., by + 48.),
-        Some(BannerAction::Focus)
-    );
-    assert_eq!(
-        other.hit(size, bx + 280., by + 48.),
-        Some(BannerAction::Dismiss)
-    );
-    let s1 = banner(same).unwrap();
-    let s2 = banner(other).unwrap();
-    assert_eq!((s1.width(), s1.height()), (s2.width(), s2.height()));
-}
-
-#[test]
-fn commands_fit_their_window() -> Result<()> {
-    let row = |title: &str| CommandRow {
-        title: title.into(),
-        path: "檔案 › 輸出".into(),
-        keys: "⇧⌘S".into(),
-        enabled: true,
-        marked: true,
-    };
-    let mut list = Commands {
-        query: "存".into(),
-        rows: vec![row("儲存為…"), row(&"Very long ".repeat(40)), row("")],
-        ..Commands::default()
-    };
-    for size in [Size(1200, 800), Size(300, 200)] {
-        let Rect(x, y, w, h) = Commands::bounds(size);
-        assert!(x >= 0. && y >= 0. && x + w <= size.0 as f64 && y + h <= size.1 as f64);
-        let scale = w / LIST_W;
-        let at = |inside: f64| y + (LIST_EDGE + inside) * scale;
-        let middle = x + w / 2.;
-        assert_eq!(list.hit(size, middle, at(20.)), None);
-        assert_eq!(list.hit(size, middle, at(FIELD_H + 2.)), Some(0));
-        assert_eq!(
-            list.hit(size, middle, at(FIELD_H + 2.5 * LIST_ROW)),
-            Some(2)
-        );
-        assert_eq!(list.hit(size, middle, at(FIELD_H + 3.5 * LIST_ROW)), None);
-        assert!(list.contains(size, middle, at(20.)));
-        assert!(!list.contains(size, middle, at(FIELD_H + 3.5 * LIST_ROW)));
-        assert_eq!(list.hit(size, x + 1., at(FIELD_H + 2.)), None);
-        let caret = list.caret(size);
-        assert!(caret.0 > x + FIELD_LEFT * scale && caret.0 < x + w);
+    #[test]
+    fn a_card_fits_its_window_and_its_text() -> Result<()> {
+        at_each_size(|scale| {
+            let mut shown = Card {
+                title: "M5 doesn’t answer".into(),
+                hint: "It may be asleep, off or in another network.".into(),
+                buttons: vec!["Try again", "Close"],
+                note: "Trying again in 5 s".into(),
+                ..Card::default()
+            };
+            let short = card(shown.clone())?.height();
+            for size in [Size(1200, 800), Size(230, 400), Size(900, 100)] {
+                let bounds = shown.bounds(size)?;
+                assert!(fits(bounds, size));
+                for button in 0..2 {
+                    let (x, y) = shown.center(size, button);
+                    assert_eq!(shown.hit(size, x, y), Some(button));
+                }
+                assert_eq!(shown.hit(size, bounds.0 + 1., bounds.1 + 1.), None);
+            }
+            // The last button stays where it is, whatever the others say.
+            let size = Size(1200, 800);
+            let close = shown.center(size, 1);
+            shown.buttons[0] = "Do something about it";
+            assert_eq!(shown.center(size, 1), close);
+            // A long note or hint gets a place of its own.
+            shown.note = "Continues by itself after all of that.".into();
+            shown.buttons[0] = "Do everything that helps with it";
+            assert!(card(shown.clone())?.height() > short);
+            shown.hint = "Something long about it. ".repeat(30);
+            let tall = shown.bounds(size)?;
+            assert!(fits(tall, size) && tall.3 > 200. * scale);
+            for hover in [None, Some(0), Some(1)] {
+                shown.hover = hover;
+                card(shown.clone())?;
+            }
+            Ok(())
+        })
     }
-    let caret = |list: &Commands| list.caret(Size(1200, 800)).0;
-    let short = caret(&list);
-    list.query = "a long search ".repeat(20);
-    assert!(caret(&list) > short && caret(&list) < 900.);
-    list.draft.text = "嘸蝦米".into();
-    for chosen in [None, Some((0, 0)), Some((1, 1)), Some((9, 9))] {
-        list.draft.chosen = chosen;
-        assert_eq!(commands(list.clone())?.width(), 2 * LIST_W as i32);
-    }
-    assert_eq!(key_parts("⌃⌥⇧⌘E", false).concat(), "Ctrl+Alt+Shift+Super+E");
-    assert_eq!(key_parts("⌥↩", false), ["Alt+", "Enter"]);
-    assert_eq!(key_parts("⇧⌘S", true), ["⇧⌘", "S"]);
-    assert_eq!(key_parts("⌘", true), ["", "⌘"]);
-    assert_eq!(key_parts("", true), ["", ""]);
-    Ok(())
-}
 
-#[test]
-fn card_fits_its_window_and_its_text() -> Result<()> {
-    let mut c = Card {
-        title: "M5 doesn’t answer".into(),
-        hint: "It may be asleep, off or in another network.".into(),
-        buttons: vec!["Try again", "Close"],
-        ..Card::default()
-    };
-    for size in [Size(1200, 800), Size(230, 400), Size(900, 100)] {
-        let Rect(x, y, w, h) = Card::bounds(size);
-        assert!(x >= 0. && y >= 0. && x + w <= size.0 as f64 + 1. && y + h <= size.1 as f64 + 1.);
-        for button in 0..2 {
-            let (x, y) = c.center(size, button);
-            assert_eq!(c.hit(size, x, y), Some(button));
-        }
-        assert_eq!(c.hit(size, x + 1., y + 1.), None);
+    #[test]
+    fn small_things_fit_their_text() -> Result<()> {
+        at_each_size(|scale| {
+            let size = Size(1200, 800);
+            for text in ["Captured", "The desktop keeps some of its shortcuts"] {
+                let Rect(x, _, w, _) = notice_bounds(text, size);
+                assert!((x + w / 2. - 600.).abs() < 1. && w > 150. * scale);
+                assert_eq!(notice(text)?.width(), (w * 2.).ceil() as i32);
+            }
+            let short = dragged("a.txt", true)?.width();
+            let long = dragged(&"備忘錄 ".repeat(40), false)?;
+            assert!(long.width() > short && long.width() < (700. * scale) as i32);
+            // Text of the app doesn't grow with ours.
+            let typed = |text: &str| Draft {
+                text: text.into(),
+                chosen: Some((0, 1)),
+            };
+            let style = DraftStyle::new(typed("嘸蝦米"), 20.);
+            let at = style.bounds(Rect(1190., 790., 1., 20.), size);
+            assert!(fits(at, size) && at.2 < 80.);
+            assert_eq!(draft(style)?.height(), 2 * at.3 as i32);
+            let style = DraftStyle::new(typed(&"嘸蝦米".repeat(30)), 20.);
+            assert_eq!(draft(style)?.width(), 2 * DRAFT_MOST);
+            Ok(())
+        })
     }
-    c.buttons.pop();
-    let (x, _) = c.center(Size(1200, 800), 0);
-    assert_eq!(x, 600.);
-
-    let (_, context) = canvas(1, 1)?;
-    context.set_font_size(13.5);
-    let wrapped = |text: &str, rows| wrap(&context, text, 120., rows).unwrap();
-    assert_eq!(wrapped("short", 2), ["short"]);
-    assert_eq!(wrapped("", 2).len(), 0);
-    let words = "Turn on Remote Login in the settings of the Mac";
-    assert_eq!(wrapped(words, 9).join(" "), words);
-    let cut = wrapped(words, 2);
-    assert!(cut.len() == 2 && cut[1].ends_with('…'));
-    let dense = "a".repeat(80);
-    assert_eq!(wrapped(&dense, 20).concat(), dense);
-    assert_eq!(card(c)?.width(), 2 * CARD_W);
-    Ok(())
 }

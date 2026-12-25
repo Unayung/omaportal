@@ -89,7 +89,7 @@ fn run_palette(saved: Machines, args: LaunchArgs) -> bool {
         Application::new().run(move |cx| {
             let size = ui::size(&look);
             let floating = Some((size.width.into(), size.height.into()));
-            hyprland::float("omaportal-palette", "^omaportal-launcher$", floating);
+            hyprland::float("omaportal-palette", ui::CLASS, floating);
             let bounds = Bounds::centered(None, size, cx);
             cx.on_window_closed(|cx| cx.quit()).detach();
             let window = cx
@@ -99,7 +99,6 @@ fn run_palette(saved: Machines, args: LaunchArgs) -> bool {
                         app_id: Some("omaportal-launcher".into()),
                         titlebar: None,
                         is_resizable: false,
-                        window_min_size: Some(size),
                         window_background: ui::backdrop(&look),
                         ..Default::default()
                     },

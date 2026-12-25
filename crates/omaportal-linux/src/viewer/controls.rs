@@ -4,7 +4,7 @@ use super::{
     keys::{Keyboard, mac_key, mods},
     links,
     menu::{self, Outcome},
-    overlay::{Action, Action::*, Banner, BannerAction, BannerKind, Bar},
+    overlay::{Action, Action::*, Banner, BannerAction, BannerKind, Bar, List},
     shortcuts::{Shortcuts, Trigger, Verdict, modifier},
     stream::Sender,
     touchpad::Scroll,
@@ -210,6 +210,8 @@ impl WheelMotion {
 
 /// How long an app may take to open a link after a click.
 const LINK_WAIT: Duration = Duration::from_secs(25);
+/// How long a new mirror shows where its toolbar is.
+const GREETING: Duration = Duration::from_secs(4);
 
 pub struct Controls {
     pub bar: Bar,
@@ -220,6 +222,9 @@ pub struct Controls {
     pub local_cursor: bool,
     pub allowed: bool,
     bench: bool,
+    began: Option<Instant>,
+    // The pointer is close to the toolbar.
+    close: bool,
     local_buttons: u32,
     drops: Vec<std::path::PathBuf>,
     dragging: bool,
@@ -314,6 +319,7 @@ impl Controls {
                 app,
                 menu: false,
                 expanded: !options.bench && !app,
+                near: false,
                 muted,
                 keyboard: settings.keyboard,
                 full: false,
@@ -329,6 +335,8 @@ impl Controls {
             local_cursor: false,
             allowed,
             bench: options.bench,
+            began: None,
+            close: false,
             local_buttons: 0,
             drops: vec![],
             dragging: false,
@@ -364,7 +372,8 @@ impl Controls {
     // Whoever gets the text says where the input method puts its candidates.
     fn show_draft(&self, d: &Display) {
         if let Some(list) = self.menu.view() {
-            d.compose(&Draft::default(), list.caret(d.window_size()));
+            let caret = list.caret(List::bounds(d.window_size()));
+            d.compose(&Draft::default(), caret);
         } else if let Some(t) = &self.typing {
             d.compose(&t.draft, t.place(d));
         }
@@ -512,6 +521,9 @@ impl Controls {
             Change::default()
         };
         change.repaint |= told;
+        let began = *self.began.get_or_insert_with(Instant::now);
+        let near = self.close || began.elapsed() < GREETING;
+        change.repaint |= std::mem::replace(&mut self.bar.near, near) != near;
         if let Some(s) = &self.shortcuts
             && let Some((_, steps)) = self
                 .desktop_scroll
@@ -556,6 +568,7 @@ impl Controls {
         if self.allowed { tx.let_go() } else { Ok(()) }
     }
     fn clear_hover(&mut self) {
+        self.close = false;
         self.bar.hover = None;
         if let Some(banner) = &mut self.banner {
             banner.hover = None;
@@ -743,6 +756,7 @@ impl Controls {
             self.yielded = d.lend_button(b.button);
             self.lent_button = Some(Instant::now());
         }
+        self.close = m.state.0 == 0 && Bar::reached(size, x, y);
         if self.local_buttons != 0 {
             return Ok(());
         }
@@ -1510,9 +1524,8 @@ mod tests {
         // The Mac saying that nothing is in the way isn't about this.
         assert!(!c.set_blocked(None) && c.about_link());
         let size = d.window_size();
-        let at = Banner::bounds(size);
-        let (x, y) = ((at.0 + 150.) as f32, (at.1 + 48.) as f32);
-        click(&mut c, d, tx, x, y, x);
+        let (x, y) = c.banner.unwrap().center(size, BannerAction::OnMac);
+        click(&mut c, d, tx, x as f32, y as f32, x as f32);
         assert!(c.banner.is_none());
         expect("I 1 H 2")?;
         // Going on with the app means that it was fine.
@@ -1674,7 +1687,7 @@ mod tests {
         expect("I 1 R 0 0 0 0\nI 1 N 0")?;
         c.menu.add(menu::Part::parse(menus)?);
         let size = d.window_size();
-        let at = crate::viewer::overlay::Commands::bounds(size);
+        let at = List::bounds(size);
         let x = (at.0 + at.2 / 2.) as f32;
         let motion = SDL_Event {
             motion: SDL_MouseMotionEvent {
@@ -1712,6 +1725,41 @@ mod tests {
         tx.able(&crate::protocol::Abilities::default());
         c.dispatch(d, tx, None)?;
         assert!(!c.bar.menu && !d.listening());
+        Ok(())
+    }
+
+    fn the_toolbar_stays_out_of_the_way(d: &Display, tx: &Sender, c: &mut Controls) -> Result<()> {
+        let mid = d.window_size().1 as f32 / 2.;
+        let to = |c: &mut Controls, x, y, held| {
+            let motion = SDL_Event {
+                motion: SDL_MouseMotionEvent {
+                    r#type: SDL_EVENT_MOUSE_MOTION,
+                    state: SDL_MouseButtonFlags(held),
+                    x,
+                    y,
+                    ..Default::default()
+                },
+            };
+            // Nothing of this is for the Mac.
+            let allowed = std::mem::replace(&mut c.allowed, false);
+            let change = c.dispatch(d, tx, Some(motion));
+            c.allowed = allowed;
+            (change.unwrap().repaint, c.bar.visible())
+        };
+        // At first, it shows where it is.
+        c.began = None;
+        to(c, 600., mid, 0);
+        assert!(c.bar.visible());
+        c.began = Instant::now().checked_sub(GREETING);
+        assert_eq!(to(c, 601., mid, 0), (true, false));
+        assert_eq!(to(c, 602., mid, 0), (false, false));
+        assert_eq!(to(c, 1150., mid, 0), (true, true));
+        assert_eq!(to(c, 1150., mid + 200., 0), (true, false));
+        // Selecting text up to the edge isn't about the toolbar.
+        assert_eq!(to(c, 1150., mid, 1), (false, false));
+        assert_eq!(to(c, 1150., mid, 0), (true, true));
+        c.clear_hover();
+        assert!(c.dispatch(d, tx, None)?.repaint && !c.bar.visible());
         Ok(())
     }
 
@@ -1978,6 +2026,7 @@ mod tests {
         click(&mut c, &d, &tx, 1164., mid + 38., 1164.);
         assert!(!c.bar.expanded);
         d.present(Some(c.overlays()))?;
+        the_toolbar_stays_out_of_the_way(&d, &tx, &mut c)?;
         click(&mut c, &d, &tx, 1190., mid, 1190.);
         assert!(c.bar.expanded);
         for action in [Mute, Fullscreen, Disconnect, KeyboardToggle] {
@@ -1987,14 +2036,16 @@ mod tests {
         expect("")?;
         assert!(c.set_blocked(Some(BannerKind::SameApp)));
         d.present(Some(c.overlays()))?;
-        let crate::viewer::keys::Rect(bx, by, _, _) = Banner::bounds(Size(w, h));
-        click(&mut c, &d, &tx, (bx + 80.) as f32, (by + 48.) as f32, (bx + 80.) as f32);
-        expect("I 1 F")?;
-        click(&mut c, &d, &tx, (bx + 210.) as f32, (by + 48.) as f32, (bx + 210.) as f32);
-        expect("I 1 G")?;
-        click(&mut c, &d, &tx, (bx + 340.) as f32, (by + 48.) as f32, (bx + 340.) as f32);
+        for (action, wire) in [
+            (BannerAction::Focus, "I 1 F"),
+            (BannerAction::Admit, "I 1 G"),
+            (BannerAction::Dismiss, ""),
+        ] {
+            let (x, y) = c.banner.unwrap().center(Size(w, h), action);
+            click(&mut c, &d, &tx, x as f32, y as f32, x as f32);
+            expect(wire)?;
+        }
         assert!(c.banner.is_none());
-        expect("")?;
         assert!(d.pointer(600., mid, false).is_some());
         c.capture = false;
         d.toggle()?;

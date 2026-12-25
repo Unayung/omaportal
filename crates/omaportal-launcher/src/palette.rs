@@ -9,16 +9,18 @@ use crate::{
     rows::{Action, Place, Row, View},
     settings::{self, Machine, Machines},
     trouble::{self, Trouble},
-    versions,
+    ui, versions,
 };
 use anyhow::Result;
 use gpui::*;
-use omaportal_session::look::{Look, Watch};
+use omaportal_session::{
+    hyprland,
+    look::{self, Look},
+};
 use std::{
     collections::HashMap,
     ops::Range,
     sync::Arc,
-    thread,
     time::{Duration, Instant},
 };
 
@@ -153,7 +155,7 @@ impl Palette {
             pointer: None,
         };
         palette.arrived();
-        palette.keep_up(cx);
+        palette.keep_up(window, cx);
         cx.observe_window_activation(window, |s, window, cx| {
             s.active = window.is_window_active();
             cx.notify();
@@ -163,7 +165,7 @@ impl Palette {
     }
 
     /// Follows the selected window, the open mirrors and the theme.
-    fn keep_up(&self, cx: &mut Context<Self>) {
+    fn keep_up(&self, window: &Window, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
                 Timer::after(Duration::from_millis(1200)).await;
@@ -186,26 +188,25 @@ impl Palette {
         })
         .detach();
         let (tell, news) = async_channel::unbounded();
-        let mut watch = Watch::new(self.look.clone());
-        thread::spawn(move || {
-            while let Some(look) = watch.changed() {
-                if tell.send_blocking(look).is_err() {
-                    break;
-                }
-            }
-        });
-        cx.spawn(async move |this, cx| {
+        look::follow(move |look| tell.send_blocking(look).is_ok());
+        cx.spawn_in(window, async move |this, cx| {
             while let Ok(look) = news.recv().await {
-                let shown = this.update(cx, |s, cx| {
-                    s.look = look;
-                    cx.notify();
-                });
-                if shown.is_err() {
+                if this.update_in(cx, |s, w, cx| s.wear(look, w, cx)).is_err() {
                     break;
                 }
             }
         })
         .detach();
+    }
+
+    fn wear(&mut self, look: Look, window: &mut Window, cx: &mut Context<Self>) {
+        let size = ui::size(&look);
+        if size != ui::size(&self.look) {
+            window.resize(size);
+            hyprland::resize(ui::CLASS, (size.width.into(), size.height.into()));
+        }
+        self.look = look;
+        cx.notify();
     }
 
     pub fn rows(&self) -> Vec<Row> {
@@ -550,12 +551,10 @@ impl Palette {
     }
 
     fn note(&mut self, result: Result<()>) {
-        if let Err(e) = result {
-            self.message = Some(Message {
-                text: e.to_string(),
-                bad: true,
-            });
-        }
+        self.message = result.err().map(|e| Message {
+            text: e.to_string(),
+            bad: true,
+        });
     }
 
     /// Starts the viewer. It finds the app's name and icon here, and with them
@@ -649,13 +648,12 @@ impl Palette {
                     next.default = id;
                     Ok(())
                 });
-                if saved.is_ok() {
-                    self.say(format!(
-                        "{} is the default now",
-                        self.saved.machines[i].name()
-                    ));
+                let good = saved.is_ok();
+                self.note(saved);
+                if good {
+                    let name = self.saved.machines[i].name();
+                    self.say(format!("{name} is the default now"));
                 }
-                self.note(saved)
             }
             Action::Forget => {
                 let forgotten = self.forget(i, cx);

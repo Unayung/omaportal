@@ -20,10 +20,12 @@ mod offline;
 mod options;
 mod outbound;
 mod overlay;
+mod panel;
 mod picker;
 mod selection;
 mod shortcuts;
 mod stream;
+mod style;
 mod touchpad;
 mod typing;
 
@@ -134,6 +136,9 @@ pub fn run() -> Result<()> {
         Sdl::app_id(&o.target.app_id(&o.machine));
     }
     let sdl = Sdl::init(o.bench)?;
+    if !o.bench && display::on_desktop() {
+        style::follow();
+    }
     let mut clipboard = Clipboard::default();
     // Nobody can bring a window to the front anymore while the clipboard ends.
     let _listener = front::listen(&o);
@@ -739,6 +744,7 @@ fn render(
             }
         }
         let now = Instant::now();
+        change.repaint |= style::changed();
         if let Some(blocked) = update.blocked {
             change.repaint |= c.set_blocked(blocked);
         }

@@ -342,8 +342,9 @@ impl Menu {
             Outcome::Ignored
         }
     }
-    pub fn view(&self) -> Option<overlay::Commands> {
-        self.open.then(|| overlay::Commands {
+    pub fn view(&self) -> Option<overlay::List> {
+        self.open.then(|| overlay::List {
+            placeholder: "Search menus…",
             query: self.query.clone(),
             draft: self.draft.clone(),
             rows: self
@@ -353,7 +354,7 @@ impl Menu {
                 .take(VISIBLE)
                 .map(|&i| {
                     let item = &self.items[i];
-                    overlay::CommandRow {
+                    overlay::Row {
                         title: item.title.clone(),
                         path: item.path.clone(),
                         keys: item.keys.clone(),
@@ -371,6 +372,7 @@ impl Menu {
                 (true, true) if self.items.is_empty() => "This app doesn’t show its menus",
                 (true, true) => "Nothing found",
             },
+            place: String::new(),
         })
     }
 }

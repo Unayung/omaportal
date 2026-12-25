@@ -40,6 +40,17 @@ pub fn float(name: &str, class: &str, size: Option<(f32, f32)>) {
     ));
 }
 
+/// Gives a floating window another size. It can't do that itself.
+pub fn resize(class: &str, (width, height): (f32, f32)) {
+    let window = format!("window=\"class:{class}\"");
+    let _ = request(&format!(
+        "/eval hl.dispatch(hl.dsp.window.resize({{x={width:.0},y={height:.0},relative=false,{window}}}))"
+    ));
+    let _ = request(&format!(
+        "/eval hl.dispatch(hl.dsp.window.center({{{window}}}))"
+    ));
+}
+
 pub fn option(name: &str) -> Option<serde_json::Value> {
     ask(&format!("j/getoption {name}"))
 }

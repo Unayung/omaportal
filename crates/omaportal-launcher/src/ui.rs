@@ -18,6 +18,9 @@ const EDGE: f32 = 20.;
 const INSET: f32 = 12.;
 const FADE: f32 = 28.;
 
+/// How Hyprland recognizes the window.
+pub const CLASS: &str = "^omaportal-launcher$";
+
 pub fn size(look: &Look) -> Size<Pixels> {
     gpui::size(px(WIDTH * look.scale), px(HEIGHT * look.scale))
 }
@@ -71,6 +74,8 @@ struct Pen {
     radius: f32,
     text: Color,
     accent: Color,
+    /// For words and symbols.
+    strong: Color,
 }
 
 impl Pen {
@@ -162,6 +167,7 @@ impl Palette {
             radius: self.look.radius,
             text: self.look.menu.text,
             accent: self.look.accent,
+            strong: self.look.strong(),
         }
     }
 
@@ -365,7 +371,7 @@ impl Palette {
         let end = line().flex_none().gap(pen.px(8.));
         // Values can be stepped through once they are selected.
         let value = |value: String| {
-            let color = if active { pen.accent } else { dim };
+            let color = if active { pen.strong } else { dim };
             let arrow = |path, faint| {
                 let show = if active { 0.6 } else { faint };
                 pen.symbol(path, 11., pen.text.fade(show), false)
@@ -393,7 +399,7 @@ impl Palette {
             Action::Trouble if matches!(self.place, Place::Computer(_)) => {
                 end.child(pen.label(row.note.clone(), 11., dim))
             }
-            Action::Trouble => end.child(pen.label(row.note.clone(), 12., pen.accent)),
+            Action::Trouble => end.child(pen.label(row.note.clone(), 12., pen.strong)),
             _ => {
                 let running = matches!(row.action, Action::App { windows: 0 })
                     && row.machine.is_some_and(|i| {
@@ -499,7 +505,7 @@ impl Palette {
                 .justify_center()
                 .gap(pen.px(12.))
                 .pb(pen.px(60.))
-                .child(pen.symbol(self.nothing().0, 28., pen.accent, false))
+                .child(pen.symbol(self.nothing().0, 28., pen.strong, false))
                 .child(
                     div()
                         .max_w(pen.px(320.))
@@ -568,6 +574,15 @@ impl Palette {
                 "This isn’t an address. Use a name such as studio.local or sam@studio.local."
                     .into(),
             ),
+            Place::Address(Some(id))
+                if self
+                    .saved
+                    .machines
+                    .iter()
+                    .any(|m| m.id == *id && m.host == typed) =>
+            {
+                (LAPTOP, "Type its new address.".into())
+            }
             Place::Address(_) => (LAPTOP, "This computer is already there.".into()),
             Place::Windows { .. } if typed.is_empty() => (WINDOW, "Nothing is open there.".into()),
             _ => (WINDOW, format!("Nothing is called “{typed}”.")),
@@ -583,8 +598,16 @@ impl Palette {
     ) -> Stateful<Div> {
         let pen = self.pen();
         let look = &self.look;
-        let state = if main { look.hot } else { look.normal };
-        let (hover, pressed) = (look.hot.fill, look.pressed);
+        let (state, text) = if main {
+            look.main(false)
+        } else {
+            (look.normal, pen.text)
+        };
+        let (hover, pressed) = if main {
+            (look.main(true).0.fill, state.fill)
+        } else {
+            (look.hot.fill, look.pressed)
+        };
         line()
             .id(id)
             .h(pen.px(28.))
@@ -592,13 +615,13 @@ impl Palette {
             .gap(pen.px(8.))
             .rounded(px(look.corner(8.)))
             .border_1()
-            .border_color(ink(if main { pen.accent } else { state.border }))
+            .border_color(ink(state.border))
             .bg(ink(state.fill))
             .hover(move |s| s.bg(ink(hover)))
             .active(move |s| s.bg(ink(pressed)))
             .cursor_pointer()
-            .child(pen.label(label, 12., if main { pen.accent } else { pen.text }))
-            .child(pen.label(key, 11., pen.text.fade(0.45)))
+            .child(pen.label(label, 12., text))
+            .child(pen.label(key, 11., text.fade(if main { 0.65 } else { 0.45 })))
     }
 
     fn buttons(&self, row: &Row, cx: &mut Context<Self>) -> Div {
@@ -685,7 +708,7 @@ impl Palette {
         });
         match icon {
             Some(icon) => frame.child(img(icon).size(pen.px(72.)).flex_none()),
-            None => frame.child(pen.symbol(glyph(&row.action), 48., pen.accent, false)),
+            None => frame.child(pen.symbol(glyph(&row.action), 48., pen.strong, false)),
         }
     }
 
@@ -828,9 +851,9 @@ impl Palette {
         pane.child(div().flex_1())
             .children(self.message.as_ref().map(|message| {
                 let color = if message.bad {
-                    self.look.urgent
+                    self.look.alarm()
                 } else {
-                    pen.accent
+                    pen.strong
                 };
                 div()
                     .text_size(pen.px(12.))
@@ -872,7 +895,7 @@ impl Palette {
             )
             .children(status.map(|(text, update)| {
                 let color = if update {
-                    pen.accent
+                    pen.strong
                 } else {
                     pen.text.fade(0.4)
                 };
@@ -892,7 +915,7 @@ impl Palette {
             line()
                 .gap(pen.px(16.))
                 .child(
-                    pen.label(key, 13., pen.accent)
+                    pen.label(key, 13., pen.strong)
                         .w(pen.px(140.))
                         .flex_none()
                         .text_right(),
