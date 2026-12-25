@@ -301,7 +301,7 @@ fn read(screen: u32, allowed: bool) {
                     && system::import(&data)
                     && system::focused()
                 {
-                    let (key, mods) = system::PASTE;
+                    let (key, mods) = system::paste();
                     for down in [true, false] {
                         hands.apply(Command::Key(key, down, false, mods));
                     }

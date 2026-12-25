@@ -40,6 +40,22 @@ pub fn modifier(key: i32) -> Option<i32> {
     })
 }
 
+/// What is held for the app when the viewer holds Super. That works desktops, and the
+/// one here is out of sight for someone who only has a window of it. With a key or a
+/// button, it stands for a shortcut of the app, as on a Mac. In a terminal, programs
+/// have those with letters, and it takes its own with Shift.
+pub fn shortcut(kind: u8, key: i32, modifiers: i32, terminal: impl FnOnce() -> bool) -> i32 {
+    let rest = modifiers & !COMMAND;
+    // Q to P, A to L, and Z to M.
+    let letter = matches!(code(key), Some(16..=25 | 30..=38 | 44..=50));
+    match kind {
+        _ if rest == modifiers => rest,
+        b'K' if letter && terminal() => rest | CONTROL | SHIFT,
+        b'K' | b'B' | b'W' => rest | CONTROL,
+        _ => rest,
+    }
+}
+
 /// X11's bits for the same modifiers.
 pub fn held(modifiers: i32) -> u32 {
     [(SHIFT, 1), (CONTROL, 4), (OPTION, 8), (COMMAND, 64)]
@@ -127,6 +143,21 @@ mod tests {
         assert_eq!(all.len(), count, "two keys are the same");
         assert_eq!(modifier(55), Some(COMMAND));
         assert_eq!(held(SHIFT | COMMAND), 65);
+    }
+
+    #[test]
+    fn super_is_control_for_an_app() {
+        let held = |kind, key, modifiers| shortcut(kind, key, modifiers, || false);
+        assert_eq!(held(b'K', 8, COMMAND), CONTROL);
+        assert_eq!(held(b'K', 17, COMMAND | SHIFT), CONTROL | SHIFT);
+        assert_eq!(held(b'B', 0, COMMAND), CONTROL);
+        assert_eq!(held(b'M', 900, COMMAND | SHIFT), SHIFT);
+        let terminal = |key, modifiers| shortcut(b'K', key, modifiers, || true);
+        assert_eq!(terminal(9, COMMAND), CONTROL | SHIFT);
+        // The size of its text.
+        assert_eq!(terminal(24, COMMAND), CONTROL);
+        // Everything else is as it was pressed.
+        assert_eq!(terminal(8, CONTROL), CONTROL);
     }
 
     #[test]

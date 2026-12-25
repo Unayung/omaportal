@@ -62,7 +62,9 @@ unsafe extern "C" {
 
 pub const ABILITIES: &str = MAC;
 /// The key that pastes, and what is held with it.
-pub const PASTE: (i32, i32) = (9, COMMAND);
+pub fn paste() -> (i32, i32) {
+    (9, COMMAND)
+}
 
 // LaunchServices must start the signed GUI process to retain the app's TCC identity.
 pub fn launch(args: &[impl AsRef<OsStr>]) -> Result<()> {

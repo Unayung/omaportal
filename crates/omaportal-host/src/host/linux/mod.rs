@@ -3,6 +3,7 @@
 mod apps;
 mod capture;
 mod catalog;
+mod clipboard;
 mod desktop;
 mod encoder;
 mod hands;
@@ -17,17 +18,15 @@ mod video;
 mod windows;
 
 use super::{Desktop, output::Feedback};
-use crate::protocol::{CONTROL, LINUX, Size};
+use crate::protocol::{LINUX, Size};
 use anyhow::{Result, bail};
 use std::{path::PathBuf, process, sync::Mutex, thread, time::Duration};
 
 pub use catalog::answer as query;
 pub use desktop::launch;
-pub use mirror::{focus, focused, mirror, resize, window};
+pub use mirror::{mirror, resize, window};
 
 pub const ABILITIES: &str = LINUX;
-/// The key that pastes, and what is held with it.
-pub const PASTE: (i32, i32) = (9, CONTROL);
 
 pub fn folder() -> PathBuf {
     let runtime = desktop::runtime();
@@ -59,6 +58,7 @@ pub fn exit(code: i32) -> ! {
         }
     };
     super::release();
+    clipboard::leave();
     mirror::end();
     process::exit(code);
 }
@@ -114,19 +114,40 @@ pub fn text(_screen: u32, text: &[u8]) -> bool {
 }
 pub fn caret(_screen: u32, _wait_ms: i32) {}
 pub fn menu(_row: u32) {}
+/// Whether keys get to what the viewer sees. They do if that can have the focus.
+pub fn focused() -> bool {
+    mirror::focus()
+}
+pub fn focus() {
+    mirror::focus();
+}
 
-pub fn watch_clipboard() {}
-pub fn begin_copy() {}
+/// The key that pastes, and what is held with it.
+pub fn paste() -> (i32, i32) {
+    (mirror::PASTE, mirror::paste())
+}
+pub fn watch_clipboard() {
+    clipboard::watch();
+}
+pub fn begin_copy() {
+    clipboard::pressed();
+}
 pub fn follow_drag(_down: bool) {}
 pub fn export_drag() -> bool {
     false
 }
-pub fn import(_: &[u8]) -> bool {
-    false
+pub fn import(packet: &[u8]) -> bool {
+    clipboard::import(packet)
 }
-pub fn offer(_kinds: u32, _change: u32, _heard: u32) {}
-pub fn clipboard_arrives() {}
-pub fn provide(_change: u32, _: &[u8]) {}
+pub fn offer(kinds: u32, change: u32, heard: u32) {
+    clipboard::offer(kinds, change, heard);
+}
+pub fn clipboard_arrives() {
+    clipboard::arrives();
+}
+pub fn provide(change: u32, packet: &[u8]) {
+    clipboard::provide(change, packet);
+}
 
 pub fn acknowledge(f: Feedback) {
     video::acknowledge(f);

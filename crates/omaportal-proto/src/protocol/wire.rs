@@ -24,6 +24,7 @@ pub const ABLE: [u8; 4] = *b"cap2";
 /// The Mac's clipboard changed and its content isn't coming: one byte why, and
 /// the number of that change, which a CLIP has as its time.
 pub const KEPT: [u8; 4] = *b"kpt2";
+pub const KEPT_HERE: u8 = 0;
 pub const KEPT_TOO_LARGE: u8 = 1;
 pub const KEPT_FOLDER: u8 = 2;
 /// The Mac's clipboard is empty.

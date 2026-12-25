@@ -3553,7 +3553,6 @@ dependencies = [
  "base64",
  "cairo-rs",
  "cc",
- "icu_normalizer",
  "libc",
  "omaportal-proto",
  "omaportal-sdl",
@@ -3633,11 +3632,13 @@ name = "omaportal-session"
 version = "0.4.0"
 dependencies = [
  "anyhow",
+ "icu_normalizer",
  "libc",
  "omaportal-proto",
  "serde",
  "serde_json",
  "tempfile",
+ "url",
 ]
 
 [[package]]

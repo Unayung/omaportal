@@ -14,7 +14,10 @@ pub struct App {
     command: String,
     /// What its windows may call themselves, besides the name of the file.
     classes: Vec<String>,
+    /// Needs a terminal.
     terminal: bool,
+    /// Is one.
+    emulator: bool,
     /// Not in the menu. Its windows have a name and an icon all the same.
     hidden: bool,
 }
@@ -194,6 +197,9 @@ impl App {
             command,
             classes,
             terminal: is("Terminal"),
+            emulator: values
+                .get("Categories")
+                .is_some_and(|list| list.split(';').any(|name| name == "TerminalEmulator")),
             hidden: is("NoDisplay")
                 || gone
                 || named("OnlyShowIn") == Some(false)
@@ -274,6 +280,12 @@ impl Apps {
         };
         let known = self.classes.get(&small).or_else(site);
         Some(known.cloned().unwrap_or_else(|| code(class)))
+    }
+
+    /// Whether a window is a terminal, or a program inside of one.
+    pub fn terminal(&self, window: &Window) -> bool {
+        let app = self.owner(window).and_then(|id| self.all.get(&id));
+        app.is_some_and(|app| app.terminal || app.emulator)
     }
 
     pub fn get(&self, id: &str) -> Option<&App> {
@@ -430,7 +442,7 @@ Exec=other
         write(shared.join("applications/foot.desktop"), "Name=Shared\n");
         write(
             own.join("applications/foot.desktop"),
-            "Name=Own\nStartupWMClass=foot\n",
+            "Name=Own\nStartupWMClass=foot\nCategories=System;TerminalEmulator;\n",
         );
         write(own.join("applications/kde/part.desktop"), "Name=Part\n");
         let class = "StartupWMClass=chrome-maps.example__-Default\n";
@@ -448,6 +460,8 @@ Exec=other
         assert_eq!(owner("Foot").as_deref(), Some("foot"));
         assert_eq!(apps.get("foot").unwrap().name, "Own");
         assert_eq!(owner("kde-part").as_deref(), Some("kde-part"));
+        let terminal = |class: &str| apps.terminal(&window(class));
+        assert!(terminal("Foot") && !terminal("kde-part") && !terminal("other"));
         for page in ["", "a_b", "z"] {
             let class = format!("chrome-maps.example__{page}-Default");
             assert_eq!(owner(&class).as_deref(), Some("Maps"));

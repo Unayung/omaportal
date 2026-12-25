@@ -4,15 +4,15 @@ use super::{
     super::{record, send},
     apps::{Apps, clean},
     capture::{Camera, GONE, Subject},
-    desktop, exit, fail, greet,
+    clipboard, desktop, exit, fail, greet,
     hands::Hands,
-    rate,
+    keys, rate,
     stage::{SCALE, Stage, lua},
     video,
     windows::{self, Window},
 };
 use crate::protocol::{
-    Size,
+    COMMAND, Size,
     wire::{CHILD_WINDOW, END},
 };
 use anyhow::{Context, Result, anyhow, bail};
@@ -44,6 +44,8 @@ const OPENING: Duration = Duration::from_secs(12);
 /// Some apps start through a helper, and then nothing tells whose window it is. But
 /// there is hardly another one that opens just now.
 const ANY: Duration = Duration::from_secs(2);
+/// V, which pastes.
+pub const PASTE: i32 = 9;
 /// A window has the focus after this time, or it doesn't get it.
 const FOCUSING: Duration = Duration::from_millis(150);
 
@@ -119,7 +121,8 @@ fn show(mut stage: Stage, window: Window, rate: i32, allowed: bool) -> Result<()
     let events = hyprland::events().context("Hyprland doesn't answer")?;
     stage.take(&window.address)?;
     let camera = Camera::new(&Subject::Screen(&stage.name), true)?;
-    let hands = allowed.then(|| Hands::new(&stage.name)).transpose()?;
+    let hands = allowed.then(|| Hands::new(&stage.name, false));
+    let hands = hands.transpose()?;
     let size = stage.size();
     let session = SESSION.get_or_init(|| Session {
         stage: Mutex::new(stage),
@@ -228,6 +231,9 @@ impl Session {
     /// Hyprland has read its configuration, and forgotten everything else.
     fn again(&self) {
         let _ = self.stage().rule();
+        if let Some(hands) = &self.hands {
+            hands.rule();
+        }
         let address = self.window().address.clone();
         let _ = self.stage().fill(&address);
     }
@@ -253,8 +259,18 @@ pub fn post(kind: u8, a: i32, b: i32, c: i32, modifiers: i32) -> bool {
     let Some((session, hands)) = control() else {
         return false;
     };
-    let key = kind == b'K' && b != 0;
-    (!key || session.focus()) && hands.post(kind, a, b, c, modifiers)
+    let key = kind == b'K';
+    if key && keys::modifier(a) == Some(COMMAND) {
+        return true;
+    }
+    if key && b != 0 {
+        clipboard::keyed();
+        if !session.focus() {
+            return false;
+        }
+    }
+    let modifiers = keys::shortcut(kind, a, modifiers, terminal);
+    hands.post(kind, a, b, c, modifiers)
 }
 
 fn control() -> Option<(&'static Session, &'static Hands)> {
@@ -270,10 +286,21 @@ pub fn focused() -> bool {
     control().is_some_and(|(session, _)| session.focused.load(Ordering::Acquire))
 }
 
-pub fn focus() {
-    if let Some((session, _)) = control() {
-        session.focus();
-    }
+/// Whether the stage has the focus, after a try to get it.
+pub fn focus() -> bool {
+    control().is_some_and(|(session, _)| session.focus())
+}
+
+/// Whether the window with the focus takes its shortcuts with Shift.
+fn terminal() -> bool {
+    let windows = windows::all().unwrap_or_default();
+    let window = windows.first();
+    window.is_some_and(|window| window.terminal || Apps::installed().terminal(window))
+}
+
+/// What is held with the key that pastes.
+pub fn paste() -> i32 {
+    keys::shortcut(b'K', PASTE, COMMAND, terminal)
 }
 
 pub fn resize(Size(w, h): Size) {

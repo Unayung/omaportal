@@ -15,6 +15,7 @@ use crate::{
     },
 };
 use anyhow::{Context, Result};
+use omaportal_session::formats::CONCEALED;
 use std::{
     env,
     ffi::OsString,
@@ -37,9 +38,6 @@ use wayland_protocols_wlr::data_control::v1::client::{
     zwlr_data_control_offer_v1::{self as offer, ZwlrDataControlOfferV1 as Offer},
     zwlr_data_control_source_v1::{self as source, ZwlrDataControlSourceV1 as Source},
 };
-
-// Password managers add this to what they copy.
-const CONCEALED: &str = "x-kde-passwordManagerHint";
 
 fn on_linux(formats: &[String]) -> Newest {
     Newest::Here {

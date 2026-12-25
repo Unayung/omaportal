@@ -1,8 +1,9 @@
 //! A pointer and a keyboard for the viewer. Hyprland has one pointer and one focus
 //! for everyone, so they move for whoever sits at this computer, too.
-use super::keys;
+use super::{keys, stage::lua, windows};
 use crate::protocol::Phase;
 use anyhow::{Context, Result};
+use omaportal_session::hyprland;
 use std::{
     io::Write,
     os::fd::AsFd,
@@ -39,12 +40,19 @@ pub struct Hands {
     connection: Connection,
     pointer: Pointer,
     keyboard: Keyboard,
+    /// What Hyprland calls the keyboard.
+    names: Vec<String>,
+    /// Whether the shortcuts of this desktop are for the viewer, too.
+    shortcuts: bool,
     begin: Instant,
     state: Mutex<Held>,
 }
 #[derive(Default)]
 struct Held {
+    /// What apps know to be held, as X11's bits.
     modifiers: u32,
+    /// The part of it whose keys are down. Some keys only come along with others.
+    down: u32,
     /// Some keys write characters instead of what they usually do.
     writes: bool,
     /// What is left of a step of the wheel, up and to the left.
@@ -56,8 +64,18 @@ const STEP: i32 = 36;
 /// How far Linux says that a step goes.
 const DISTANCE: f64 = 15.;
 
+/// The virtual keyboards of all programs.
+fn plugged() -> Vec<String> {
+    let devices = hyprland::ask("j/devices").unwrap_or_default();
+    let all = devices["keyboards"].as_array().into_iter().flatten();
+    let names = all.filter_map(|keyboard| Some(keyboard["name"].as_str()?.to_owned()));
+    names
+        .filter(|name| name.starts_with("hl-virtual-keyboard"))
+        .collect()
+}
+
 impl Hands {
-    pub fn new(screen: &str) -> Result<Self> {
+    pub fn new(screen: &str, shortcuts: bool) -> Result<Self> {
         let connection = Connection::connect_to_env()?;
         let (globals, mut queue) = registry_queue_init::<State>(&connection)?;
         let handle = queue.handle();
@@ -71,18 +89,33 @@ impl Hands {
         let (output, _) = output.context("The screen is gone")?;
         let pointer =
             pointers.create_virtual_pointer_with_output(Some(&seat), Some(output), &handle, ());
-        let hands = Self {
+        let others = plugged();
+        let mut hands = Self {
             pointer,
             keyboard: keyboards.create_virtual_keyboard(&seat, &handle, ()),
             connection,
+            names: vec![],
+            shortcuts,
             begin: Instant::now(),
             state: Mutex::default(),
         };
         hands.connect(&keys::keymap(&[]))?;
         queue.roundtrip(&mut state)?;
+        hands.names = plugged();
+        hands.names.retain(|name| !others.contains(name));
+        hands.rule();
         // Nothing comes, but somebody has to look.
         thread::spawn(move || while queue.blocking_dispatch(&mut state).is_ok() {});
         Ok(hands)
+    }
+
+    /// Tells Hyprland whose shortcuts these are. After a new configuration, it has
+    /// forgotten.
+    pub fn rule(&self) {
+        for name in &self.names {
+            let (name, shortcuts) = (lua(name), self.shortcuts);
+            let _ = windows::run(&format!("hl.device({{name={name},keybinds={shortcuts}}})"));
+        }
     }
 
     /// Plugs in a keyboard with these symbols.
@@ -147,12 +180,20 @@ impl Hands {
                 {
                     return false;
                 }
-                let bits = keys::modifier(a).map_or(bits, |own| match b {
-                    0 => state.modifiers & !keys::held(own),
-                    _ => state.modifiers | keys::held(own),
-                });
+                match (keys::modifier(a).map(keys::held), b != 0) {
+                    (Some(own), true) => state.down |= own,
+                    (Some(own), false) => state.down &= !own,
+                    // Whoever sits here may have used their keyboard since.
+                    (None, true) => {
+                        state.modifiers = !bits;
+                        self.hold(state, bits);
+                    }
+                    (None, false) => {}
+                }
                 self.keyboard.key(time, code, b as u32);
-                self.hold(state, bits);
+                if b == 0 || keys::modifier(a).is_some() {
+                    self.hold(state, state.down);
+                }
             }
             b'W' => {
                 self.hold(state, bits);

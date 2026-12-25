@@ -121,6 +121,7 @@ crates/omaportal-host/src/host/links.rs
 crates/omaportal-host/src/host/linux/apps.rs
 crates/omaportal-host/src/host/linux/capture.rs
 crates/omaportal-host/src/host/linux/catalog.rs
+crates/omaportal-host/src/host/linux/clipboard.rs
 crates/omaportal-host/src/host/linux/desktop.rs
 crates/omaportal-host/src/host/linux/encoder.rs
 crates/omaportal-host/src/host/linux/hands.rs
@@ -163,6 +164,7 @@ crates/omaportal-sdl/build.rs
 crates/omaportal-sdl/src/lib.rs
 crates/omaportal-session/Cargo.toml
 crates/omaportal-session/src/connection.rs
+crates/omaportal-session/src/formats.rs
 crates/omaportal-session/src/hyprland.rs
 crates/omaportal-session/src/lib.rs
 crates/omaportal-session/src/look.rs
@@ -175,6 +177,7 @@ crates/omaportal-session/src/pins/mac.rs
 crates/omaportal-session/src/settings.rs
 crates/omaportal-session/src/system/linux.rs
 crates/omaportal-session/src/system/mac.rs
+crates/omaportal-session/src/transfer.rs
 crates/omaportal-session/src/trouble.rs
 crates/omaportal-session/src/versions.rs
 crates/omaportal-unlock/Cargo.toml

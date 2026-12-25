@@ -12,7 +12,6 @@ path = "src/main.rs"
 [dependencies]
 anyhow = "1"
 base64 = "0.22"
-icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 omaportal-proto = { path = "../omaportal-proto" }
 omaportal-session = { path = "../omaportal-session" }
 libc = "0.2"
