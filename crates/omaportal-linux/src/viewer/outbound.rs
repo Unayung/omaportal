@@ -73,7 +73,8 @@ fn for_the_app(cmd: Command) -> bool {
 }
 
 enum Publish {
-    Copy(Vec<u8>),
+    /// Replaces what was copied on Linux until this change.
+    Copy(Vec<u8>, u64),
     Files(Vec<u8>, Arc<Delivery>),
     Notice(&'static str),
 }
@@ -91,7 +92,7 @@ impl Publications {
         let items = &mut self.queue.lock().unwrap().1;
         match item {
             // Only the last copy counts.
-            Publish::Copy(_) => items.retain(|old| !matches!(old, Publish::Copy(_))),
+            Publish::Copy(..) => items.retain(|old| !matches!(old, Publish::Copy(..))),
             Publish::Notice(_) if items.len() >= Self::MANY => return,
             _ => {}
         }
@@ -170,16 +171,15 @@ impl Transfers {
         thread::spawn(move || {
             let newest = || source.as_ref().map(|s| s.newest()).unwrap_or_default();
             let read = |paths: Paths| {
-                let concealed = paths.is_none()
-                    && s.takes_offers.load(Ordering::Relaxed)
-                    && matches!(
-                        newest().1,
-                        Newest::Linux {
-                            concealed: true,
-                            ..
-                        }
-                    );
+                let marks = paths.is_none() && s.takes_offers.load(Ordering::Relaxed);
+                let secret = || {
+                    let newest = newest().1;
+                    marks && matches!(newest, Newest::Linux { concealed, .. } if concealed)
+                };
+                let mut concealed = secret();
                 let mut bytes = prepare_fn(paths)?;
+                // It may have been copied just before it was read.
+                concealed |= secret();
                 ensure!(
                     (1..=MAX_TRANSFER).contains(&bytes.len()),
                     "Invalid clipboard size"
@@ -231,8 +231,9 @@ impl Transfers {
         ARRIVALS.run(move || {
             while let Some(item) = publications.next() {
                 match item {
-                    Publish::Copy(bytes) => {
-                        if let Err(e) = clipboard::publish(bytes, target.as_deref()) {
+                    Publish::Copy(bytes, since) => {
+                        let target = target.as_deref().map(|target| (target, since));
+                        if let Err(e) = clipboard::publish(bytes, target) {
                             clipboard::notify(&e.to_string());
                         }
                     }
@@ -351,11 +352,9 @@ impl Sender {
     /// Something was copied on the Mac. Its change has a number there.
     pub fn copied(&self, data: Vec<u8>, change: u32) {
         if let Some(t) = &self.transfers {
-            if let Some(selection) = &t.selection {
-                selection.kept();
-            }
+            let since = t.selection.as_ref().map(|selection| selection.kept());
             t.hear(change);
-            t.publish.push(Publish::Copy(data));
+            t.publish.push(Publish::Copy(data, since.unwrap_or_default()));
         }
     }
     /// The files of a drag. Nobody else may put any on this computer.
@@ -458,7 +457,9 @@ impl Sender {
         };
         match (&t.selection, why) {
             (Some(selection), KEPT_NOTHING) => selection.lost(),
-            (Some(selection), _) => selection.kept(),
+            (Some(selection), _) => {
+                selection.kept();
+            }
             _ => {}
         }
         t.hear(change);
@@ -1246,16 +1247,16 @@ mod tests {
     #[test]
     fn slow_helpers_never_end_a_session() {
         let p = Publications::default();
-        p.push(Publish::Copy(vec![1]));
+        p.push(Publish::Copy(vec![1], 0));
         p.push(Publish::Files(vec![2], Arc::default()));
-        p.push(Publish::Copy(vec![3]));
+        p.push(Publish::Copy(vec![3], 0));
         for _ in 0..20 {
             p.push(Publish::Notice("late"));
         }
         let left = || p.queue.lock().unwrap().1.len();
         assert_eq!(left(), Publications::MANY);
         assert!(matches!(p.next(), Some(Publish::Files(..))));
-        assert!(matches!(p.next(), Some(Publish::Copy(b)) if b == [3]));
+        assert!(matches!(p.next(), Some(Publish::Copy(b, _)) if b == [3]));
         p.push(Publish::Files(vec![4], Arc::default()));
         p.close();
         // They are here, and somebody waits for them.

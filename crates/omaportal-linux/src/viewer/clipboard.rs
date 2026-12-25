@@ -236,7 +236,9 @@ pub fn copy(mime: &str, data: &[u8]) -> Result<()> {
     ensure!(status.success(), "Wayland refused clipboard data");
     Ok(())
 }
-pub fn publish(packet: Vec<u8>, selection: Option<&Selection>) -> Result<()> {
+/// Takes over what was copied on the Mac, unless something was copied here
+/// after the given change.
+pub fn publish(packet: Vec<u8>, selection: Option<(&Selection, u64)>) -> Result<()> {
     let (&kind, data) = packet.split_first().context("Missing clipboard type")?;
     let mut staged = None;
     let uris;
@@ -257,7 +259,7 @@ pub fn publish(packet: Vec<u8>, selection: Option<&Selection>) -> Result<()> {
         _ => bail!("Invalid clipboard data"),
     };
     match selection {
-        Some(selection) => selection.publish(formats, data)?,
+        Some((selection, since)) => selection.publish(formats, data, since)?,
         None => copy(formats[0], data)?,
     }
     if let Some(dir) = staged {

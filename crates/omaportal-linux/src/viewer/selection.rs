@@ -138,9 +138,12 @@ impl Selection {
         let shared = self.shared();
         (shared.changes, shared.newest)
     }
-    /// Something was copied on the Mac that Linux doesn't get.
-    pub fn kept(&self) {
-        self.shared().newest = Newest::Mac;
+    /// Something was copied on the Mac. Linux may get it later, or never.
+    /// Returns the last change here before that.
+    pub fn kept(&self) -> u64 {
+        let mut shared = self.shared();
+        shared.newest = Newest::Mac;
+        shared.changes
     }
     /// The Mac has nothing at all, perhaps since it was restarted.
     pub fn lost(&self) {
@@ -149,16 +152,23 @@ impl Selection {
             shared.newest = shared.copy;
         }
     }
-    /// Offer what was copied on the Mac to Linux apps.
-    pub fn publish(&self, formats: &[&str], data: &[u8]) -> Result<()> {
-        self.serve(Arc::new(Copied {
+    /// Offer what was copied on the Mac to Linux apps, unless something else
+    /// was copied here since.
+    pub fn publish(&self, formats: &[&str], data: &[u8], since: u64) -> Result<()> {
+        let copied = Copied {
             formats: formats.iter().map(|f| f.to_string()).collect(),
             data: data.to_vec(),
-        }))
+        };
+        self.serve(Arc::new(copied), Some(since))
     }
-    fn serve(&self, copied: Arc<Copied>) -> Result<()> {
-        // Set before the compositor confirms it. A quick paste can't wait.
+    fn serve(&self, copied: Arc<Copied>, since: Option<u64>) -> Result<()> {
         let mut shared = self.shared();
+        if since.is_some_and(|since| since != shared.changes)
+            && matches!(shared.newest, Newest::Linux { .. })
+        {
+            return Ok(());
+        }
+        // Set before the compositor confirms it. A quick paste can't wait.
         shared.newest = Newest::Mac;
         shared.own = Some(copied.clone());
         if let Some(d) = &self.desktop {
@@ -222,7 +232,7 @@ pub fn keep(args: &[OsString]) -> Result<()> {
         }
     });
     let (selection, mut queue, mut state) = Selection::connect(mac)?;
-    selection.serve(Arc::new(Copied { formats, data }))?;
+    selection.serve(Arc::new(Copied { formats, data }), None)?;
     queue.roundtrip(&mut state)?;
     let _ = ready.send(());
     io::stdout().write_all(b".")?;
@@ -345,6 +355,28 @@ impl Selection {
         shared.changes += 1;
         shared.newest = newest;
     }
+}
+
+#[test]
+fn a_late_copy_of_the_mac_never_replaces_a_newer_one() -> Result<()> {
+    let linux = Newest::Linux {
+        kind: Some(b'T'),
+        concealed: false,
+    };
+    let selection = Selection::without_desktop();
+    let since = selection.kept();
+    selection.changed(linux);
+    selection.publish(&["text/plain"], b"late", since)?;
+    assert_eq!(selection.newest().1, linux);
+    assert!(selection.shared().own.is_none());
+    let since = selection.kept();
+    selection.publish(&["text/plain"], b"new", since)?;
+    // Linux confirms it, and the next one is on its way.
+    selection.changed(Newest::Mac);
+    selection.publish(&["text/plain"], b"newer", since)?;
+    assert_eq!(selection.newest().1, Newest::Mac);
+    assert_eq!(selection.shared().own.as_ref().unwrap().data, b"newer");
+    Ok(())
 }
 
 #[test]
