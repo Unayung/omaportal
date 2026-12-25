@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""List, export or pack the reviewed source files without relying on Git."""
+"""List, export, pack or identify the reviewed source files without relying on Git."""
 
 import argparse
 import gzip
+import hashlib
 import io
 from pathlib import Path
+import re
 import shutil
 import sys
 import tarfile
@@ -32,6 +34,22 @@ def candidates():
     return paths
 
 
+def executable(name):
+    return bool((ROOT / name).stat().st_mode & 0o100)
+
+
+def identify(paths):
+    """The version, and a name for this very source. Two computers with the same one belong together."""
+    version = re.search(r'^version = "([0-9.]+)"$', (ROOT / "Cargo.toml").read_text(encoding="utf-8"), re.M)
+    if not version:
+        raise ValueError("expected a numeric version in Cargo.toml")
+    total = hashlib.sha256()
+    for name in paths:
+        content = hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
+        total.update(f"{content} {executable(name):o} {name}\n".encode())
+    return f"{version[1]} {total.hexdigest()}"
+
+
 def export(paths, destination):
     dest = destination.resolve()
     if dest.is_relative_to(ROOT) or destination.is_symlink():
@@ -42,7 +60,7 @@ def export(paths, destination):
             source, target = ROOT / name, dest / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, target)
-            target.chmod(0o755 if source.stat().st_mode & 0o100 else 0o644)
+            target.chmod(0o755 if executable(name) else 0o644)
     except BaseException:
         shutil.rmtree(dest)
         raise
@@ -56,7 +74,7 @@ def archive(paths, destination):
             data = (ROOT / name).read_bytes()
             info = tarfile.TarInfo(name)
             info.size = len(data)
-            info.mode = 0o755 if (ROOT / name).stat().st_mode & 0o100 else 0o644
+            info.mode = 0o755 if executable(name) else 0o644
             tar.addfile(info, io.BytesIO(data))
 
 
@@ -69,6 +87,7 @@ def main():
     copy.add_argument("destination", type=Path)
     pack = commands.add_parser("archive", help="pack source into a .tar.gz file")
     pack.add_argument("destination", type=Path)
+    commands.add_parser("identify", help="print the version and a name for this very source")
     args = parser.parse_args()
     try:
         paths = candidates()
@@ -77,6 +96,8 @@ def main():
             sys.stdout.buffer.writelines(p.encode("utf-8") + separator for p in paths)
         elif args.command == "archive":
             archive(paths, args.destination)
+        elif args.command == "identify":
+            print(identify(paths))
         else:
             export(paths, args.destination)
     except (OSError, ValueError, RuntimeError) as error:

@@ -33,6 +33,8 @@ pub fn program(name: &str) -> PathBuf {
         .unwrap_or_else(|| crate::system::programs().join(name))
 }
 
+/// Where the version, its source and what else came with it are.
+pub use crate::system::resources;
 /// Where sockets are, and whatever else ends with the session.
 pub use crate::system::runtime;
 /// Where programs keep what they need, what they can get again, and what the

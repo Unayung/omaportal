@@ -24,7 +24,7 @@ class Files(http.server.SimpleHTTPRequestHandler):
         pass
 
 
-@unittest.skipUnless(platform.system() == "Linux", "Linux gets packages")
+@unittest.skipUnless(platform.system() == "Linux", "macOS has none of these tools")
 class Release(unittest.TestCase):
     def setUp(self):
         stage = tempfile.TemporaryDirectory()
@@ -51,6 +51,19 @@ class Release(unittest.TestCase):
             item.size, item.mode = len(script), 0o755
             out.addfile(item, io.BytesIO(script))
         return self.files / f"{name}.tar.gz"
+
+    def pack_app(self):
+        """What a Mac gets has the script for its installation in its source."""
+        script = b'#!/bin/bash\necho "$*" > "$HOME/ran"; cat > "$HOME/app"; echo permissions=new\n'
+        source, app = io.BytesIO(), self.files / f"omaportal-{VERSION}-macos-arm64.tar.gz"
+        for out, name, data in ((source, "packaging/mac-setup", script),
+                                (app, "Omaportal.app/Contents/Resources/source.tar.gz", None)):
+            data = source.getvalue() if data is None else data
+            with tarfile.open(mode="w:gz", **({"fileobj": out} if out is source else {"name": out})) as tar:
+                item = tarfile.TarInfo(name)
+                item.size, item.mode = len(data), 0o755
+                tar.addfile(item, io.BytesIO(data))
+        return app
 
     def finish(self, address=None, code=0):
         done = subprocess.run([ROOT / "packaging/finish", self.files, address or self.address],
@@ -83,6 +96,17 @@ class Release(unittest.TestCase):
         self.install("Cannot get")
         self.finish()
         self.install(f"There is no package for {MACHINE}")
+
+    def test_installer_on_a_mac(self):
+        self.pack(MACHINE)
+        app = self.pack_app()
+        self.finish()
+        fake = self.base / "bin/uname"
+        fake.write_text("#!/bin/sh\n[ $1 = -m ] && echo arm64 || echo ${FAKE_SYSTEM:-Darwin}\n")
+        fake.chmod(0o755)
+        self.install("Installed Omaportal in the Applications folder", code=0)
+        self.assertEqual((self.base / "home/app").read_bytes(), app.read_bytes())
+        self.install("runs on Linux and on macOS", FAKE_SYSTEM="FreeBSD")
 
     def test_checksums_and_recipe(self):
         packages = [self.pack("aarch64"), self.pack("x86_64")]

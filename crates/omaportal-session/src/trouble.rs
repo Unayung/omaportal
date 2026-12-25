@@ -116,6 +116,11 @@ impl Trouble {
         name(&self.host)
     }
 
+    /// Its own words, as far as there are any.
+    pub fn detail(&self) -> &str {
+        &self.detail
+    }
+
     pub fn title(&self) -> String {
         let mac = self.name();
         match self.kind {

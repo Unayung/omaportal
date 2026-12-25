@@ -31,11 +31,14 @@ plutil -replace CFBundleShortVersionString -string "$version" "$links/Contents/I
 for plist in "$app/Contents/Info.plist" "$links/Contents/Info.plist"; do
     plutil -replace LSMinimumSystemVersion -string "$MACOSX_DEPLOYMENT_TARGET" "$plist"
 done
-# Tells the computers that connect whether this app belongs to their version.
-source=${OMAPORTAL_SOURCE:-$(linux/omaportal-setup identify || true)}
-if [[ -n $source ]]; then
-    plutil -insert OmaportalSource -string "$source" "$app/Contents/Info.plist"
-fi
+# Tells the computers that connect whether this app belongs to their version. The
+# source comes along, for those that have to build it for another processor.
+identity=$(scripts/alpha-source identify)
+plutil -insert OmaportalSource -string "${identity#* }" "$app/Contents/Info.plist"
+echo "$identity" > "$app/Contents/Resources/version"
+scripts/alpha-source archive "$app/Contents/Resources/source.tar.gz"
+# Where omaportal update finds newer ones.
+if [[ -n ${OMAPORTAL_RELEASES:-} ]]; then echo "$OMAPORTAL_RELEASES" > "$app/Contents/Resources/releases"; fi
 parts=(-p omaportal-host -p omaportal-client -p omaportal-launcher -p omaportal-unlock)
 if [[ ${OMAPORTAL_TESTS:-1} == 1 ]]; then
     tests/run-mac

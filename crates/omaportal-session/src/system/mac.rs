@@ -37,6 +37,9 @@ pub fn programs() -> PathBuf {
 pub fn command() -> PathBuf {
     programs().join("omaportal")
 }
+pub fn resources() -> PathBuf {
+    app().join("Contents/Resources")
+}
 pub fn sharing() -> Option<Command> {
     // As the app itself. It is the one that needs the permissions.
     let mut open = Command::new("/usr/bin/open");

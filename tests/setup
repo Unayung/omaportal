@@ -1,339 +1,48 @@
 #!/usr/bin/env python3
-"""Run setup and update against a private stand-in for a Mac, without a network.
-
-The Mac's half really runs, in a bash with its own home and with stand-ins for
-the tools that only macOS has.
-"""
-from importlib.machinery import SourceFileLoader
-from importlib.util import module_from_spec, spec_from_loader
-import contextlib
+"""Run setup and update against stand-ins for other computers, after a release build."""
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
-import json
 import os
 from pathlib import Path
 import plistlib
 import shutil
+import signal
+import socket
 import subprocess
 import sys
 import tarfile
-import tempfile
 import textwrap
 import threading
+import time
 import unittest
-from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-APPLE = "A" * 40
+from manager_fixture import MAC
+from setup_fixture import APPLE, CARGO, Lab, certificate, script
 
-
-def certificate(mac):
-    """Every Mac makes one of its own."""
-    return hashlib.sha1(mac.encode()).hexdigest().upper()
-
-
+# Other computers with Linux run its installer, which only that system has.
+linux = unittest.skipIf(MAC, "requires Linux")
 CERTIFICATE = certificate("studio")
 
-MAC_TOOLS = {
-    "uname": """
-        [ "$1" = -m ] && echo arm64 || echo Darwin
-    """,
-    "sw_vers": "echo 27.2.1",
-    "xcode-select": """
-        [ -e "$HOME/no-clang" ] && exit 2
-        echo "$HOME"
-    """,
-    "brew": """
-        case "$1 $2" in
-            '--prefix opus') echo "$HOME/opus" ;;
-            'install rust') mkdir -p "$HOME/opus/lib"; touch "$HOME/opus/lib/libopus.a"; echo 'Pouring opus' >&2 ;;
-            *) exit 1 ;;
-        esac
-    """,
-    "cargo": """
-        if [ "$1" = --version ]; then echo 'cargo 1.99.1 (test)'; exit; fi
-        echo "$*" >> "$HOME/cargo"
-        [ -e "$HOME/broken" ] && { echo 'error: could not compile' >&2; exit 101; }
-        echo '   Compiling omaportal-host' >&2
-        mkdir -p "$CARGO_TARGET_DIR/release"
-        for name in omaportal-host omaportal omaportal-launcher omaportal-unlock; do
-            cp "$HOME/program" "$CARGO_TARGET_DIR/release/$name"
-        done
-        [ ! -e "$HOME/busy" ] || echo another > "$HOME/Library/Caches/omaportal/build/unpacked"
-    """,
-    "clang": '''
-        for output; do :; done
-        echo "links" > "$output"
-    ''',
-    "sandbox-exec": '''
-        [[ $1 == -p && $2 == *'deny process-exec'*codesign_allocate* ]] || exit 1
-        echo "quietly ${*:3:1}" >> "${0%/.cargo/*}/events"
-        shift 2
-        exec "$@"
-    ''',
-    "socketfilterfw": """
-        [ "$1" = --getglobalstate ] || exit 1
-        [ -e "$HOME/firewall" ] && echo 'Firewall is enabled. (State = 1)' || echo 'Firewall is disabled. (State = 0)'
-    """,
-    "tccutil": """
-        echo "$*" >> "$HOME/events"
-    """,
-    "open": '''
-        echo "open $*" >> "$HOME/events"
-        case "$*" in *Sharing*) touch "$HOME/sharing" ;; *) touch "$HOME/allowed" ;; esac
-    ''',
-}
-PLUTIL = """
-import plistlib, sys
-action, key, *rest, path = sys.argv[1:]
-data = plistlib.load(open(path, "rb"))
-if action == "-extract":
-    if key not in data:
-        sys.exit(1)
-    print(data[key])
-else:
-    data[key] = rest[-1]
-    plistlib.dump(data, open(path, "wb"))
-"""
-CODESIGN = f"""
-import os, sys
-from pathlib import Path
-args = sys.argv[1:]
-mac = Path(__file__).parents[2]
-target = Path(args[-1])
-folder = target / "Contents/_CodeSignature"
-signer = (folder / "signer").read_text() if folder.exists() else None
-rule = {{None: None, "-": 'cdhash H"1234"', "{APPLE}": 'identifier "io.github.unayung.omaportal" and anchor apple generic'}}.get(
-    signer, f'identifier "io.github.unayung.omaportal" and certificate leaf = H"{{signer}}"')
-if "--sign" in args:
-    identity = args[args.index("--sign") + 1]
-    if (mac / "unable").exists() and identity != "-":
-        sys.exit("replacing existing signature\\nthe codesign_allocate helper tool cannot be found or used")
-    if identity == "{APPLE}" and (mac / "locked").exists():
-        sys.exit("errSecInternalComponent")
-    if identity not in ("-", "{APPLE}"):
-        keychain = Path(args[args.index("--keychain") + 1])
-        listed = Path.home() / "Library/Preferences/com.apple.security.plist"
-        if not (keychain.is_file() and listed.exists() and listed.read_text() == str(keychain)):
-            sys.exit("error: The specified item could not be found in the keychain.")
-    if target.is_file():
-        name = args[args.index("--identifier") + 1]
-        with (mac / "programs").open("a") as signed:
-            signed.write(f"{{target.name}} {{name}} {{identity}}\\n")
-        sys.exit()
-    folder.mkdir(exist_ok=True)
-    (folder / "signer").write_text(identity)
-elif "-dr-" in args:
-    print("# designated =>" if signer == "-" else "designated =>", rule, file=sys.stderr)
-elif "-dv" in args:
-    print("Signature=adhoc" if signer == "-" else "Signature size=1652", file=sys.stderr)
-else:
-    assert "--verify" in args
-    wanted = [a[3:] for a in args if a.startswith("-R=")]
-    sys.exit(0 if signer and all(w == rule for w in wanted) else 3)
-"""
-SECURITY = f"""
-import hashlib, sys
-from pathlib import Path
-action, *args = sys.argv[1:]
-if action == "create-keychain":
-    Path(args[-1]).write_text(args[1])
-elif action in ("unlock-keychain", "set-key-partition-list"):
-    password = args[args.index("-p" if "-p" in args else "-k") + 1]
-    assert Path(args[-1]).read_text() == password
-elif action == "import":
-    assert args[0].endswith(".p12") and "-x" in args  # It goes by the file name.
-elif action == "list-keychains":
-    assert args[0] == "-s"
-    (Path.home() / "Library/Preferences/com.apple.security.plist").write_text(args[1])
-elif action == "find-identity" and "-v" in args:
-    if (Path.home() / "developer").exists():
-        print('  1) {APPLE} "Apple Development: Sam (TEAM)"')
-elif action == "find-identity":
-    own = hashlib.sha1(Path.home().name.encode()).hexdigest().upper()
-    print(f'Policy: Code Signing\\n  1) {{own}} "Omaportal on this Mac" (CSSMERR_TP_NOT_TRUSTED)')
-"""
-# What cargo leaves behind. It knows whether macOS lets it work.
-PROGRAM = """#!/bin/bash
-case "$*" in
-    '--bridge capabilities') [ ! -e "$HOME/other-processor" ] && echo PORTAL2 ;;
-    '--bridge retire') ;;
-    '--bridge unlock-console') [ -e "$HOME/sharing" ] && echo '{"sharing": true}' || echo '{"sharing": false}' ;;
-    '--bridge links') [ -e "$HOME/links" ] && echo on || echo off ;;
-    '--bridge links on') touch "$HOME/links" ;;
-    '--bridge status') [ -e "$HOME/allowed" ] && echo 'capture=1 input=1 AX=1' || echo 'capture=0 input=0 AX=0' ;;
-    *) exit 1 ;;
-esac
-"""
-SSH = """#!/usr/bin/env python3
-import os, subprocess, sys
-from pathlib import Path
-root = Path(os.environ["LAB"])
-args = sys.argv[1:]
-if args[0] == "-G":
-    print("user sam", *(f"identityfile {key}" for key in os.environ["KEYS"].split()), sep="\\n")
-    print(os.getenv("SSH_CONFIG", ""))
-    sys.exit()
-host, command = args[args.index("--") + 1:]
-mac = root / host.rpartition("@")[2]
-state = (mac / "state").read_text().split("\\n")
-if "-oStrictHostKeyChecking=ask" in args:
-    if state[0] == "unverified" and not (mac / "declined").exists():
-        (mac / "state").write_text("\\n".join(state[1:]))
-    sys.exit(255)
-assert "-oBatchMode=yes" in args and "-oStrictHostKeyChecking=yes" in args and args[1] == "none"
-said = dict(
-    unverified="No ED25519 host key is known for studio and you have requested strict checking.\\\\nHost key verification failed.",
-    changed="@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @\\\\nHost key verification failed.",
-    refused="ssh: connect to host studio port 22: Connection refused",
-    silent="ssh: connect to host studio port 22: Operation timed out",
-    rejected="sam@studio: Permission denied (publickey,password).",
-)
-if state[0] in said:
-    # A change on the Mac takes a while.
-    if state[0] in ("refused", "silent"):
-        (mac / "state").write_text("\\n".join(state[1:]))
-    sys.exit(print(said[state[0]].replace("\\\\n", "\\n"), file=sys.stderr) or 255)
-if command == "true":
-    sys.exit()
-assert command == "/bin/bash -s"
-env = dict(HOME=str(mac), PATH="/usr/bin:/bin", LAB=str(root), CARGO_TARGET_DIR="wrong")
-sys.exit(subprocess.run(["/bin/bash", "-s"], env=env).returncode)
-"""
 
-
-class Lab(unittest.TestCase):
-    def setUp(self):
-        stage = tempfile.TemporaryDirectory(prefix="fl.")
-        self.addCleanup(stage.cleanup)
-        self.root = Path(stage.name)
-        self.home = self.root / "home"
-        self.lib = self.home / ".local/lib/omaportal"
-        self.lib.mkdir(parents=True)
-        tools = self.root / "bin"
-        tools.mkdir()
-        self.script(tools / "ssh", SSH)
-        self.script(tools / "ssh-copy-id", """#!/bin/bash
-            if [[ $1 == -f ]]; then shift; else [[ -f ${2%.pub} ]] || exit 1; fi
-            [[ $1 == -i && $(<"$2") == ssh-ed25519* ]] || exit 1
-            echo "copied $3" >> "$LAB/events"
-            echo "${2##*/}" >> "$LAB/copied"
-            file="$LAB/${3#*@}/state"; sed -i 1d "$file"
-        """)
-        self.script(tools / "ssh-keygen", """#!/bin/bash
-            key=${*: -1}
-            if [[ $1 == -y ]]; then
-                read -r kind name < "$key"
-                [[ $kind != locked || $2 != -P ]] || kind=forgotten
-                case $kind in
-                    private | locked) echo "ssh-ed25519 ${name:-test-key}" ;;
-                    forgotten) echo "Load key \\"$key\\": incorrect passphrase supplied to decrypt private key" >&2 ;;
-                    *) echo "Load key \\"$key\\": invalid format" >&2 ;;
-                esac
-                [[ $kind == private || $kind == locked ]]
-                exit
-            fi
-            [[ ! -e $key ]] || { echo "$key already exists. Overwrite (y/n)?"; exit 1; }
-            echo private > "$key"; echo 'ssh-ed25519 test-key sam' > "$key.pub"
-            echo "made $key" >> "$LAB/events"
-        """)
-        self.script(tools / "ssh-add", """#!/bin/bash
-            agent=$SSH_AUTH_SOCK
-            [[ -e $agent ]] || { echo 'Could not open a connection to your authentication agent.' >&2; exit 2; }
-            if [[ $1 == -L ]]; then cat "$agent"; exit; fi
-            read -r kind name < "$1"
-            [[ $kind != forgotten ]] || { echo "Bad passphrase, try again for $1:" >&2; exit 1; }
-            echo "ssh-ed25519 ${name:-test-key} $1" >> "$agent"
-        """)
-        self.script(self.lib / "omaportal-launcher", """#!/bin/bash
-            echo "launcher $*" >> "$LAB/events"
-        """)
-        self.script(self.lib / "omaportal", """#!/bin/bash
-            echo "$*" >> "$LAB/events"
-        """)
-        shutil.copy(ROOT / "linux/omaportal-setup", self.lib)
-        subprocess.run([ROOT / "scripts/alpha-source", "archive", self.lib / "source.tar.gz"], check=True)
-        env = dict(HOME=str(self.home), LAB=str(self.root), PATH=f"{tools}:{os.environ['PATH']}",
-                   KEYS="~/.ssh/id_rsa ~/.ssh/id_ed25519", SSH_AUTH_SOCK=str(self.root / "agent"),
-                   XDG_CONFIG_HOME=str(self.home / ".config"), XDG_CACHE_HOME=str(self.home / ".cache"))
-        patcher = patch.dict(os.environ, env)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        loader = SourceFileLoader("omaportal_setup", str(self.lib / "omaportal-setup"))
-        sys.dont_write_bytecode = True
-        self.tool = module_from_spec(spec_from_loader(loader.name, loader))
-        loader.exec_module(self.tool)
-        self.studio = self.mac("studio")
-
-    def script(self, path, text):
-        path.write_text(textwrap.dedent(text).lstrip())
-        path.chmod(0o755)
-
-    def mac(self, name, state="ready", tools=True):
-        home = self.root / name
-        folder = home / ".cargo/bin"
-        folder.mkdir(parents=True)
-        (home / "state").write_text(state)
-        for tool, text in MAC_TOOLS.items():
-            if tools or tool != "cargo":
-                self.script(folder / tool, "#!/bin/bash\n" + textwrap.dedent(text))
-        for tool, text in (("plutil", PLUTIL), ("codesign", CODESIGN), ("security", SECURITY)):
-            self.script(folder / tool, "#!/usr/bin/env python3\n" + text)
-        self.script(home / "program", PROGRAM)
-        if tools:
-            (home / "opus/lib").mkdir(parents=True)
-            (home / "opus/lib/libopus.a").touch()
-            (home / "frameworks").mkdir()
-        return home
-
-    def save(self, *hosts):
-        folder = self.home / ".config/omaportal"
-        folder.mkdir(parents=True, exist_ok=True)
-        rows = [dict(id=f"{i:016x}", host=host) for i, host in enumerate(hosts)]
-        (folder / "machines.json").write_text(json.dumps(dict(default=rows[0]["id"], machines=rows)))
-
-    def run_tool(self, *args, answers="", code=None, terminal=True):
-        out = io.StringIO()
-        result = None
-        keyboard = io.StringIO(answers)
-        keyboard.isatty = lambda: terminal
-        with patch.object(sys, "argv", ["omaportal-setup", *args]), patch.object(sys, "stdin", keyboard), \
-                patch.object(self.tool.time, "sleep"), contextlib.redirect_stdout(out):
-            try:
-                self.tool.main()
-            except SystemExit as error:
-                result = error.code
-        text = out.getvalue() + (result if isinstance(result, str) else "")
-        self.assertEqual(bool(result), bool(code), text)
-        return text
-
-    def events(self):
-        path = self.root / "events"
-        return path.read_text().splitlines() if path.exists() else []
-
-    def installed(self, home=None):
-        app = (home or self.studio) / "Applications/Omaportal.app/Contents"
-        source = subprocess.run([self.studio / ".cargo/bin/plutil", "-extract", "OmaportalSource", "raw",
-                                 app / "Info.plist"], capture_output=True, text=True, check=True).stdout.strip()
-        self.assertFalse([p for p in app.parents[1].iterdir() if p.name != "Omaportal.app"])
-        return source, (app / "_CodeSignature/signer").read_text()
+class Connecting(Lab):
+    """From a mere name to a connection that asks nothing."""
 
     def test_from_nothing_to_a_ready_mac(self):
-        (self.studio / "state").write_text("silent\nrefused\nunverified\nrejected\nready")
+        (self.studio / "state").write_text("silent\nrefused\nunverified\nlocked")
         text = self.run_tool("setup", "sam@studio")
-        order = ["Wake it", "Remote Login", "ssh-keygen -lf", "needs a key of its own", "accept this computer",
-                 "Connected to sam@studio", "building its app", "installed version", "allow Screen & System Audio",
-                 "Accessibility is allowed", "studio is ready"]
-        places = [text.find(part) for part in order]
-        self.assertNotIn(-1, places, text)
-        self.assertEqual(places, sorted(places), text)
-        self.assertEqual(self.events(), [f"made {self.home}/.ssh/id_ed25519", "copied sam@studio",
+        self.in_order(text, "Wake it", "needs a key of its own", "ssh-ed25519 test-key sam", "Remote Login",
+                      "ssh-keygen -lf", "Type your password", "Connected to sam@studio", "building the app",
+                      "installed version", "allow Screen & System Audio", "Accessibility is allowed",
+                      "studio is ready")
+        self.assertEqual(self.events(), [f"made {self.home}/.ssh/id_ed25519", "signed in to sam@studio with a password",
                                          "launcher --add-machine sam@studio"])
-        source, signer = self.installed()
-        self.assertEqual((source, signer), (self.tool.Source().id, CERTIFICATE))
+        self.assertEqual((self.studio / ".ssh/authorized_keys").read_text(), "ssh-ed25519 test-key sam\n")
+        self.assertEqual(self.app(), (self.id, CERTIFICATE))
+        # Those that failed don't count for a firewall. Of the others, it takes five in half a minute.
+        self.assertEqual(len(self.lines("connections")) - 2, 4)
         # So are the programs in it, each under a name of its own.
-        signed = (self.studio / "programs").read_text().splitlines()
+        signed = self.lines("studio/programs")
         self.assertEqual(signed[-3:], [f"omaportal-{name} io.github.unayung.omaportal.{name} {CERTIFICATE}"
                                        for name in ("launcher", "unlock", "viewer")])
         # The key that signs stays private.
@@ -345,65 +54,91 @@ class Lab(unittest.TestCase):
         for path in (private, *keys):
             self.assertEqual(path.stat().st_mode & 0o077, 0, path)
         # Tests belong to those who change the source. Updates only build.
-        self.assertEqual(len((self.studio / "cargo").read_text().splitlines()), 1)
-        self.assertNotIn("firewall", text)
+        self.assertEqual(len(self.lines("studio/cargo")), 1)
+        self.assertNotIn("firewall of", text)
+
+    def test_a_computer_without_passwords(self):
+        """Such as one with Omarchy. Somebody has to give it the key."""
+        (self.studio / "state").write_text("bolted")
+        tool = subprocess.Popen([self.tool, "setup", "studio"], env=self.env, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.addCleanup(tool.wait)
+        self.addCleanup(tool.kill)
+        said = ""
+        while "goes on by itself" not in said:
+            said += tool.stdout.readline()
+        self.assertIn("ssh-ed25519 test-key sam", said)
+        self.assertIn("Setup, Security, SSHD", said)
+        time.sleep(.1)
+        self.assertIsNone(tool.poll())
+        (self.studio / ".ssh").mkdir()
+        shutil.copy(self.home / ".ssh/id_ed25519.pub", self.studio / ".ssh/authorized_keys")
+        self.assertIn("studio is ready", tool.communicate(timeout=60)[0])
+
+    def test_a_wrong_password(self):
+        (self.studio / "state").write_text("locked")
+        (self.studio / "wrong-password").touch()
+        text = self.run_tool("setup", "studio", code=1)
+        self.assertIn("studio doesn’t accept this computer’s key", text)
+        self.assertFalse((self.studio / "Applications").exists())
 
     def test_a_key_that_is_there_already(self):
         folder = self.home / ".ssh"
         folder.mkdir()
+        door = self.studio / ".ssh/authorized_keys"
         key, public = folder / "id_ed25519", folder / "id_ed25519.pub"
         # Only the private half, which is all that ssh needs.
         key.write_text("private")
-        (self.studio / "state").write_text("rejected\nready")
+        (self.studio / "state").write_text("locked")
         self.run_tool("setup", "studio")
         self.assertEqual(key.read_text(), "private")
         self.assertIn("test-key", public.read_text())
-        self.assertEqual(self.events(), ["copied studio", "launcher --add-machine studio"])
+        self.assertEqual(self.events(), ["signed in to studio with a password", "launcher --add-machine studio"])
+        # The other computer knows it now.
+        self.assertNotIn("password", self.run_tool("setup", "studio"))
         # Only the public half. The other one is in an agent.
         for path in (key, public):
             path.unlink()
-        (self.root / "events").unlink()
         named = folder / "mac.pub"
         named.write_text("ssh-ed25519 test-key sam\n")
         (self.root / "agent").write_text("ssh-ed25519 test-key somewhere\n")
         for names in ("~/.ssh/mac", "~/.ssh/mac.pub"):
-            (self.studio / "state").write_text("rejected\nready")
-            with patch.dict(os.environ, KEYS=names):
-                self.run_tool("setup", "studio")
-        self.assertEqual([event for event in self.events() if "launcher" not in event], ["copied studio"] * 2)
+            door.unlink()
+            self.run_tool("setup", "studio", KEYS=names)
+            self.assertIn("test-key", door.read_text())
         self.assertEqual([path.name for path in folder.iterdir()], ["mac.pub"])
         # A name that only ssh can read.
-        (self.studio / "state").write_text("rejected\nready")
-        with patch.dict(os.environ, KEYS="%d/.ssh/mac"):
-            self.assertIn("Hand the Mac the key %d/.ssh/mac", self.run_tool("setup", "studio", code=1))
+        door.unlink()
+        (self.root / "agent").unlink()
+        self.assertIn("Hand studio the key %d/.ssh/mac", self.run_tool("setup", "studio", code=1, KEYS="%d/.ssh/mac"))
 
     def test_only_a_key_that_this_computer_has(self):
         folder = self.home / ".ssh"
         folder.mkdir()
+        (self.studio / "state").write_text("locked")
+        door = self.studio / ".ssh/authorized_keys"
 
         def handed_over(*said, code=0):
-            (self.studio / "state").write_text("rejected\nready")
-            (self.root / "copied").write_text("")
+            door.unlink(missing_ok=True)
             text = self.run_tool("setup", "studio", code=code)
             for part in said:
                 self.assertIn(part, text)
-            return (self.root / "copied").read_text().split()
+            return [line.split()[1] for line in door.read_text().splitlines()] if door.exists() else []
 
-        # From another computer. Whoever has the rest of it would get into the Mac.
+        # From another computer. Whoever has the rest of it would get in.
         foreign = folder / "id_rsa.pub"
         foreign.write_text("ssh-ed25519 foreign sam@elsewhere\n")
         (folder / "id_ed25519").write_text("private own")
-        self.assertEqual(handed_over(), ["id_ed25519.pub"])
+        self.assertEqual(handed_over(), ["own"])
         self.assertIn("own", (folder / "id_ed25519.pub").read_text())
         # Nor do two halves count that don't belong together.
         (folder / "id_rsa").write_text("private another")
-        self.assertEqual(handed_over(), ["id_ed25519.pub"])
+        self.assertEqual(handed_over(), ["own"])
         # Or one that nobody can read, as long as there is a good one.
         for useless in ("forgotten", "garbage"):
             (folder / "id_rsa").write_text(useless)
-            self.assertEqual(handed_over(), ["id_ed25519.pub"])
+            self.assertEqual(handed_over(), ["own"])
             foreign.unlink(missing_ok=True)
-        self.assertNotIn("passphrase", self.run_tool("setup", "studio"))
         # Without one, it says what is wrong. It never makes another in the place of these.
         for path in folder.glob("id_ed25519*"):
             path.unlink()
@@ -422,25 +157,22 @@ class Lab(unittest.TestCase):
         folder.mkdir()
         (folder / "id_ed25519").write_text("locked")
         (folder / "id_ed25519.pub").write_text("ssh-ed25519 test-key sam\n")
+        (self.studio / "state").write_text("locked")
         other = self.root / "other"
-        other.touch()
         for named in (f"identityagent {other}", "identityagent $OTHER"):
             other.write_text("")
-            (self.studio / "state").write_text("rejected\nready")
-            with patch.dict(os.environ, SSH_CONFIG=named, OTHER=str(other)):
-                self.assertIn("Unlock it", self.run_tool("setup", "studio"))
-                self.assertIn("test-key", other.read_text())
-                (self.studio / "state").write_text("rejected\nready")
-                self.assertNotIn("Unlock it", self.run_tool("setup", "studio"))
+            # Only the agent that ssh asks can help.
+            env = dict(SSH_CONFIG=named, OTHER=str(other))
+            self.assertIn("Unlock it", self.run_tool("setup", "studio", code=1, **env))
+            self.assertIn("test-key", other.read_text())
+            self.assertNotIn("Unlock it", self.run_tool("setup", "studio", code=1, **env))
         # ssh asks none, so it doesn't help that one is there.
         (self.root / "agent").touch()
         for named in ("identityagent none", "identityagent $NOWHERE"):
-            (self.studio / "state").write_text("rejected\nready")
-            with patch.dict(os.environ, SSH_CONFIG=named):
-                self.assertIn("an SSH agent has to keep", self.run_tool("setup", "studio", code=1))
-        # What it added isn't what the Mac would get.
+            text = self.run_tool("setup", "studio", code=1, SSH_CONFIG=named)
+            self.assertIn("an SSH agent has to keep", text)
+        # What it added isn't what the other computer would get.
         (folder / "id_ed25519.pub").write_text("ssh-ed25519 foreign sam@elsewhere\n")
-        (self.studio / "state").write_text("rejected\nready")
         self.assertIn("belongs to another key", self.run_tool("setup", "studio", code=1))
 
     def test_a_key_with_a_passphrase(self):
@@ -449,23 +181,53 @@ class Lab(unittest.TestCase):
         (folder / "id_ed25519").write_text("locked")
         (folder / "id_ed25519.pub").write_text("ssh-ed25519 test-key sam\n")
         # Without an agent, nothing here could use it later.
-        (self.studio / "state").write_text("rejected\nready")
+        (self.studio / "state").write_text("locked")
         self.assertIn("an SSH agent has to keep this key unlocked", self.run_tool("setup", "studio", code=1))
         self.assertEqual(self.events(), [])
-        (self.root / "agent").touch()
+        agent = self.root / "agent"
+        agent.touch()
         text = self.run_tool("setup", "studio")
         self.assertIn("has a passphrase. Unlock it", text)
-        self.assertEqual(self.events(), ["copied studio", "launcher --add-machine studio"])
-        # The agent has it now.
-        (self.studio / "state").write_text("rejected\nready")
+        self.assertEqual(self.events(), ["signed in to studio with a password", "launcher --add-machine studio"])
+        # Both know it now.
         self.assertNotIn("has a passphrase", self.run_tool("setup", "studio"))
-        # A Mac that still doesn't want it won't change its mind.
-        (self.studio / "state").write_text("rejected\nrejected")
-        self.assertIn("Permission denied", self.run_tool("setup", "studio", code=1))
+        # After a restart, only the agent has forgotten it.
+        agent.write_text("")
+        text = self.run_tool("setup", "studio")
+        self.assertIn("has a passphrase. Unlock it", text)
+        self.assertNotIn("password for", text)
 
+    def test_without_an_ssh_client(self):
+        for command in (("setup", "studio"), ("update",)):
+            self.save("studio")
+            self.assertIn("no SSH client", self.run_tool(*command, code=1, PATH=str(self.home)))
+
+    def test_it_stops_at_anything_suspicious(self):
+        (self.studio / "state").write_text("changed")
+        text = self.run_tool("setup", "studio", code=1)
+        self.in_order(text, "IDENTIFICATION HAS CHANGED", "another computer may pose")
+        (self.studio / "state").write_text("unverified\nready")
+        (self.studio / "declined").touch()
+        self.assertIn("didn't confirm", self.run_tool("setup", "studio", code=1))
+        for bad in ("-oProxyCommand=x", "studio; id", "a b"):
+            self.assertIn("Expected a name", self.run_tool("setup", bad, code=1))
+        self.assertFalse((self.studio / "Applications").exists())
+        self.assertEqual(self.events(), [])
+
+    def test_words(self):
+        for command in ("setup", "update", "share"):
+            self.assertIn(f"Usage: omaportal {command}", self.run_tool(command, "--help"))
+            self.assertIn(f"Usage: omaportal {command}", self.run_tool(command, "a", "b", code=1))
+        self.assertIn("Stopped", self.run_tool("setup", code=1))
+        self.assertIn("studio is ready", self.run_tool("setup", answers="\nstudio\n"))
+        (self.lib / "version").unlink()
+        self.assertIn("Install Omaportal on this computer again", self.run_tool("setup", "studio", code=1))
+
+
+class Macs(Lab):
     def test_a_firewall_will_ask(self):
         (self.studio / "firewall").touch()
-        self.assertIn("firewall is on. When it asks", self.run_tool("setup", "studio"))
+        self.assertIn("firewall of studio is on. When it asks", self.run_tool("setup", "studio"))
 
     def test_unlocking_takes_one_question(self):
         self.save("studio")
@@ -474,10 +236,8 @@ class Lab(unittest.TestCase):
         self.assertIn("Unlock studio from here", text)
         self.assertFalse((self.studio / "sharing").exists())
         text = self.run_tool("setup", "studio", answers="y\n")
-        places = [text.find(part) for part in ("already has this version", "Unlock studio from here",
-                                               "turn on Screen Sharing", "now asks for your password", "is ready")]
-        self.assertNotIn(-1, places, text)
-        self.assertEqual(places, sorted(places), text)
+        self.in_order(text, "already has this version", "Unlock studio from here", "turn on Screen Sharing",
+                      "now asks for your password", "is ready")
         self.assertNotIn("Unlock studio", self.run_tool("setup", "studio"))
         self.assertEqual((self.studio / "events").read_text().count("Sharing-Settings"), 1)
 
@@ -486,7 +246,7 @@ class Lab(unittest.TestCase):
         self.assertIn("When you click a link in an app of studio", self.run_tool("setup", "studio"))
         self.assertFalse((self.studio / "links").exists())
         text = self.run_tool("setup", "studio", answers="n\ny\n")
-        self.assertIn("Choose Omaportal Links there", text)
+        self.in_order(text, "Choose Omaportal Links there", "Links open here now")
         self.assertTrue((self.studio / "links").exists())
         self.assertNotIn("When you click a link", self.run_tool("setup", "studio"))
         # The helper is part of the app, with the same signature.
@@ -495,70 +255,28 @@ class Lab(unittest.TestCase):
         self.assertEqual((helper / signer).read_text(), (helper.parents[2] / signer).read_text())
         self.assertTrue((helper / "MacOS/Omaportal Links").is_file())
 
-    def test_without_an_ssh_client(self):
-        with patch.dict(os.environ, PATH=str(self.lib)):
-            for command in ("setup", "update"):
-                self.assertIn("no SSH client", self.run_tool(command, code=1))
-
-    def test_setup_stops_at_anything_suspicious(self):
-        (self.studio / "state").write_text("changed")
-        self.assertIn("another computer may pose", self.run_tool("setup", "studio", code=1))
-        (self.studio / "state").write_text("unverified\nready")
-        (self.studio / "declined").touch()
-        self.assertIn("didn't confirm", self.run_tool("setup", "studio", code=1))
-        for bad in ("-oProxyCommand=x", "studio; id", "a b"):
-            self.assertIn("Expected a name", self.run_tool("setup", "--", bad, code=1))
-        self.assertFalse((self.studio / "Applications").exists())
-        self.assertEqual(self.events(), [])
-
     def test_update_keeps_the_signature_and_builds_once(self):
         (self.studio / "allowed").touch()
         self.save("studio")
         self.assertIn("studio: installed version", self.run_tool("update"))
-        first = self.installed()
-        builds = (self.studio / "cargo").read_text()
+        first = self.app()
+        builds = self.lines("studio/cargo")
         self.assertIn("already has this version", self.run_tool("update", "--machine", "studio"))
-        self.assertEqual((self.studio / "cargo").read_text(), builds)
+        self.assertEqual(self.lines("studio/cargo"), builds)
         # Another source: only changed files are new to cargo, and macOS sees the same signer.
         work = self.studio / "Library/Caches/omaportal/build/src"
         (work / "left-over").touch()
         before = {p: p.stat().st_mtime_ns for p in work.rglob("*") if p.is_file()}
         self.change_source("README.md", b"Changed")
-        text = self.run_tool("update", "--machine", "id:" + f"{0:016x}")
+        text = self.run_tool("update", "--machine=id:" + f"{0:016x}")
         self.assertNotIn("permissions again", text)
-        after = self.installed()
-        self.assertNotEqual(first[0], after[0])
-        self.assertEqual(first[1], after[1])
+        self.assertEqual(self.app(), (self.id, first[1]))
+        self.assertNotEqual(first[0], self.id)
         self.assertFalse((work / "left-over").exists())
         changed = [p.relative_to(work).as_posix() for p, t in before.items() if p.exists() and p.stat().st_mtime_ns != t]
         self.assertEqual(changed, ["README.md"])
         self.assertTrue(os.access(work / "build.sh", os.X_OK))
         self.assertEqual(self.events(), [])
-
-    def bring_app(self, minimum="15.0", source=None):
-        """An app that was built elsewhere comes with this version."""
-        app = self.root / "elsewhere/Omaportal.app"
-        shutil.rmtree(app.parent, ignore_errors=True)
-        info = dict(CFBundleIdentifier="io.github.unayung.omaportal", CFBundleShortVersionString=self.tool.Source().version,
-                    OmaportalSource=source or self.tool.Source().id, LSMinimumSystemVersion=minimum)
-        for bundle, program in ((app, "omaportal"), (app / "Contents/Helpers/Omaportal Links.app", "Omaportal Links")):
-            (bundle / "Contents/MacOS").mkdir(parents=True)
-            (bundle / "Contents/_CodeSignature").mkdir()
-            (bundle / "Contents/_CodeSignature/signer").write_text("-")
-            (bundle / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
-            self.script(bundle / "Contents/MacOS" / program, PROGRAM)
-        self.script(app / "Contents/MacOS/omaportal-viewer", PROGRAM)
-        with tarfile.open(self.lib / "omaportal-macos-arm64.tar.gz", "w:gz") as tar:
-            tar.add(app, app.name)
-
-    def change_source(self, name, data):
-        path = self.lib / "source.tar.gz"
-        with tarfile.open(path) as tar:
-            files = [(m, data if m.name == name else tar.extractfile(m).read()) for m in tar.getmembers()]
-        with tarfile.open(path, "w:gz") as tar:
-            for member, content in files:
-                member.size = len(content)
-                tar.addfile(member, io.BytesIO(content))
 
     def test_another_signer_needs_consent(self):
         self.save("studio")
@@ -570,41 +288,59 @@ class Lab(unittest.TestCase):
         self.change_source("README.md", b"Changed")
         text = self.run_tool("update", answers="n\n", code=1)
         self.assertIn("Kept the installed version", text)
-        self.assertEqual(self.installed()[1], "B" * 40)
+        self.assertEqual(self.app()[1], "B" * 40)
         self.assertFalse((self.studio / "events").exists())
         self.run_tool("update", answers="y\n")
-        self.assertEqual(self.installed()[1], CERTIFICATE)
+        self.assertEqual(self.app()[1], CERTIFICATE)
         # What macOS allowed the old one is of no use to the new one.
         stale = ["reset ScreenCapture io.github.unayung.omaportal", "reset Accessibility io.github.unayung.omaportal"]
-        self.assertEqual((self.studio / "events").read_text().splitlines(), stale)
+        self.assertEqual(self.lines("studio/events"), stale)
         # An ad hoc build never kept its permissions, so there is nothing to ask.
         signer.write_text("-")
         self.change_source("README.md", b"Changed again")
         self.run_tool("update")
-        self.assertEqual(self.installed()[1], CERTIFICATE)
-        self.assertEqual((self.studio / "events").read_text().splitlines(), stale * 2)
+        self.assertEqual(self.app()[1], CERTIFICATE)
+        self.assertEqual(self.lines("studio/events"), stale * 2)
         # A developer's own certificate stays in use.
         (self.studio / "developer").touch()
         signer.write_text(APPLE)
         self.change_source("README.md", b"Changed once more")
         self.run_tool("update")
-        self.assertEqual(self.installed()[1], APPLE)
-        self.assertEqual((self.studio / "events").read_text().splitlines(), stale * 2)
+        self.assertEqual(self.app()[1], APPLE)
+        self.assertEqual(self.lines("studio/events"), stale * 2)
 
     def test_waiting_for_permissions(self):
         self.save("studio")
         # Nobody is there to stop it.
         text = self.run_tool("update", terminal=False)
-        self.assertIn("On the Mac, allow", text)
+        self.assertIn("On studio, allow", text)
         self.assertNotIn("Waiting", text)
         # Whoever only watches doesn't have to hear about it again.
         (self.studio / "allowed").unlink()
         self.change_source("README.md", b"Changed")
         text = self.run_tool("update")
         self.assertIn("installed version", text)
-        self.assertNotIn("On the Mac, allow", text)
+        self.assertNotIn("On studio, allow", text)
 
-    def test_a_newer_mac_stays_newer(self):
+    def test_nobody_has_to_wait(self):
+        """Ctrl+C ends the waiting. What comes after that still happens."""
+        script(self.studio / ".cargo/bin/open", "#!/bin/bash\n")
+        keyboard, end = os.openpty()
+        self.addCleanup(os.close, keyboard)
+        tool = subprocess.Popen([self.tool, "setup", "studio"], env=self.env, stdin=end, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True)
+        self.addCleanup(tool.wait)
+        self.addCleanup(tool.kill)
+        os.close(end)
+        os.write(keyboard, b"\x04" * 20)
+        while "Ctrl+C stops waiting" not in tool.stdout.readline():
+            self.assertIsNone(tool.poll())
+        tool.send_signal(signal.SIGINT)
+        text = tool.communicate(timeout=60)[0]
+        self.in_order(text, "Unlock studio from here", "studio is ready")
+        self.assertEqual(tool.returncode, 0)
+
+    def test_a_newer_one_stays_newer(self):
         self.save("studio")
         (self.studio / "allowed").touch()
         self.run_tool("update")
@@ -613,35 +349,35 @@ class Lab(unittest.TestCase):
         info.write_bytes(plistlib.dumps(newer))
         for command in (("update",), ("update", "--updated"), ("setup", "studio")):
             self.assertIn("studio: keeps version 99.0.1", self.run_tool(*command))
-            self.assertEqual(self.installed()[0], "newer")
-        self.run_tool("update", "--macs")
-        self.assertEqual(self.installed(), (self.tool.Source().id, CERTIFICATE))
+            self.assertEqual(self.app()[0], "newer")
+        self.run_tool("update", "--others")
+        self.assertEqual(self.app(), (self.id, CERTIFICATE))
 
     def test_two_computers_at_once(self):
         self.save("studio")
         (self.studio / "allowed").touch()
         (self.studio / "busy").touch()
-        self.assertIn("Another computer is updating this Mac", self.run_tool("update", code=1))
+        self.assertIn("Another computer is updating this one", self.run_tool("update", code=1))
         self.assertFalse((self.studio / "Applications/Omaportal.app").exists())
         (self.studio / "busy").unlink()
         self.run_tool("update")
-        self.assertEqual(self.installed(), (self.tool.Source().id, CERTIFICATE))
+        self.assertEqual(self.app(), (self.id, CERTIFICATE))
 
     def test_failures_change_nothing(self):
         self.save("studio", "attic")
         attic = self.mac("attic", state="silent\nsilent\nsilent\nsilent\nready")
         (self.studio / "broken").touch()
         text = self.run_tool("update", code=1)
-        self.assertIn("attic: The Mac doesn't answer", text)
+        self.assertIn("attic: attic doesn’t answer", text)
         self.assertIn("could not compile", text)
         self.assertFalse((self.studio / "Applications/Omaportal.app").exists())
         (self.studio / "broken").unlink()
         self.run_tool("update", "--machine", "studio")
-        before = self.installed()
+        before = self.app()
         self.change_source("README.md", b"Changed")
         (self.studio / "other-processor").touch()
         self.assertIn("doesn't run on this Mac", self.run_tool("update", "--machine", "studio", code=1))
-        self.assertEqual(self.installed(), before)
+        self.assertEqual(self.app(), before)
         self.assertIn("isn't saved", self.run_tool("update", "--machine", "nobody", code=1))
         self.assertFalse((attic / "Applications").exists())
 
@@ -652,19 +388,25 @@ class Lab(unittest.TestCase):
             (home / "allowed").touch()
         self.run_tool("update")
         # Each has a signature of its own, so either can build the next one.
-        self.assertEqual(self.installed(), (self.tool.Source().id, CERTIFICATE))
-        self.assertEqual(self.installed(attic), (self.tool.Source().id, certificate("attic")))
+        self.assertEqual(self.app(), (self.id, CERTIFICATE))
+        self.assertEqual(self.app(attic), (self.id, certificate("attic")))
         self.assertFalse((attic / "Library/Caches/omaportal/build").exists())
+        self.assertFalse((attic / "cargo").exists())
+        # A new one gets the same help.
+        shutil.rmtree(attic / "Applications")
+        self.save("studio")
+        self.assertIn("attic is ready", self.run_tool("setup", "attic"))
         self.assertFalse((attic / "cargo").exists())
         # Alone, it offers to get the tools.
         shutil.rmtree(attic / "Applications")
         self.save("attic")
         self.assertIn("Nothing was installed", self.run_tool("update", code=1))
-        self.script(attic / ".cargo/bin/cargo", "#!/bin/bash\n" + textwrap.dedent(MAC_TOOLS["cargo"]).replace("1.99.1", "1.80.0"))
+        old = "#!/bin/bash\n" + textwrap.dedent(CARGO).replace("1.99.1", "1.80.0")
+        script(attic / ".cargo/bin/cargo", old)
         self.assertIn("no recent enough Rust", self.run_tool("update", answers="y\n", code=1))
-        self.script(attic / ".cargo/bin/rustup", "#!/bin/bash")
+        script(attic / ".cargo/bin/rustup", "#!/bin/bash")
         self.assertIn("Run rustup update there", self.run_tool("update", code=1))
-        self.script(attic / ".cargo/bin/cargo", "#!/bin/bash\n" + textwrap.dedent(MAC_TOOLS["cargo"]))
+        script(attic / ".cargo/bin/cargo", "#!/bin/bash\n" + textwrap.dedent(CARGO))
         self.run_tool("update")
         (attic / "no-clang").touch()
         self.change_source("README.md", b"Changed")
@@ -681,8 +423,8 @@ class Lab(unittest.TestCase):
         self.assertIn("attic: installed version", text)
         self.assertNotIn("building", text)
         own = certificate("attic")
-        self.assertEqual(self.installed(attic), (self.tool.Source().id, own))
-        self.assertEqual((attic / "events").read_text(), "quietly codesign\n" * 3)
+        self.assertEqual(self.app(attic), (self.id, own))
+        self.assertEqual(self.lines("attic/events"), ["quietly codesign"] * 3)
         self.assertFalse((attic / "Library/Caches/omaportal/build").exists())
         helper = attic / "Applications/Omaportal.app/Contents/Helpers/Omaportal Links.app/Contents"
         self.assertEqual((helper / "_CodeSignature/signer").read_text(), own)
@@ -691,15 +433,15 @@ class Lab(unittest.TestCase):
         self.change_source("README.md", b"Changed")
         self.bring_app()
         self.assertNotIn("permissions", self.run_tool("update"))
-        self.assertEqual(self.installed(attic), (self.tool.Source().id, own))
+        self.assertEqual(self.app(attic), (self.id, own))
         # A Mac that can't sign gets the app as it came, and an explanation.
         self.change_source("README.md", b"Changed again")
         self.bring_app()
         (attic / "unable").touch()
         self.assertIn("Kept the installed version", self.run_tool("update", answers="n\n", code=1))
-        self.assertEqual(self.installed(attic)[1], own)
-        self.assertIn("xcode-select --install on the Mac changes that", self.run_tool("update", answers="y\n"))
-        self.assertEqual(self.installed(attic), (self.tool.Source().id, "-"))
+        self.assertEqual(self.app(attic)[1], own)
+        self.assertIn("xcode-select --install there changes that", self.run_tool("update", answers="y\n"))
+        self.assertEqual(self.app(attic), (self.id, "-"))
         # Those tools don't help where they are there already.
         (attic / "no-clang").unlink()
         self.change_source("README.md", b"Changed once more")
@@ -713,8 +455,8 @@ class Lab(unittest.TestCase):
         for minimum, source in (("28.0", None), ("15.0", "another")):
             shutil.rmtree(self.studio / "Applications", ignore_errors=True)
             self.bring_app(minimum, source)
-            self.assertIn("building its app", self.run_tool("update"))
-            self.assertEqual(self.installed(), (self.tool.Source().id, CERTIFICATE))
+            self.assertIn("building the app", self.run_tool("update"))
+            self.assertEqual(self.app(), (self.id, CERTIFICATE))
 
     def test_a_locked_developer_identity(self):
         self.save("studio")
@@ -728,21 +470,186 @@ class Lab(unittest.TestCase):
             bring()
             # Nothing depends on it yet, so the Mac's own key signs.
             self.run_tool("update")
-            self.assertEqual(self.installed()[1], CERTIFICATE)
+            self.assertEqual(self.app()[1], CERTIFICATE)
             signer.write_text(APPLE)
             self.change_source("README.md", str(bring).encode())
             if bring == self.bring_app:
                 bring()
             self.assertIn("Kept the installed version", self.run_tool("update", answers="n\n", code=1))
-            self.assertEqual(self.installed()[1], APPLE)
+            self.assertEqual(self.app()[1], APPLE)
             (self.studio / "locked").unlink()
             self.run_tool("update")
-            self.assertEqual(self.installed(), (self.tool.Source().id, APPLE))
+            self.assertEqual(self.app(), (self.id, APPLE))
 
-    def test_update_from_a_release(self):
-        machine = os.uname().machine
-        files = {}
-        cut_off = 0
+
+@linux
+class LinuxComputers(Lab):
+    """Their half ends with the real installer."""
+
+    def place(self, home):
+        return home / ".local/lib/omaportal"
+
+    def built_from(self, home):
+        return (self.place(home) / "version").read_text().split()[1]
+
+    def test_the_same_processor_gets_the_same_programs(self):
+        desk = self.linux("desk", state="unverified\nlocked")
+        (self.lib / "checkout").write_text("/a/folder/of/ours\n")
+        (self.lib / ".install.json").write_text("{}")
+        (self.lib / "THIRD_PARTY_LICENSES.txt").write_text("ours")
+        text = self.run_tool("setup", "sam@desk")
+        self.in_order(text, "same SHA256 code", "password for desk", "Connected", "desk: installed version", "desk is ready")
+        for quiet in ("building", "Hyprland", "On desk", "Unlock"):
+            self.assertNotIn(quiet, text)
+        self.assertEqual(self.built_from(desk), self.id)
+        self.assertEqual((self.place(desk) / "THIRD_PARTY_LICENSES.txt").read_text(), "ours")
+        self.assertEqual((self.place(desk) / "checkout").read_text(), "\n")
+        self.assertTrue(os.access(desk / ".local/bin/omaportal", os.X_OK))
+        self.assertFalse((desk / "cargo").exists())
+        self.assertEqual(list((desk / ".cache/omaportal/build").iterdir()), [])
+        self.assertEqual(self.events()[-1], "launcher --add-machine sam@desk")
+        # Updates take the same way.
+        self.save("sam@desk")
+        self.assertIn("desk: already has this version", self.run_tool("update"))
+        self.change_source("README.md", b"Changed")
+        self.assertIn("desk: installed version", self.run_tool("update"))
+        self.assertEqual(self.built_from(desk), self.id)
+        (self.place(desk) / "version").write_text("99.0.1 newer\n")
+        self.assertIn("desk: keeps version 99.0.1", self.run_tool("update"))
+
+    def test_another_processor_builds_it(self):
+        desk = self.linux("desk", processor="another")
+        (desk / "lacks").write_text("sdl3\ncairo\n")
+        self.save("desk")
+        text = self.run_tool("update", code=1)
+        self.assertIn("desk lacks some things to build Omaportal", text)
+        self.assertIn("Nothing was installed", text)
+        self.assertFalse((desk / "events").exists())
+        (desk / "wrong-password").touch()
+        self.assertIn("That didn't work", self.run_tool("update", answers="y\n", code=1))
+        (desk / "wrong-password").unlink()
+        (desk / "lacks").write_text("sdl3\ncairo\n")
+        text = self.run_tool("update", answers="y\n")
+        self.in_order(text, "This gets them", "building Omaportal", "desk: installed version")
+        self.assertRegex(self.lines("desk/events")[-1], "sudo .*sdl3")
+        self.assertEqual(self.built_from(desk), self.id)
+        # Only the programs, without tests.
+        self.assertTrue(all(line.startswith("build ") for line in self.lines("desk/cargo")))
+        # What it built helps with the next one.
+        (desk / ".cache/omaportal/build/src/left-over").touch()
+        self.change_source("README.md", b"Changed")
+        self.run_tool("update")
+        self.assertFalse((desk / ".cache/omaportal/build/src/left-over").exists())
+        script(desk / ".cargo/bin/cargo", "#!/bin/bash\n" + textwrap.dedent(CARGO).replace("1.99.1", "1.80.0"))
+        self.change_source("README.md", b"Changed again")
+        self.assertIn("desk needs Rust 1.99 or newer", self.run_tool("update", code=1))
+        script(desk / ".cargo/bin/rustup", "#!/bin/bash")
+        self.assertIn("Run rustup update there", self.run_tool("update", code=1))
+
+    def test_an_older_system_builds_it(self):
+        desk = self.linux("desk")
+        (desk / "too-old").touch()
+        text = self.run_tool("setup", "desk")
+        self.in_order(text, "its system is older", "building Omaportal", "desk: installed version", "desk is ready")
+        self.assertEqual(self.built_from(desk), self.id)
+
+    def test_a_package_manager_does_its_own_work(self):
+        # Says more than its name, since nothing here may write to /usr.
+        self.linux("desk", processor="another\nplace=/usr/lib/omaportal\nversion=0.0.1\nsource=older")
+        self.save("desk")
+        text = self.run_tool("update")
+        self.assertIn("desk: its package manager updates Omaportal there", text)
+        self.assertNotIn("installed version", text)
+
+    def test_a_computer_without_a_desktop(self):
+        desk = self.linux("desk")
+        # Its programs say the same as those of a Mac without permissions.
+        (desk / "allowed").unlink()
+        self.assertIn("doesn't have Hyprland", self.run_tool("setup", "desk"))
+        script(desk / ".cargo/bin/Hyprland", "#!/bin/bash")
+        self.assertIn("as soon as somebody has", self.run_tool("setup", "desk"))
+
+    def test_other_systems(self):
+        desk = self.linux("desk")
+        for tool in ("echo FreeBSD", "echo \"'uname' is not recognized\" >&2; exit 1"):
+            script(desk / ".cargo/bin/uname", "#!/bin/bash\n" + tool)
+            self.assertIn("desk runs neither macOS nor Linux", self.run_tool("setup", "desk", code=1))
+
+
+@linux
+class Sharing(Lab):
+    """The way in the other direction starts here. On a Mac, its app has a window for this."""
+
+    def setUp(self):
+        super().setUp()
+        (self.home / "allowed").touch()
+        self.door = self.root / "ssh-is-on"
+        script(self.tools / "ip", """#!/bin/bash
+            case $* in
+                *route*) echo '192.0.2.1 via 198.51.100.1 dev wlan0 src 198.51.100.23 uid 1000' ;;
+                *) echo '2: wlan0    inet 198.51.100.23/24 brd 198.51.100.255 scope global wlan0'
+                   echo '3: vpn0    inet 203.0.113.2/24 scope global vpn0' ;;
+            esac
+        """)
+        script(self.tools / "Hyprland", "#!/bin/bash")
+        server = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(server.close)
+        threading.Thread(target=self.answer, args=(server,), daemon=True).start()
+        self.env |= dict(USER="sam", PATH=f"{self.tools}:{self.basics}",
+                         OMAPORTAL_SSH_PORT=str(server.getsockname()[1]))
+
+    def answer(self, server):
+        while True:
+            try:
+                visitor, _ = server.accept()
+            except OSError:
+                return
+            with visitor:
+                if self.door.exists():
+                    visitor.sendall(b"SSH-2.0-test\r\n")
+
+    def test_it_says_what_to_type_elsewhere(self):
+        self.door.touch()
+        text = self.run_tool("share")
+        self.assertRegex(text, r"omaportal setup sam@(\S+\.local|198\.51\.100\.23)\n")
+        self.in_order(text, "is ready", "omaportal setup", "198.51.100.23", "203.0.113.2", "SHA256:of-this-computer")
+        # That works before somebody logs in, too.
+        (self.home / "allowed").unlink()
+        self.in_order(self.run_tool("share"), "as soon as somebody has", "is ready")
+        script(self.tools / "ip", "#!/bin/bash")
+        if not Path("/run/avahi-daemon/socket").exists():
+            self.assertIn("offline", self.run_tool("share", code=1))
+        self.assertEqual(self.events(), [])
+
+    def test_ssh_is_off(self):
+        self.assertIn("sudo systemctl enable --now ssh", self.run_tool("share", code=1))
+        script(self.tools / "omarchy-setup-security-sshd", """#!/bin/bash
+            echo "set up" >> "$LAB/events"
+            [[ ! -e $LAB/cancelled ]] || exit 1
+            touch "$LAB/ssh-is-on"
+        """)
+        self.assertIn("Nothing has changed", self.run_tool("share", code=1))
+        self.assertEqual(self.events(), [])
+        (self.root / "cancelled").touch()
+        self.assertIn("isn't set up yet", self.run_tool("share", answers="y\n", code=1))
+        (self.root / "cancelled").unlink()
+        text = self.run_tool("share", answers="y\n")
+        self.in_order(text, "SSH is off", "GitHub", "Turn it on now?", "is ready")
+        self.assertNotIn("SSH is off", self.run_tool("share"))
+        self.assertEqual(self.events(), ["set up"] * 2)
+
+    def test_nothing_to_share(self):
+        (self.tools / "Hyprland").unlink()
+        (self.home / "allowed").unlink()
+        self.assertIn("Only computers with Hyprland", self.run_tool("share", code=1))
+
+
+class ThisComputer(Lab):
+    def serve(self):
+        """Releases on a web server of our own."""
+        files = self.files = {}
+        self.cut_off = 0
+        lab = self
 
         class Releases(BaseHTTPRequestHandler):
             def do_GET(self):
@@ -753,7 +660,7 @@ class Lab(unittest.TestCase):
                     self.end_headers()
                 elif self.path in files:
                     self.send_response(200)
-                    self.send_header("Content-Length", len(files[self.path]) + cut_off)
+                    self.send_header("Content-Length", len(files[self.path]) + lab.cut_off)
                     self.end_headers()
                     self.wfile.write(files[self.path])
                 else:
@@ -766,79 +673,138 @@ class Lab(unittest.TestCase):
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
+        (self.lib / "releases").write_text(f"http://127.0.0.1:{server.server_port}/releases\n")
 
-        def publish(version, machine=machine):
-            name = f"omaportal-{version}-linux-{machine}"
-            script = b"#!/bin/bash\necho \"installed $(basename $(dirname $0))\" >> $LAB/events\n[[ ! -e $LAB/broken ]]\n"
-            packed = io.BytesIO()
-            with tarfile.open(fileobj=packed, mode="w:gz") as tar:
-                info = tarfile.TarInfo(f"{name}/install-linux")
-                info.size, info.mode = len(script), 0o755
-                tar.addfile(info, io.BytesIO(script))
-            sums = f"{'0' * 64}  omaportal-{version}-linux-other.tar.gz\n" \
-                   f"{hashlib.sha256(packed.getvalue()).hexdigest()}  {name}.tar.gz\n"
-            files.clear()
-            files["/releases/download/v9.10.0/SHA256SUMS"] = sums.encode()
-            files[f"/releases/download/v9.10.0/{name}.tar.gz"] = packed.getvalue()
+    def publish(self, version, machine, tag="v9.10.0"):
+        name = f"omaportal-{version}-linux-{machine}"
+        installer = f"""#!/bin/bash
+            echo "$* installed $(basename $(dirname $0))" >> "$LAB/events"
+            if [[ ! -e $LAB/broken && $* != *needs* ]]; then
+                mkdir -p "$HOME/.local/lib/omaportal"
+                cd "$HOME/.local/lib/omaportal"
+                printf '#!/bin/bash\\necho "went on with $*" >> "$LAB/events"\\n' > new
+                chmod +x new; mv new omaportal; cp omaportal omaportal-host
+                echo '{version} {self.id}' > version
+            fi
+            [[ ! -e $LAB/broken ]]
+        """
+        installer = textwrap.dedent(installer).encode()
+        packed = io.BytesIO()
+        with tarfile.open(fileobj=packed, mode="w:gz") as tar:
+            info = tarfile.TarInfo(f"{name}/install-linux")
+            info.size, info.mode = len(installer), 0o755
+            tar.addfile(info, io.BytesIO(installer))
+        sums = f"{'0' * 64}  omaportal-{version}-linux-other.tar.gz\n" \
+               f"{hashlib.sha256(packed.getvalue()).hexdigest()}  {name}.tar.gz\n"
+        self.files.clear()
+        self.files[f"/releases/download/{tag}/SHA256SUMS"] = sums.encode()
+        self.files[f"/releases/download/{tag}/{name}.tar.gz"] = packed.getvalue()
 
+    @linux
+    def test_update_from_a_release(self):
+        machine = os.uname().machine
         # A version that was built here has nowhere to look.
         self.save("studio")
         (self.studio / "allowed").touch()
         self.assertIn("built locally", self.run_tool("update"))
-        address = f"http://127.0.0.1:{server.server_port}/releases"
-        (self.lib / "releases").write_text(address + "\n")
-        # The Macs get their update even if there is none here.
+        self.serve()
+        # The others get their update even if there is none here.
         text = self.run_tool("update")
-        self.assertIn("could not get it. HTTP Error 404", text)
+        self.assertRegex(text, "could not get it. .*404")
         self.assertIn("studio: already has this version", text)
-        publish(self.tool.Source().version)
+        self.publish(self.version, machine)
         self.assertIn("already has the latest version", self.run_tool("update"))
-        publish("9.10.0", "other")
+        self.publish("9.10.0", "another")
         self.assertIn("nothing for this processor", self.run_tool("update"))
-        publish("9.10.0")
-        cut_off = 1
-        self.assertIn("could not get it. IncompleteRead", self.run_tool("update"))
-        cut_off = 0
+        self.publish("9.10.0", machine)
+        self.cut_off = 1
+        self.assertIn("could not get it. ", self.run_tool("update"))
+        self.cut_off = 0
         self.assertEqual(self.events(), [])
-        with patch.object(self.tool.os, "execv", side_effect=SystemExit) as goes_on:
-            self.assertIn("getting version 9.10.0", self.run_tool("update"))
-        self.assertEqual(goes_on.call_args.args[1][1:], [str(self.lib / "omaportal-setup"), "update", "--updated"])
-        self.assertEqual(self.events(), [f"installed omaportal-9.10.0-linux-{machine}"])
         (self.root / "broken").touch()
         self.assertIn("not updated. See", self.run_tool("update", code=1))
+        archive = f"/releases/download/v9.10.0/omaportal-9.10.0-linux-{machine}.tar.gz"
+        good = self.files[archive]
+        self.files[archive] += b"x"
         before = self.events()
-        files[f"/releases/download/v9.10.0/omaportal-9.10.0-linux-{machine}.tar.gz"] += b"x"
         self.assertIn("download is damaged", self.run_tool("update", code=1))
-        with patch.object(self.tool.os, "access", side_effect=lambda path, mode: path != self.lib):
-            self.assertIn("your package manager updates", self.run_tool("update"))
         self.assertEqual(self.events(), before)
+        self.files[archive] = good
+        (self.root / "broken").unlink()
+        # The new version goes on from there.
+        self.assertIn("getting version 9.10.0", self.run_tool("update", "--machine", "studio"))
+        self.assertEqual(self.events()[-2:], [f" installed omaportal-9.10.0-linux-{machine}",
+                                              "went on with update --machine studio --updated"])
 
+    @linux
+    def test_a_release_has_programs_for_other_processors(self):
+        self.serve()
+        desk = self.linux("desk", processor="another")
+        self.publish(self.version, "another", tag=f"v{self.version}")
+        text = self.run_tool("setup", "desk")
+        self.in_order(text, f"Getting omaportal-{self.version}-linux-another", "desk: installed version")
+        self.assertEqual((desk / ".local/lib/omaportal/version").read_text().split()[1], self.id)
+        self.assertFalse((desk / "cargo").exists())
+        # Without one, the source is always there.
+        self.files.clear()
+        shutil.rmtree(desk / ".local")
+        self.assertIn("building Omaportal", self.run_tool("setup", "desk"))
+
+    @linux
+    def test_a_package_manager_updates_its_own(self):
+        elsewhere = self.root / "usr"
+        shutil.move(self.home / ".local", elsewhere)
+        self.tool = elsewhere / "lib/omaportal/omaportal"
+        self.lib = self.tool.parent
+        self.lib.chmod(0o555)
+        self.addCleanup(self.lib.chmod, 0o755)
+        self.save("studio")
+        (self.studio / "allowed").touch()
+        text = self.run_tool("update")
+        self.in_order(text, "your package manager updates Omaportal here", "studio: installed version")
+
+    @linux
     def test_update_starts_with_this_computer(self):
         self.save("studio")
         (self.studio / "allowed").touch()
         checkout = self.root / "checkout"
         (checkout / "scripts").mkdir(parents=True)
         (self.lib / "checkout").write_text(f"{checkout}\n")
-        shutil.copy(self.lib / "source.tar.gz", checkout / "packed")
-        self.script(checkout / "scripts/alpha-source", """#!/bin/bash
-            cp "${0%/*}/../packed" "$2"
+        (checkout / "version").write_text((self.lib / "version").read_text())
+        script(checkout / "scripts/alpha-source", """#!/bin/bash
+            [[ $1 == identify ]] && cat "${0%/*}/../version"
         """)
-        self.script(checkout / "install-linux", """#!/bin/bash
+        script(checkout / "install-linux", """#!/bin/bash
             echo "   Compiling everything"; echo installed >> "$LAB/events"
             [[ ! -e ${0%/*}/broken ]] || { echo "a test failed"; exit 1; }
+            cd "$HOME/.local/lib/omaportal"
+            printf '#!/bin/bash\\necho "went on with $*" >> "$LAB/events"\\n' > new
+            chmod +x new; mv new omaportal
         """)
         self.assertIn("This computer: already has this version", self.run_tool("update"))
         self.assertEqual(self.events(), [])
-        self.change_source("README.md", b"Older")
+        (checkout / "version").write_text("0.0.1 another\n")
         (checkout / "broken").touch()
         self.assertIn("a test failed", self.run_tool("update", code=1))
         (checkout / "broken").unlink()
         # From there on, the new version of this program goes on.
-        with patch.object(self.tool.os, "execv", side_effect=SystemExit) as goes_on:
-            self.run_tool("update")
-        self.assertEqual(goes_on.call_args.args[1][1:], [str(self.lib / "omaportal-setup"), "update", "--updated"])
-        self.assertEqual(self.events(), ["installed", "installed"])
+        self.run_tool("update")
+        self.assertEqual(self.events(), ["installed", "installed", "went on with update --updated"])
+
+    @unittest.skipUnless(MAC, "requires macOS")
+    def test_a_mac_hands_on_its_own_app(self):
+        app = self.lib.parent
+        info = dict(CFBundleIdentifier="io.github.unayung.omaportal", CFBundleShortVersionString=self.version,
+                    OmaportalSource=self.id, LSMinimumSystemVersion="15.0")
+        (app / "Info.plist").write_bytes(plistlib.dumps(info))
+        (app / "_CodeSignature").mkdir()
+        (app / "_CodeSignature/signer").write_text(certificate("this one"))
+        (self.studio / "allowed").touch()
+        self.assertNotIn("building", self.run_tool("setup", "studio"))
+        self.assertEqual(self.app(), (self.id, CERTIFICATE))
 
 
 if __name__ == "__main__":
-    unittest.main()
+    # The fixtures have no tests of their own.
+    del Lab
+    unittest.main(argv=[sys.argv[0], *sys.argv[1:]])

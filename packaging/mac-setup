@@ -1,6 +1,7 @@
 #!/bin/bash
 # The Mac's part of "omaportal setup" and "omaportal update", sent there over
-# SSH. build.sh uses it too. Only building needs more than macOS itself.
+# SSH after packaging/setup-source. build.sh uses it too, for what comes after
+# building. Only building needs more than macOS itself.
 set -euo pipefail
 export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH:/usr/libexec/ApplicationFirewall"
 export COPYFILE_DISABLE=1
@@ -22,8 +23,6 @@ requirement() {
 }
 
 probe() {
-    echo "system=$(uname -s)"
-    [[ $(uname -s) == Darwin ]] || return 0
     echo "macos=$(sw_vers -productVersion)"
     echo "arch=$(uname -m)"
     if [[ -d $app ]]; then
@@ -160,42 +159,11 @@ adopt() {
     if [[ ${2:-} == built ]]; then rm -rf "$work"/app*; else rm -rf "$work"; fi
 }
 
-# Takes the source archive on standard input and notes its name.
-unpack() {
-    mkdir -p "$work"
-    rm -rf "$work/new" "$work/unpacked"
-    mkdir "$work/new"
-    tar -xzmf - -C "$work/new"
-    if [[ -d $work/src ]]; then renew; else mv "$work/new" "$work/src"; fi
-    echo "$1" > "$work/unpacked"
-}
-
-# Cargo goes by modification times, so touch only what has changed.
-renew() {
-    local file
-    (cd "$work/new" && find . -type f) | while IFS= read -r file; do
-        if ! cmp -s "$work/new/$file" "$work/src/$file"; then
-            mkdir -p "$work/src/${file%/*}"
-            rm -f "$work/src/$file"
-            cp "$work/new/$file" "$work/src/$file"
-        fi
-    done
-    (cd "$work/src" && find . -type f) | while IFS= read -r file; do
-        [[ -e $work/new/$file ]] || rm -f "$work/src/$file"
-    done
-    rm -rf "$work/new"
-}
-
-# Another computer may bring its own source while this one builds.
-unmixed() {
-    [[ $(cat "$work/unpacked" 2>/dev/null) == "$1" ]] || fail "Another computer is updating this Mac. Try again later."
-}
-
 # Builds what unpack left behind, for this Mac or another one. Who gets the app
 # signs it.
 build() {
     local code=0
-    export OMAPORTAL_SOURCE=$1 OMAPORTAL_SIGN=- OMAPORTAL_TESTS=0
+    export OMAPORTAL_SIGN=- OMAPORTAL_TESTS=0
     export CARGO_TARGET_DIR="$work/target" OMAPORTAL_APP_DIR="$work/app"
     unmixed "$1"
     rm -rf "$work/app" "$work/omaportal.tar.gz"

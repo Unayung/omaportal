@@ -1,6 +1,6 @@
 # Linux video decoding
 
-The [packages](install.md#linux) of a release have their own **libavcodec and
+The [packages](install.md#on-linux) of a release have their own **libavcodec and
 libavutil**, with FFmpeg’s native `h264` and `hevc` decoders and VAAPI. They only
 serve Omaportal. If you [build it yourself](install.md#from-source), it uses
 the libraries of your distribution, which need the same two decoders. A

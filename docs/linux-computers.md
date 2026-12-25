@@ -5,6 +5,25 @@ desktop of a computer that runs Hyprland, such as one with Omarchy. This page sa
 what happens over there. Everything that isn't mentioned works as it does with a
 Mac.
 
+## Set it up
+
+[`omaportal setup sam@studio.local`](install.md#connect-another-computer) on the computer
+that you sit at does everything. If Omaportal is already installed on the one with
+Hyprland, start there with
+
+```sh
+omaportal share
+```
+
+It says what is missing and what to type on the others. SSH is the only way in. On
+Omarchy, its own helper turns that on, lets it through the firewall and takes only
+computers whose key you added. Mirrors also use UDP, but only as an answer to the viewer
+that asked, so the firewall needs no other opening.
+
+For the sound of that computer, it needs `pactl` and `parec`, which come with
+`libpulse` on Arch Linux and with `pulseaudio-utils` elsewhere. Omarchy has them. It
+doesn't matter whether PulseAudio or PipeWire plays it.
+
 ## What you get
 
 | What you open | What the other computer does |
@@ -56,5 +75,11 @@ says so and begins as soon as that has happened.
   brings the sound of everything along. It also keeps playing over there.
 - Omarchy takes a hidden screen for an external display. With the lid closed, the
   built-in display goes off as it does at a desk.
+- Omarchy remembers which workspaces belong to which screen. Mirrors add one line for
+  each hidden screen to its list in `~/.local/state/omarchy/monitors/workspaces`. They
+  have no effect on your own screens.
+- Hyprland puts hidden screens to the far left of all others. If you place one of yours
+  with `auto-left` or `auto-up` instead of a position or plain `auto`, it moves along
+  while a window is open elsewhere.
 - Screens with `misc:screencopy_force_8b = false` and ten bits for each color can't
   be shown.

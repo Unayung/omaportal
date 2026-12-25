@@ -1,0 +1,35 @@
+#!/bin/bash
+# How "omaportal setup" and "omaportal update" bring the source to a computer that
+# builds Omaportal. packaging/mac-setup or packaging/linux-setup follows this, and
+# says where $work is.
+
+# Takes the source archive on standard input and notes its name.
+unpack() {
+    mkdir -p "$work"
+    rm -rf "$work/new" "$work/unpacked"
+    mkdir "$work/new"
+    tar -xzmf - -C "$work/new"
+    if [[ -d $work/src ]]; then renew; else mv "$work/new" "$work/src"; fi
+    echo "$1" > "$work/unpacked"
+}
+
+# Cargo goes by modification times, so touch only what has changed.
+renew() {
+    local file
+    (cd "$work/new" && find . -type f) | while IFS= read -r file; do
+        if ! cmp -s "$work/new/$file" "$work/src/$file"; then
+            mkdir -p "$work/src/${file%/*}"
+            rm -f "$work/src/$file"
+            cp "$work/new/$file" "$work/src/$file"
+        fi
+    done
+    (cd "$work/src" && find . -type f) | while IFS= read -r file; do
+        [[ -e $work/new/$file ]] || rm -f "$work/src/$file"
+    done
+    rm -rf "$work/new"
+}
+
+# Another computer may bring its own source while this one builds.
+unmixed() {
+    [[ $(cat "$work/unpacked" 2>/dev/null) == "$1" ]] || fail "Another computer is updating this one. Try again later."
+}

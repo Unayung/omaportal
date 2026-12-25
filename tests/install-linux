@@ -23,6 +23,7 @@ lib="$HOME/.local/lib/omaportal"
 # The Mac's half comes from exactly this source. A checkout is where updates come from.
 scripts/alpha-source archive "$root/source.tar.gz"
 cmp "$root/source.tar.gz" "$lib/source.tar.gz"
+scripts/alpha-source identify | cmp - "$lib/version"
 if [[ -e .git ]]; then grep -Fx "$PWD" "$lib/checkout"; else grep -Fx '' "$lib/checkout"; fi
 test ! -x "$lib/source.tar.gz"
 test ! -e "$lib/releases"
@@ -46,6 +47,15 @@ desktop-file-validate "$apps/omaportal.desktop"
 icon="$XDG_DATA_HOME/icons/hicolor/scalable/apps/omaportal.svg"
 cmp linux/omaportal.svg "$icon"
 
+# Another computer with the same processor can have the same files. It lacks nothing.
+test -z "$(./install-linux --needs build)"
+mkdir "$root/other"
+env HOME="$root/other" XDG_CONFIG_HOME= XDG_DATA_HOME= ./install-linux --from "$lib"
+for name in omaportal omaportal-host source.tar.gz version; do
+    cmp "$lib/$name" "$root/other/.local/lib/omaportal/$name"
+done
+grep -Fx '' "$root/other/.local/lib/omaportal/checkout"
+
 # Produce a local core archive without touching the current installation.
 cp "$lib/.install.json" "$root/before"
 # An app for Macs comes along, but only one of the same source.
@@ -64,7 +74,7 @@ mkdir "$root/packages"
 mac_app another
 if ./install-linux --package "$root/packages" 2>"$root/error"; then exit 1; fi
 grep -F 'is from another source' "$root/error"
-mac_app "$(linux/omaportal-setup identify)"
+mac_app "$(scripts/alpha-source identify | cut -d" " -f2)"
 OMAPORTAL_RELEASES=https://example.org/releases ./install-linux --package "$root/packages"
 cmp "$lib/.install.json" "$root/before"
 (
@@ -192,7 +202,7 @@ PYTEST
 for path in "$unit" "$lib/.install.json" "$lib/omaportal" "$lib/omaportal-launcher" \
             "$lib/omaportal-unlock" "$lib/omaportal-host" "$lib/omaportal-saved" "$lib/doctor" \
             "$lib/omaportal-symbolic.svg" \
-            "$lib/omaportal-setup" "$lib/source.tar.gz" "$lib/checkout" \
+            "$lib/source.tar.gz" "$lib/version" "$lib/checkout" \
             "$lib/releases" "$lib/omaportal-macos-arm64.tar.gz" "$lib/THIRD_PARTY_LICENSES.txt" \
             "$apps/omaportal-launcher.desktop" "$icon"; do
     test ! -e "$path" && test ! -L "$path" || exit 1

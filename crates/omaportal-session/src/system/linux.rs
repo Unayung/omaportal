@@ -33,8 +33,16 @@ pub fn command() -> PathBuf {
 pub fn programs() -> PathBuf {
     home().join(".local/lib/omaportal")
 }
+pub fn resources() -> PathBuf {
+    let own = installation().map(|prefix| prefix.join("lib/omaportal"));
+    own.unwrap_or_else(programs)
+}
+/// Only for a desktop whose windows can be opened elsewhere.
 pub fn sharing() -> Option<Command> {
-    None
+    let here = env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some()
+        && crate::settings::program("omaportal-host").is_file()
+        && terminal();
+    here.then(|| terminal_with(&["omaportal".into(), "share".into()]))
 }
 
 fn xdg_home(variable: &str, fallback: &str) -> PathBuf {
@@ -181,25 +189,29 @@ else
     notify-send --app-name=Omaportal -- "$title" "$body Run: $*"
 fi"#;
 
-fn detached(program: &str, args: &[&str], command: &[String]) -> bool {
-    Command::new(program)
+fn detached(program: &str, args: &[&str], command: &[String]) -> Command {
+    let mut detached = Command::new(program);
+    detached
         .args(args)
         .args(command)
-        .env("TERMINAL_EXEC", TERMINAL)
+        .env("TERMINAL_EXEC", TERMINAL);
+    detached
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .is_ok()
+        .stderr(Stdio::null());
+    detached
 }
 
-pub fn in_terminal(command: &[String]) -> bool {
+fn terminal_with(command: &[String]) -> Command {
     detached(TERMINAL, &["bash", "-c", RUN, "bash"], command)
+}
+pub fn in_terminal(command: &[String]) -> bool {
+    terminal_with(command).spawn().is_ok()
 }
 
 pub fn offer(title: &str, body: &str, button: &str, command: &[String]) -> bool {
     let args = ["-c", OFFER, "bash", RUN, title, body, button];
-    detached("bash", &args, command)
+    detached("bash", &args, command).spawn().is_ok()
 }
 
 #[cfg(test)]

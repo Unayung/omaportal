@@ -82,7 +82,7 @@ fn hex(bytes: &[u8]) -> String {
     s
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+pub fn sha256_hex(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
 }
 

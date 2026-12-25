@@ -1,21 +1,23 @@
 # Security of the source alpha
 
 Use Omaportal only between trusted accounts on computers you control.
-The viewer operates your real Mac login. A compromised viewer, an SSH key
+The viewer operates your real login on the other one. A compromised viewer, an SSH key
 holder with shell access or another process running as your user can have
 much more access than the window on screen suggests.
 
 ## Before connecting
 
-1. Limit macOS Remote Login to the intended account. Verify the SSH host
-   fingerprint on the Mac before accepting it on Linux. Stop on a changed
-   or unknown key. Check the destination and fingerprint independently.
-2. Protect the Linux login, SSH configuration, agent and keys. Prefer a
+1. Limit Remote Login of a Mac to the intended account. On a computer with Linux,
+   let SSH in with keys only. Verify the SSH host fingerprint on the other computer
+   before accepting it on the one that you sit at. Stop on a changed or unknown key.
+   Check the destination and fingerprint independently.
+2. Protect your login, SSH configuration, agent and keys on both. Prefer a
    dedicated passphrase-protected key. A separate key helps revocation.
    By default it still grants shell access. Keep both systems, the SSH
    client and media libraries up to date.
-3. Grant Screen & System Audio Recording only to the build you trust.
-   Grant Accessibility only for control. Test with a disposable document
+3. On a Mac, grant Screen & System Audio Recording only to the build you trust, and
+   Accessibility only for control. Hyprland asks for no such permission, so whoever
+   has a shell there can see and control its desktop. Test with a disposable document
    first. Avoid sensitive work on either device during the test.
 4. Unlock the Mac locally, or opt in to remote unlock via `omaportal unlock`
    using Apple Screen Sharing over SSH. Never enter your Mac password into an
@@ -30,9 +32,9 @@ releases in that repository. Packages are built [by a public
 workflow](.github/workflows/release.yml) from the tagged source, which each of
 them contains. To rely on neither, [build it yourself](docs/install.md#from-source).
 
-A Mac gets its app from your Linux computer over SSH and signs it with a key
-that never leaves the Mac. Whoever controls that Linux account can replace the
-app, just as they can run anything else in your Mac account.
+Other computers get their programs from yours over SSH. A Mac signs its app with a key
+that never leaves it. Whoever controls your account here can replace what is installed
+there, just as they can run anything else in your account there.
 
 ## Trust boundaries
 
@@ -92,8 +94,8 @@ app, just as they can run anything else in your Mac account.
   Your desktop may keep a history or show them on its lock screen, and they can
   contain sign-in codes. **Settings → Notifications** turns them off for a
   Mac.
-- **Physical access.** Anyone at the Mac can see or interfere with the shared
-  login session. Closing a viewer does not lock the Mac.
+- **Physical access.** Anyone at the other computer can see or interfere with the shared
+  login session. Closing a viewer does not lock it.
 
 ## If you suspect exposure
 

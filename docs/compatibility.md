@@ -1,8 +1,9 @@
 # Linux compatibility
 
-Omaportal targets native Wayland. A working setup needs a matching Mac host, a
+Omaportal targets native Wayland. A working setup needs [another
+computer](install.md#connect-another-computer) with the same version, a
 trusted SSH destination, glibc 2.39 or newer and SDL 3.2 or newer with Wayland
-support. [Packages](install.md#linux) bring the rest, and [builds from
+support. [Packages](install.md#on-linux) bring the rest, and [builds from
 source](install.md#from-source) need FFmpeg’s native `h264` decoder. Its `hevc`
 decoder makes mirrors [smoother](decoder.md#which-format-a-mirror-uses). The
 launcher uses Vulkan. The SDL picker can select an open Mac window without

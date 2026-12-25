@@ -1,0 +1,335 @@
+//! The connection to another computer that setup works through. It goes from a mere
+//! name to one that needs no questions, and says on the way what is missing.
+//!
+//! Firewalls such as Omarchy's take five connections within half a minute and refuse
+//! the next ones. So whatever comes after signing in goes through the same one.
+use super::{
+    keys,
+    terminal::{Said, converse, hear, pause},
+};
+use crate::connection::destination;
+use crate::settings;
+use crate::trouble::{Kind, Trouble, name};
+use anyhow::{Context, Result, bail, ensure};
+use std::{
+    env, fs,
+    io::{self, Read},
+    mem,
+    os::unix::fs::PermissionsExt,
+    path::PathBuf,
+    process::{Command, Stdio},
+};
+use tempfile::TempDir;
+
+/// Who still has something to say about a connection.
+#[derive(Clone, Copy)]
+enum Ask {
+    Nobody,
+    /// Whether the other computer's key is the right one.
+    Key,
+}
+
+pub struct Line {
+    pub host: String,
+    folder: TempDir,
+}
+
+/// Why there is no connection, with all that ssh said about it.
+struct Obstacle(Trouble, String);
+
+impl Line {
+    /// Ends when this computer can sign in over there without a question.
+    pub fn open(host: &str) -> Result<Self> {
+        ensure!(
+            destination(host),
+            "Expected a name like sam@studio.local. Ports and keys belong in ~/.ssh/config."
+        );
+        let line = Self::new(host)?;
+        line.clear_the_way()?;
+        Ok(line)
+    }
+
+    /// Only takes what is there already.
+    pub fn reach(host: &str) -> Result<Self> {
+        let line = Self::new(host)?;
+        match line.obstacle(Ask::Nobody)? {
+            Some(Obstacle(trouble, _)) => bail!(trouble),
+            None => Ok(line),
+        }
+    }
+
+    fn new(host: &str) -> Result<Self> {
+        // As short as possible, since the name of a socket has little room.
+        let runtime = settings::runtime().filter(|folder| folder.is_dir());
+        let folder = tempfile::Builder::new()
+            .prefix("om")
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir_in(runtime.unwrap_or_else(env::temp_dir))
+            .context("Could not make a folder for the connection")?;
+        Ok(Self {
+            host: host.into(),
+            folder,
+        })
+    }
+
+    fn socket(&self) -> PathBuf {
+        self.folder.path().join("s")
+    }
+
+    fn ssh(&self, options: &[&str]) -> Command {
+        let mut ssh = Command::new("ssh");
+        ssh.arg("-S").arg(self.socket()).args([
+            "-oControlMaster=auto",
+            "-oControlPersist=60",
+            "-oForwardAgent=no",
+            "-oForwardX11=no",
+            "-oClearAllForwardings=yes",
+            "-oPermitLocalCommand=no",
+            "-oConnectTimeout=8",
+            "-oServerAliveInterval=15",
+        ]);
+        ssh.args(options).args(["--", &self.host]);
+        ssh
+    }
+
+    /// Runs a command over there with this as its input. Nothing asks a question.
+    pub fn run(
+        &self,
+        command: &str,
+        input: impl Read + Send,
+        heard: impl FnMut(&str),
+    ) -> Result<Said> {
+        self.talk(Ask::Nobody, command, input, heard)
+    }
+
+    fn talk(
+        &self,
+        ask: Ask,
+        command: &str,
+        input: impl Read + Send,
+        heard: impl FnMut(&str),
+    ) -> Result<Said> {
+        let mut ssh = self.ssh(match ask {
+            Ask::Nobody => &["-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes"],
+            // The key that people compare. ssh never asks for a passphrase here, since
+            // nothing else could sign in with that later.
+            Ask::Key => &[
+                "-T",
+                "-oStrictHostKeyChecking=ask",
+                "-oHostKeyAlgorithms=ssh-ed25519",
+                "-oPreferredAuthentications=publickey",
+                "-oNumberOfPasswordPrompts=0",
+            ],
+        });
+        match converse(ssh.arg(command), input, heard) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                bail!(Trouble::new(Kind::Client, &self.host, ""))
+            }
+            said => Ok(said?),
+        }
+    }
+
+    /// Lets the user do something over there that needs a terminal, such as sudo.
+    pub fn hand_over(&self, command: &str) -> Result<bool> {
+        let options = ["-t", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes"];
+        Ok(self.ssh(&options).arg(command).status()?.success())
+    }
+
+    fn obstacle(&self, ask: Ask) -> Result<Option<Obstacle>> {
+        let said = self.talk(ask, "exit 0", io::empty(), |_| {})?;
+        if said.status.success() {
+            return Ok(None);
+        }
+        let all = said.lines.join("\n");
+        let known = Trouble::ssh(&self.host, said.status.code(), &all);
+        let trouble = known.unwrap_or_else(|| Trouble::told(&self.host, "failed", said.last()));
+        Ok(Some(Obstacle(trouble, all)))
+    }
+
+    fn clear_the_way(&self) -> Result<()> {
+        let name = name(&self.host);
+        let mut next = self.obstacle(Ask::Nobody)?;
+        let (mut told, mut shown, mut tries, mut asked) = (None, false, 0, false);
+        while let Some(Obstacle(trouble, said)) = next {
+            next = match trouble.kind {
+                Kind::Offline | Kind::Unknown | Kind::Refused | Kind::Silent => {
+                    if told != Some(trouble.kind) {
+                        told = Some(trouble.kind);
+                        println!("\n{}. {}", trouble.title(), waiting_for(trouble.kind));
+                        // Omarchy opens its door only together with the first key.
+                        let closed = matches!(trouble.kind, Kind::Refused | Kind::Silent);
+                        if closed
+                            && !mem::replace(&mut shown, true)
+                            && let Some(key) = keys::to_add(&self.host, name)?
+                        {
+                            println!("Omarchy asks there for the key of this computer:\n\n{key}\n");
+                        }
+                        println!("This goes on by itself after that. Ctrl+C stops it.");
+                    }
+                    pause(rarely(&mut tries));
+                    self.obstacle(Ask::Nobody)?
+                }
+                Kind::Unverified => {
+                    println!(
+                        "\nThis is the first connection to {name}, so check that it is yours. Open \
+                         a terminal\nover there and run\n\n    ssh-keygen -lf \
+                         /etc/ssh/ssh_host_ed25519_key.pub\n\nAnswer yes below only if {name} shows \
+                         the same SHA256 code.\n"
+                    );
+                    match self.obstacle(Ask::Key)? {
+                        Some(Obstacle(trouble, _)) if trouble.kind == Kind::Unverified => {
+                            bail!("Stopped, because you didn't confirm the key of {name}.")
+                        }
+                        next => next,
+                    }
+                }
+                Kind::Changed => bail!("{said}\n\n{}. {}", trouble.title(), trouble.hint()),
+                Kind::Rejected if !asked => {
+                    asked = true;
+                    self.authorize(trouble.detail())?;
+                    self.obstacle(Ask::Nobody)?
+                }
+                // Another try doesn't change that.
+                Kind::Rejected => bail!("{}. {}", trouble.title(), trouble.detail()),
+                _ => bail!(trouble),
+            };
+        }
+        Ok(())
+    }
+
+    /// Has the other computer accept a key of this one.
+    fn authorize(&self, refusal: &str) -> Result<()> {
+        let name = name(&self.host);
+        let (key, unlocked) = keys::public_half(&self.host, name)?;
+        // It may know this one already.
+        if unlocked && self.obstacle(Ask::Nobody)?.is_none() {
+            return Ok(());
+        }
+        if ["password", "keyboard-interactive"]
+            .iter()
+            .any(|way| refusal.contains(way))
+        {
+            println!(
+                "\nNow {name} has to accept this computer. Type your password for {name} once:"
+            );
+            return self.sign_in_to_accept(&key);
+        }
+        println!(
+            "\n{name} only lets in computers whose key it knows. Give it this one:\n\n{key}\n\nWith \
+             Omarchy, choose Setup, Security, SSHD in its menu over there. Elsewhere, add the\nline \
+             to ~/.ssh/authorized_keys. This goes on by itself after that."
+        );
+        let mut tries = 0;
+        loop {
+            pause(rarely(&mut tries));
+            match self.obstacle(Ask::Nobody)? {
+                Some(Obstacle(trouble, _)) if trouble.kind == Kind::Rejected => {}
+                _ => return Ok(()),
+            }
+        }
+    }
+
+    // The other connection has to show that the key is enough, so this one ends here.
+    fn sign_in_to_accept(&self, key: &str) -> Result<()> {
+        let mut ssh = self.ssh(&[
+            "-T",
+            "-S",
+            "none",
+            "-oStrictHostKeyChecking=yes",
+            "-oPreferredAuthentications=keyboard-interactive,password",
+        ]);
+        let mut ssh = ssh
+            .arg(ACCEPT)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()?;
+        let mut stdin = ssh.stdin.take().unwrap();
+        // ssh says what is wrong if it doesn't take this.
+        let _ = io::Write::write_all(&mut stdin, format!("{key}\n").as_bytes());
+        drop(stdin);
+        ssh.wait()?;
+        Ok(())
+    }
+}
+
+impl Drop for Line {
+    fn drop(&mut self) {
+        if self.socket().exists() {
+            let _ = hear(self.ssh(&["-O", "exit"]).stdin(Stdio::null()));
+        }
+    }
+}
+
+/// Adds a key from standard input. The last line of the file may lack its end.
+const ACCEPT: &str = r#"exec /bin/sh -c 'umask 077; keys=~/.ssh/authorized_keys; mkdir -p ~/.ssh || exit; [ -z "$(tail -c 1 "$keys" 2>/dev/null)" ] || echo >> "$keys"; cat >> "$keys" || exit; if command -v restorecon > /dev/null; then restorecon -F ~/.ssh "$keys"; fi; exit 0'"#;
+
+/// Soon at first, then rarely enough for every firewall.
+fn rarely(tries: &mut u32) -> u64 {
+    *tries += 1;
+    2 << (*tries - 1).min(2)
+}
+
+fn waiting_for(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Offline => "Connect it to a network.",
+        Kind::Unknown => {
+            "Turn the other one on, and connect both to the same network. Or stop and check the name."
+        }
+        Kind::Refused => {
+            "SSH has to be on there. On a Mac, open System Settings, General, Sharing and turn on \
+             Remote Login,\nfor your account only. With Omarchy, choose Setup, Security, SSHD in its \
+             menu."
+        }
+        _ => {
+            "Wake it, and connect both to the same network. If it runs Omarchy, choose Setup, \
+             Security, SSHD in\nits menu, because its firewall says nothing before that."
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn adds_a_key_after_whatever_is_there() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let accept = |key: &'static [u8]| -> Result<()> {
+            let mut shell = Command::new("sh");
+            let said = converse(
+                shell.args(["-c", ACCEPT]).env("HOME", home.path()),
+                key,
+                |_| {},
+            )?;
+            ensure!(said.status.success(), said.reason());
+            Ok(())
+        };
+        let file = home.path().join(".ssh/authorized_keys");
+        accept(b"first\n")?;
+        assert_eq!(fs::read_to_string(&file)?, "first\n");
+        assert_eq!(fs::metadata(&file)?.permissions().mode() & 0o777, 0o600);
+        fs::write(&file, "without an end")?;
+        accept(b"second\n")?;
+        accept(b"third\n")?;
+        assert_eq!(
+            fs::read_to_string(&file)?,
+            "without an end\nsecond\nthird\n"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn firewalls_have_nothing_against_it() {
+        let mut tries = 0;
+        let mut at = 0;
+        let mut times = vec![0];
+        for _ in 0..20 {
+            at += rarely(&mut tries);
+            times.push(at);
+        }
+        for start in &times {
+            let near = times.iter().filter(|at| (*start..start + 30).contains(at));
+            assert!(near.count() <= 5, "{times:?}");
+        }
+    }
+}

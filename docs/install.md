@@ -1,25 +1,23 @@
 # Install Omaportal
 
-Start on Linux. From there, `omaportal setup` connects a Mac and installs the
-matching app on it. Neither side has to compile anything.
+Begin with the computer that you sit at. From there, `omaportal setup` connects the
+others and installs the same version on them. Nothing has to be compiled for that.
 
-## Linux
-
-Use a Wayland desktop on an x86-64 or ARM computer with Debian 13, Ubuntu 26.04,
-Fedora 44, Arch Linux or something newer.
-
-### For your own account
+## This computer
 
 ```sh
 curl -fsSL https://github.com/Unayung/omaportal/releases/latest/download/install.sh | sh
 ```
 
-This downloads the package of the latest release, compares its checksum and
-installs it for you only, without root. If libraries are missing, it names the
-command that gets them, and does nothing else. Without the script, download the
-`omaportal-VERSION-linux-ARCH.tar.gz` for your computer from the same place and
-compare it with `SHA256SUMS` there. Then extract it and run `./install-linux`
-in it.
+This downloads the latest release for your system, compares its checksum and installs
+it for you only, without root. If libraries are missing, it names the command that gets
+them, and does nothing else.
+
+### On Linux
+
+Use a Wayland desktop on an x86-64 or ARM computer with Debian 13, Ubuntu 26.04,
+Fedora 44, Arch Linux or something newer. To
+[share its windows](linux-computers.md), it has to run Hyprland, as Omarchy does.
 
 Commands go in `~/.local/bin` and everything they need in
 `~/.local/lib/omaportal`. Keep the first one on your PATH. Menu entries and the
@@ -27,6 +25,23 @@ systemd user unit go under `$XDG_DATA_HOME/applications` and
 `$XDG_DATA_HOME/systemd/user`. Empty or relative XDG data and config paths fall
 back to `~/.local/share` and `~/.config`. Installing never starts or enables a
 service.
+
+Without the script, download the `omaportal-VERSION-linux-ARCH.tar.gz` for your
+computer from the same place and compare it with `SHA256SUMS` there. Then extract it
+and run `./install-linux` in it.
+
+### On a Mac
+
+Use macOS 15 or newer and Apple silicon. For a Mac with an Intel processor, [build the
+app](#build-the-mac-app). It goes to `~/Applications`, and your Mac
+[signs it](#who-signs-the-app) with a key of its own.
+
+The app is also the command. Where this guide says `omaportal`, use
+`~/Applications/Omaportal.app/Contents/MacOS/omaportal`, or make a short name for it:
+
+```sh
+echo 'alias omaportal=~/Applications/Omaportal.app/Contents/MacOS/omaportal' >> ~/.zshrc
+```
 
 ### As a package of Arch Linux
 
@@ -39,7 +54,7 @@ makepkg --syncdeps --install
 ```
 
 [Uninstall](#upgrade-roll-back-or-uninstall) the one in your home first if you
-had it. Your settings, Macs and pinned apps stay.
+had it. Your settings, computers and pinned apps stay.
 
 ### What else is useful
 
@@ -51,9 +66,9 @@ had it. Your settings, Macs and pinned apps stay.
 | The launcher | `mesa-vulkan-drivers` | `mesa-vulkan-drivers` | `vulkan-driver` |
 | Sound of what this computer [shares](linux-computers.md) | `pulseaudio-utils` | `pulseaudio-utils` | `libpulse` |
 
-Without Vulkan, a simpler window picker takes the place of the launcher. Video
-decoding uses your graphics chip if its VAAPI driver is there, else your
-[processor](decoder.md).
+Omarchy has all of that already. Without Vulkan, a simpler window picker takes
+the place of the launcher. Video decoding uses your graphics chip if its VAAPI
+driver is there, else your [processor](decoder.md).
 
 ### From source
 
@@ -66,8 +81,7 @@ distribution has an older one), a C and C++ compiler and the libraries’ header
 ```sh
 sudo apt install build-essential cmake nasm pkg-config python3 openssh-client \
     desktop-file-utils libsdl3-dev libcairo2-dev libavcodec-dev libavutil-dev \
-    libopus-dev libssl-dev libwayland-dev libfontconfig-dev libxkbcommon-dev \
-    libxkbcommon-x11-dev libvulkan-dev
+    libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev
 ```
 
 **Fedora 44**
@@ -75,8 +89,7 @@ sudo apt install build-essential cmake nasm pkg-config python3 openssh-client \
 ```sh
 sudo dnf install gcc gcc-c++ make cmake nasm pkgconf-pkg-config python3 openssh-clients \
     desktop-file-utils SDL3-devel cairo-devel libavcodec-free-devel libavutil-free-devel \
-    opus-devel openssl-devel wayland-devel fontconfig-devel libxkbcommon-devel \
-    libxkbcommon-x11-devel vulkan-devel
+    fontconfig-devel freetype-devel libxkbcommon-devel libxkbcommon-x11-devel
 ```
 
 Its FFmpeg may lack the [decoders](decoder.md) that Omaportal needs.
@@ -84,8 +97,8 @@ Its FFmpeg may lack the [decoders](decoder.md) that Omaportal needs.
 **Arch Linux**
 
 ```sh
-sudo pacman -S --needed base-devel cmake nasm python openssh openssl desktop-file-utils \
-    sdl3 cairo ffmpeg opus wayland fontconfig libxkbcommon libxkbcommon-x11 vulkan-icd-loader
+sudo pacman -S --needed base-devel cmake nasm python openssh desktop-file-utils \
+    sdl3 cairo ffmpeg fontconfig freetype2 libxkbcommon libxkbcommon-x11
 ```
 
 Then
@@ -95,61 +108,99 @@ git clone https://github.com/Unayung/omaportal && cd omaportal
 ./install-linux
 ```
 
-This builds and tests the release and installs it like a package. The app for
-Macs isn’t part of it, so the first Mac [builds that](#connect-a-mac).
+This builds and tests the release and installs it like a package. On a Mac, that is
+[`./build.sh`](#build-the-mac-app). Other computers with the same system and processor
+get what you have built. The rest get the source and [build it
+themselves](#what-the-other-one-gets).
 
-## Connect a Mac
+## Connect another computer
 
-Use macOS 15 or newer with a signed-in desktop. In **System Settings →
-General → Sharing**, enable **Remote Login** for the signed-in account only.
-This grants shell access to that account. Use a trusted LAN or private VPN.
-Keep SSH off the public internet. Then run on Linux
+The other one has to let you in with SSH. That gives you a shell there, so use a trusted
+network or a private VPN, and keep SSH off the public internet.
+
+- **On a Mac**, open **System Settings → General → Sharing** and turn on **Remote
+  Login**, for your account only. It takes macOS 15 or newer.
+- **On Omarchy**, press Super+Space and choose **Setup → Security → SSHD**. It asks for
+  the key of this computer, which step 3 below shows you.
+- **On another Linux**, turn on its SSH server, for example with `sudo systemctl enable
+  --now sshd`. On Debian and Ubuntu, that is `ssh` and comes with `openssh-server`.
+
+If Omaportal is on the other one already, [it can do that
+itself](#share-this-computer). Then run here
 
 ```sh
 omaportal setup sam@studio.local
 ```
 
-Use the account and name of your Mac, or an SSH alias. A custom port or key
-belongs in `~/.ssh/config`. The command goes step by step and skips what is
-done already, so you can stop it at any time and run it again.
+Use the account and name of the other computer, or an SSH alias. A custom port or key
+belongs in `~/.ssh/config`. The command goes step by step and skips what is done
+already, so you can stop it at any time and run it again.
 
-1. It waits until the Mac answers and says what is in the way.
-2. At the first connection it has you compare the Mac's fingerprint. Stop on a
-   mismatch. It never accepts a changed key.
-3. If the Mac doesn't know this computer yet, it uses your SSH key or creates
-   one, and hands the public half to the Mac with `ssh-copy-id`. A key with a
-   passphrase needs an SSH agent that keeps it unlocked.
-4. It sends the app to the Mac. A package has one for Apple silicon, which the
-   Mac only needs to [sign](#who-signs-the-app). For an Intel Mac, or if you
-   built Omaportal yourself, the Mac gets the source instead and builds the app
-   in `~/Library/Caches/omaportal`. Only that needs Xcode Command Line Tools
-   (`xcode-select --install`), Rust and Opus. If the last two are missing, it
-   offers to install them with Homebrew. If one of your other Macs with the
-   same processor has everything, that one builds the app.
-5. It replaces `~/Applications/Omaportal.app`, or leaves the old one untouched
-   if the new one doesn't work.
-6. It opens setup on the Mac and waits until you have allowed **Screen & System
-   Audio Recording** and **Accessibility** there. Leave out the second one if
-   you only want to watch, and stop the command with Ctrl+C.
-7. It saves the Mac for the launcher.
+1. It waits until the other computer answers and says what is in the way.
+2. At the first connection it has you compare its fingerprint. Stop on a mismatch. It
+   never accepts a changed key.
+3. If the other computer doesn't know this one yet, it uses your SSH key or creates
+   one, and hands the public half over after you typed your password for that computer.
+   If it takes no passwords, as with Omarchy, it shows the key for you to add there. A
+   key with a passphrase needs an SSH agent that keeps it unlocked.
+4. It [installs the same version](#what-the-other-one-gets) there. If the new one
+   doesn't work, the old one stays untouched.
+5. On a Mac, it opens a window and waits until you have allowed **Screen & System Audio
+   Recording** and **Accessibility** there. Leave out the second one if you only want to
+   watch, and stop the command with Ctrl+C.
+6. It saves the computer for the launcher.
 
-If the Mac's firewall is on, macOS asks whether omaportal may accept incoming
+If a Mac's firewall is on, macOS asks whether omaportal may accept incoming
 connections as soon as a mirror opens. Allow that. Mirrors use SSH alone where
 UDP doesn't get through, which works but is less smooth. After two attempts in
 a row, Omaportal tries UDP once an hour at most. `omaportal doctor studio`
-tells you if it gave up, and has it try again at once.
+tells you if it gave up, and has it try again at once. A computer with Linux needs no
+opening in its firewall except for SSH.
 
-A log is in `~/.cache/omaportal/setup.log`. Both computers share the Mac's
-screen, input focus and clipboard. For first use, take a test document without
-sensitive content and leave the Mac unlocked.
+A log is in `~/.cache/omaportal/setup.log`, or in `~/Library/Caches/omaportal` on a Mac.
+Both computers share the screen, input focus and clipboard of the other one. For first
+use, take a test document without sensitive content and leave it unlocked.
+
+### What the other one gets
+
+| From | To a Mac | To a computer with Linux |
+| --- | --- | --- |
+| A release for Linux | The app in it, for Apple silicon | The same programs if it has the same processor, else those of the same release |
+| A release for the Mac | The same app | The programs of the same release |
+| What you built yourself | The same app from a Mac with the same processor, else it builds the app | The same programs from a computer with the same processor, else it builds them |
+
+A Mac only needs to [sign](#who-signs-the-app) an app that is ready. To build one, it
+gets the source in `~/Library/Caches/omaportal`. That takes Xcode Command Line Tools
+(`xcode-select --install`), Rust and Opus. If the last two are missing, it offers to
+install them with Homebrew. If one of your other Macs with the same processor has
+everything, that one builds the app.
+
+A computer with Linux gets everything in `~/.local/lib/omaportal`, as if you had
+installed it there. If its system is too old for the programs, or has another processor
+and there is no release for it, it builds them in `~/.cache/omaportal`, which takes some
+minutes the first time. If it lacks something, `omaportal setup` shows the command
+that gets it and offers to run it there. Rust has to be recent enough, for example
+with [rustup](https://rustup.rs/).
+
+### Share this computer
+
+If Omaportal is already installed on the computer that you want to use from elsewhere,
+start there. **Share this computer** in its launcher, or
+
+```sh
+omaportal share
+```
+
+gets it ready. On a Mac, that opens the window with the permissions. On Omarchy, it
+turns on SSH with Omarchy's own helper if that is still off, and then says what to type
+on the other computers, along with the fingerprint that they ask about.
 
 ## Use other computers from a Mac
 
-The same app does that, too. Open **Omaportal** in `~/Applications`. It asks for
-a computer that this Mac can reach with SSH and then shows its apps and windows,
-just like [on Linux](../crates/omaportal-launcher/LINUX.md). The other Mac needs
-Omaportal and its permissions as well. **Share this computer** in the launcher
-leads there.
+Open **Omaportal** in `~/Applications`. It asks for a computer that this Mac can reach
+with SSH and then shows its apps and windows, just like [on
+Linux](../crates/omaportal-launcher/LINUX.md). If something is missing there, **Set
+up…** runs `omaportal setup` in Terminal.
 
 - Each window belongs to a small app with the name and icon of the original. So
   it is in the Dock and in Cmd+Tab under its own name. **Cmd+P** in the launcher
@@ -162,26 +213,22 @@ leads there.
 - macOS asks once whether Omaportal may find devices on your local network. It
   can't reach computers there without that.
 
-This Mac needs a key that the other one knows. If it has none, the launcher says
-so and offers to set it up in Terminal. `omaportal setup` and `omaportal update`
-run on Linux only so far. For two Macs without a Linux computer, [build the
-app](#build-the-mac-app) on each.
-
-### Update
+## Update
 
 ```sh
 omaportal update
 ```
 
-This gets the latest release and installs it on this computer, then on every
-saved Mac. `omaportal update --machine studio` takes only that Mac along. A Mac
-with a newer version keeps it. Open mirrors reconnect by themselves. If a package manager installed Omaportal here,
-update it with that one first. `omaportal update` then takes care of the Macs.
+This gets the latest release and installs it on this computer, then on all others that
+you have saved. `omaportal update --machine studio` takes only that one along. A
+computer with a newer version keeps it. Open mirrors reconnect by themselves. If a
+package manager installed Omaportal on a computer, it stays in charge there.
 
-If you built it in a Git checkout, the newest source comes from there instead.
-That needs an upstream branch, and no changes of your own that are in the way.
+If you built it in a Git checkout on Linux, the newest source comes from there instead.
+That needs an upstream branch, and no changes of your own that are in the way. On a Mac,
+run `./build.sh` in the checkout again.
 
-A mirror notifies you when the Mac's version is older or newer, once per
+A mirror notifies you when the version of the other computer is older or newer, once per
 version. The launcher shows **Update…** until both match. Until then,
 Omaportal uses what both versions know.
 
@@ -196,9 +243,9 @@ for them once more. If an identity needs the login keychain, macOS refuses to
 use it over SSH while that keychain is locked. Then choose between the Mac’s own
 key and running `./build.sh` on the Mac.
 
-## When a Mac can't be reached
+## When a computer can't be reached
 
-A mirror opens its window after half a second even if the Mac hasn't
+A mirror opens its window after half a second even if the other computer hasn't
 answered yet. If something is wrong, the window names it. The launcher and
 the tray use the same words.
 
@@ -208,11 +255,11 @@ the tray use the same words.
 | This computer’s SSH settings don’t work | The message names the file and line, mostly of `~/.ssh/config` |
 | This computer is offline | A network connection |
 | Can’t find studio | Check the name. A `.local` name needs multicast DNS and the same network |
-| studio doesn’t answer | Wake the Mac, check the network or VPN |
-| studio refuses connections | Turn on **Remote Login** on the Mac |
+| studio doesn’t answer | Wake it, check the network or VPN. A firewall that lets nobody in looks the same |
+| studio refuses connections | [Turn on SSH](#connect-another-computer) there |
 | studio doesn’t accept this computer’s key | **Set up…** runs `omaportal setup studio` |
 | studio hasn’t been confirmed yet | **Set up…** has you compare the fingerprint |
-| studio has a different key than before | Expected after reinstalling macOS. Verify the new fingerprint on the Mac first |
+| studio has a different key than before | Expected after its system was installed again. Verify the new fingerprint there first |
 | Omaportal isn’t installed on studio | **Install…** does that |
 | Omaportal on studio doesn’t match this version | **Update…** runs `omaportal update` |
 | Omaportal can’t see the screen of studio | Allow **Screen & System Audio Recording** on the Mac. **Set up…** opens the right window there |
@@ -222,8 +269,8 @@ the tray use the same words.
 | This window is gone | **Open again** opens the app's window anew |
 
 A lost connection only freezes the picture for the first moments. After that,
-the last picture stays, dimmed, until the Mac is back. No click or key reaches
-the Mac while a message is up. The buttons open a terminal with
+the last picture stays, dimmed, until the other computer is back. No click or key
+reaches it while a message is up. The buttons open a terminal, on Linux with
 `xdg-terminal-exec`. Without it, the message shows the command.
 
 ## Remote unlock (optional)
@@ -313,7 +360,7 @@ first one arrives. On Linux, they need the same Python packages as the
 
 `omaportal update` upgrades [both ends](#update). To roll back, install an
 older package or source the same way as the first time. `omaportal update
---macs` then takes the Macs back, too. Settings stay as they are. Back up the
+--others` then takes the others back, too. Settings stay as they are. Back up the
 Omaportal config and data directories first if they matter to you.
 
 Version 0.2 knows neither that command nor all files of a newer version. To go
@@ -340,7 +387,7 @@ Omaportal began as [Frostlight](https://github.com/bgub/frostlight) and has
 other names for everything, so both can be there at the same time. At its first
 start, it takes over the Macs that Frostlight has saved, with their settings.
 
-Install Omaportal and run `omaportal setup` for each Mac. macOS asks for the
+Install Omaportal and run `omaportal setup` for each of them. macOS asks for the
 permissions once more, because to it, this is another app. Then remove
 Frostlight:
 
@@ -356,7 +403,7 @@ Frostlight:
 
 ## Do it by hand
 
-Everything `omaportal setup` does also works step by step. Use matching,
+Everything `omaportal setup` does for a Mac also works step by step. Use matching,
 trusted source on both computers.
 
 ### Build the Mac app
@@ -476,8 +523,8 @@ export MACOSX_DEPLOYMENT_TARGET=15.0
 ./packaging/macos "$PWD/dist"
 ```
 
-This creates `omaportal-VERSION-macos-ARCH.tar.gz` for the Linux package, and
-the same app as `omaportal-VERSION-macos-ARCH-adhoc.zip` with a checksum. The
+This creates `omaportal-VERSION-macos-ARCH.tar.gz` for the Linux package and for Macs
+that install or update it from a release, and the same app as `omaportal-VERSION-macos-ARCH-adhoc.zip` with a checksum. The
 builder uses a temporary target and app directory, signs ad hoc, checks for
 non-system dynamic dependencies and verifies the extracted bundle. It never
 installs to Applications, starts the host, selects a personal signing identity
@@ -529,7 +576,8 @@ under `$XDG_CACHE_HOME/omaportal/deploy` (default `~/.cache/omaportal/deploy`).
 `packaging/finish OUTPUT_DIRECTORY https://github.com/OWNER/omaportal/releases`
 adds the checksums, the one-line installer and the recipe for Arch Linux. They
 get packages from the address given there, and so does `omaportal update` if
-`OMAPORTAL_RELEASES` had the same address while `packaging/linux` ran.
+`OMAPORTAL_RELEASES` had the same address while `packaging/macos` and
+`packaging/linux` ran.
 
 [A workflow](../.github/workflows/release.yml) does all of this when a tag such
 as `v0.3.0` gets pushed, for x86-64 and ARM. It takes the address of its own

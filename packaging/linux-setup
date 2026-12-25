@@ -1,0 +1,90 @@
+#!/bin/bash
+# The part of "omaportal setup" and "omaportal update" for another computer that runs
+# Linux, sent there over SSH after packaging/setup-source.
+set -euo pipefail
+# A command that comes over SSH doesn't see what a terminal has on its PATH.
+export PATH="$HOME/.cargo/bin:$HOME/.local/share/mise/shims:$PATH"
+own="$HOME/.local/lib/omaportal"
+work="${XDG_CACHE_HOME:-$HOME/.cache}/omaportal/build"
+
+fail() { echo "$1" >&2; exit 1; }
+
+# The same places in the same order as for a mirror.
+installed() {
+    local place
+    for place in "$own" /usr/lib/omaportal; do
+        if [[ -x $place/omaportal-host ]]; then echo "$place"; return; fi
+    done
+}
+
+probe() {
+    local place version='' source=''
+    place=$(installed)
+    echo "arch=$(uname -m)"
+    if [[ -n $place ]]; then
+        read -r version source < "$place/version" || true
+        printf 'place=%s\nversion=%s\nsource=%s\n' "$place" "$version" "$source"
+    fi
+    if python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null; then echo "python=yes"; fi
+}
+
+# Takes the programs that another computer has, or a package from a release, as an
+# archive on standard input.
+receive() {
+    rm -rf "$work/ready"
+    mkdir -p "$work/ready"
+    tar -xzf - -C "$work/ready"
+    if [[ -e $work/ready/source.tar.gz ]]; then
+        mkdir "$work/ready/source"
+        tar -xzf "$work/ready/source.tar.gz" -C "$work/ready/source"
+    fi
+}
+
+# Runs the installer of what is there: something received, or else the source.
+installer() {
+    local ready="$work/ready"
+    if [[ -e $ready/source ]]; then "$ready/source/install-linux" "$@"
+    elif [[ -e $ready ]]; then "$ready"/omaportal-*/install-linux "$@"
+    else "$work/src/install-linux" "$@"; fi
+}
+
+# Installs what was received. The same processor isn't all it takes: this system may
+# have older libraries.
+adopt() {
+    local code=0 from=()
+    if [[ -e $work/ready/source ]]; then from=(--from "$work/ready"); fi
+    installer ${from[@]+"${from[@]}"} </dev/null >&2 || code=$?
+    rm -rf "$work/ready"
+    case $code in
+        0) echo "fits=yes" ;;
+        3) echo "fits=no" ;;
+        *) exit "$code" ;;
+    esac
+}
+
+# Builds and installs what unpack left behind. Whoever sits there has priority.
+build() {
+    unmixed "$1"
+    cd "$work/src"
+    export OMAPORTAL_TESTS=0 CARGO_TARGET_DIR="$work/target"
+    export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$((($(nproc) + 1) / 2))}"
+    nice ./install-linux </dev/null >&2
+}
+
+# Whether its own windows can be shown elsewhere.
+desktop() {
+    local said
+    said=$("$(installed)/omaportal-host" --bridge status)
+    if [[ $said == *capture=1* ]]; then echo "desktop=yes"
+    elif command -v Hyprland >/dev/null; then echo "desktop=later"
+    else echo "desktop=no"; fi
+}
+
+case ${1:-} in
+    probe | receive | adopt | desktop) "$1" ;;
+    unpack) rm -rf "$work/ready"; unpack "$2" ;;
+    build) build "$2" ;;
+    # What this computer lacks to run or build it.
+    needs) installer --needs "$2" ;;
+    *) fail "Unknown step: ${1:-}" ;;
+esac

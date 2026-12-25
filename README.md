@@ -6,7 +6,8 @@ pick a specific window or stream the whole desktop.
 
 | | Opens windows of others | Lets others open its windows |
 | --- | --- | --- |
-| Omarchy and other Linux desktops with Wayland | Yes | Not yet |
+| Omarchy | Yes | [Yes](docs/linux-computers.md) |
+| Other Linux desktops with Wayland | Yes | With Hyprland |
 | macOS | [Yes](docs/install.md#use-other-computers-from-a-mac) | Yes |
 | Windows | Not yet | Not yet |
 
@@ -15,52 +16,54 @@ Wayland desktops, too. It isn't an official part of Omarchy. It began as
 [Frostlight](https://github.com/bgub/frostlight) by bgub, which most of it still
 comes from. [Coming from Frostlight?](docs/install.md#coming-from-frostlight)
 
-**Source alpha.** Start with a Mac you control, awake and signed in, and
-another computer that can reach it over SSH. Both computers share the Mac's
-real session. Someone at the Mac can see your work, change focus or move the
-pointer. Copy and paste can replace either clipboard.
+**Source alpha.** Start with a computer you control, awake and signed in, and
+another one that can reach it over SSH. Both share its real session. Someone who
+sits there can see your work, change focus or move the pointer. Copy and paste can
+replace either clipboard.
 
 [Install and uninstall](docs/install.md) · [Shortcuts](docs/shortcuts.md) ·
 [Compatibility](docs/compatibility.md) · [Security](SECURITY.md)
 
 ## Install
 
-Two commands on Linux do it. The second one also installs Omaportal on the Mac
-and says what is left for you to do. Nothing has to be compiled. To open windows
-of one Mac on another, [see here](docs/install.md#use-other-computers-from-a-mac).
+Two commands on the computer that you sit at do it. The second one also installs
+Omaportal on the other one and says what is left for you to do there. Nothing has to be
+compiled.
 
-### 1. Let Linux reach the Mac
+### 1. Install it here
 
-On the Mac, use macOS 15 or later. In **System Settings → General →
-Sharing**, enable **Remote Login** for your account only. This grants SSH
-shell access.
-
-### 2. Install on Linux
-
-Use a Wayland desktop with Debian 13, Ubuntu 26.04, Fedora 44, Arch Linux or
-something newer. As your own user, without root, run
+Use macOS 15 or later, or a Wayland desktop with Debian 13, Ubuntu 26.04, Fedora 44,
+Arch Linux or something newer. As your own user, without root, run
 
 ```sh
 curl -fsSL https://github.com/Unayung/omaportal/releases/latest/download/install.sh | sh
 ```
 
 If something is missing, it names the command that gets it. There is also [a
-package for Arch Linux and a way to build everything
-yourself](docs/install.md#linux).
+package for Arch Linux](docs/install.md#as-a-package-of-arch-linux) and [a way to build
+everything yourself](docs/install.md#from-source).
+
+### 2. Let it reach the other one
+
+The two talk over SSH, which gives you a shell on the other computer.
+
+- On a Mac, open **System Settings → General → Sharing** and turn on **Remote Login**,
+  for your account only.
+- On Omarchy, press Super+Space and choose **Setup → Security → SSHD**.
 
 ### 3. Connect them
 
-Use your account and the Mac's name, or an SSH alias that you already have.
+Use your account and the name of the other computer, or an SSH alias that you already
+have. On a Mac, [this is how you call it](docs/install.md#on-a-mac).
 
 ```sh
 omaportal setup sam@studio.local
 ```
 
-It creates an SSH key if you have none, has you compare the Mac's fingerprint,
-installs the app and opens a window on the Mac. There, allow **Screen & System
-Audio Recording** and **Accessibility**. No developer account is required.
-[What it does in detail](docs/install.md#connect-a-mac), also for doing it by
-hand.
+It creates an SSH key if you have none, has you compare the fingerprint of the other
+computer and installs Omaportal there. On a Mac, it then opens a window. Allow **Screen
+& System Audio Recording** and **Accessibility** in it. No developer account is
+required. [What it does in detail](docs/install.md#connect-another-computer).
 
 A mirror says when one of the computers has an older Omaportal. Then this
 brings both to the same version:
@@ -71,8 +74,8 @@ omaportal update
 
 ## Try your first app
 
-For this walkthrough, leave the Mac unlocked with a blank TextEdit document
-open.
+For this walkthrough, leave the other computer unlocked with an empty document open.
+On a Mac, that can be TextEdit.
 
 **With the launcher**, run `omaportal launcher`, type **TextEdit** and press
 **Enter**. If it has several windows, choose one. **Ctrl+P** adds an app to
@@ -85,9 +88,8 @@ OMAPORTAL_LAUNCHER=sdl omaportal launcher
 ```
 
 Click inside the mirror to focus TextEdit. With Accessibility granted,
-type a few words and watch them appear on the Mac. Resizing can resize
-the actual Mac window. **Ctrl+Shift+Esc** disconnects and leaves the
-app open.
+type a few words and watch them appear over there. Resizing the mirror resizes
+the actual window. **Ctrl+Shift+Esc** disconnects and leaves the app open.
 
 ## Everyday controls
 
@@ -106,8 +108,9 @@ change it. Your Linux input method and keyboard layout
 | Show colored text as crisp as on the Mac | **Settings → Sharp colors** or `--sharp` ([more](docs/decoder.md#which-format-a-mirror-uses)) |
 | Toggle fullscreen or audio | **Ctrl+Shift+Enter** or **Ctrl+Shift+M** |
 | Disconnect if your desktop reserves Escape | **Ctrl+Shift+F12** |
-| Add another Mac or test its connection | **Computers** in the launcher |
-| Target a saved Mac explicitly | `omaportal --machine studio list` |
+| Add another computer or test its connection | **Computers** in the launcher |
+| Let others open the windows of this computer | [`omaportal share`](docs/install.md#share-this-computer) |
+| Target a saved computer explicitly | `omaportal --machine studio list` |
 
 Copy and paste work both ways, with shortcuts, the right-click menu or an
 app's own buttons. Pasting gives whatever you copied last on either computer.
@@ -141,11 +144,11 @@ stop` locks the Mac again.
 
 The mirror's window, the launcher and the tray say what is wrong and, if
 there is something you can do about it, offer that. A mirror continues by
-itself once the Mac is back. `omaportal doctor studio` checks everything
+itself once the other computer is back. `omaportal doctor studio` checks everything
 from a terminal.
 
-- **SSH fails.** Check the hostname, Remote Login account and desktop SSH
-  agent. Verify a changed host key directly on the Mac before trusting it.
+- **SSH fails.** Check the hostname, the account and your SSH agent. Verify a changed
+  host key directly on the other computer before trusting it.
 - **Connected but no video or input.** Unlock the Mac. Reopen the host setup,
   recheck permissions and close setup. A rebuild with an ad hoc signature
   can require granting access again. Rerun `omaportal doctor studio`.

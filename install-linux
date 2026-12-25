@@ -12,7 +12,6 @@ from pathlib import Path
 import plistlib
 import pwd
 import re
-import runpy
 import shutil
 import subprocess
 import sys
@@ -21,9 +20,10 @@ import tempfile
 
 VIEWER, LAUNCHER, UNLOCK, HOST = PROGRAMS = "omaportal", "omaportal-launcher", "omaportal-unlock", "omaportal-host"
 ARCH = os.uname().machine
-# The Mac's half is built from the very same source, so it comes along.
+# Other computers get the very same version, so its source comes along, with its name.
 SOURCE = "source.tar.gz"
-SCRIPTS = ("omaportal-tray", "omaportal-notifications", "omaportal-saved", "omaportal-setup")
+VERSION = "version"
+SCRIPTS = ("omaportal-tray", "omaportal-notifications", "omaportal-saved")
 ICON = Path("icons/hicolor/scalable/apps/omaportal.svg")
 TRAY_ICONS = tuple(f"omaportal{state}-symbolic.svg" for state in ("", "-idle", "-connecting", "-offline"))
 # Earlier versions had these.
@@ -32,7 +32,7 @@ EXECUTABLES = (*PROGRAMS, "install-linux", *("linux/" + name for name in SCRIPTS
 NOTICES = ("LICENSE", "THIRD_PARTY_NOTICES.md")
 PAYLOAD = (*EXECUTABLES, "linux/omaportal.desktop", "linux/omaportal.svg", "linux/omaportal-manager.service",
            *("linux/" + name for name in TRAY_ICONS),
-           "docs/install.md", "docs/decoder.md", *NOTICES, "ARCH", SOURCE)
+           "docs/install.md", "docs/decoder.md", *NOTICES, "ARCH", SOURCE, VERSION)
 # What a package may have in addition: its own FFmpeg, so that it runs where the
 # distribution has another version, apps for Macs, the licenses of it all, and
 # the address where newer packages appear.
@@ -54,7 +54,32 @@ LIBRARIES = {
     "libdrm.so.2": dict(arch="libdrm", debian="libdrm2", fedora="libdrm"),
 }
 SSH = dict(arch="openssh", debian="openssh-client", fedora="openssh-clients")
+# What building takes in addition: programs, and libraries by the name that pkg-config knows.
+TOOLS = {
+    "cc": dict(arch="base-devel", debian="build-essential", fedora="gcc"),
+    "c++": dict(arch="base-devel", debian="build-essential", fedora="gcc-c++"),
+    "make": dict(arch="base-devel", debian="build-essential", fedora="make"),
+    "cmake": dict(arch="cmake", debian="cmake", fedora="cmake"),
+    "pkg-config": dict(arch="base-devel", debian="pkg-config", fedora="pkgconf-pkg-config"),
+}
+if ARCH == "x86_64":
+    TOOLS["nasm"] = dict(arch="nasm", debian="nasm", fedora="nasm")
+HEADERS = {
+    "sdl3": dict(arch="sdl3", debian="libsdl3-dev", fedora="SDL3-devel"),
+    "cairo": dict(arch="cairo", debian="libcairo2-dev", fedora="cairo-devel"),
+    "libavcodec": dict(arch="ffmpeg", debian="libavcodec-dev", fedora="libavcodec-free-devel"),
+    "libavutil": dict(arch="ffmpeg", debian="libavutil-dev", fedora="libavutil-free-devel"),
+    "fontconfig": dict(arch="fontconfig", debian="libfontconfig-dev", fedora="fontconfig-devel"),
+    "freetype2": dict(arch="freetype2", debian="libfreetype-dev", fedora="freetype-devel"),
+    "xkbcommon": dict(arch="libxkbcommon", debian="libxkbcommon-dev", fedora="libxkbcommon-devel"),
+    # Only the linker asks for this one.
+    "xkbcommon-x11": dict(arch="libxkbcommon-x11", debian="libxkbcommon-x11-dev", fedora="libxkbcommon-x11-devel"),
+}
+CARGO = dict(arch="rust", fedora="cargo")
+MINIMUM_RUST = (1, 99)
 GET = dict(arch="sudo pacman -S --needed", debian="sudo apt install", fedora="sudo dnf install")
+# The exit code if programs that were built elsewhere don't run here.
+UNFIT = 3
 # Where omaportal update looks for a newer source.
 CHECKOUT = "checkout"
 
@@ -82,8 +107,8 @@ class Layout:
         self.shortcut = self.bin_dir / "omaportal-launcher"
         self.managed = {self.cli, self.shortcut, self.menu, self.palette, self.icon, self.unit}
         self.retired = {self.lib / name for name in RETIRED}
-        self.managed.update(self.lib / name for name in (*COMMANDS, SOURCE, CHECKOUT, *TRAY_ICONS, *NOTICES,
-                                                         *RETIRED))
+        self.managed.update(self.lib / name for name in (*COMMANDS, SOURCE, VERSION, CHECKOUT, *TRAY_ICONS,
+                                                         *NOTICES, *RETIRED))
 
     def extras(self, owned):
         """Files that not every version has, or not under this name."""
@@ -324,8 +349,10 @@ def build(package, ffmpeg=None):
             (LAUNCHER,),
         ),
     )
+    # Tests belong to those who change the source.
+    skipped = os.getenv("OMAPORTAL_TESTS") == "0" and not package
     for out, test_pkgs, build_pkgs, bins in groups:
-        for command, pkgs in (("test", test_pkgs), ("build", build_pkgs)):
+        for command, pkgs in (("test", test_pkgs), ("build", build_pkgs))[skipped:]:
             subprocess.run(["cargo", command, "--locked", "--release", *pkgs,
                             "--target-dir", out], env=env, check=True)
         for name in bins:
@@ -357,11 +384,9 @@ def own_ffmpeg(prefix):
     return found
 
 
-def mac_apps(output, source):
+def mac_apps(output, version):
     """Apps in the output directory come along if they are built from this very source."""
-    identify = runpy.run_path("linux/omaportal-setup")["identify"]
-    with tarfile.open(source) as tar:
-        wanted = identify(tar)
+    wanted = version.split()[1]
     found = {}
     for path in output.glob(f"omaportal-{current_version()}-macos-*.tar.gz"):
         with tarfile.open(path) as tar:
@@ -402,7 +427,13 @@ def prebuilt():
         sys.exit("Package checksum mismatch. Extract a fresh copy of the verified archive.")
     if data["ARCH"].strip() != ARCH.encode():
         sys.exit(f"Package architecture does not match {ARCH}. Build from source on this machine.")
-    return {name: Path.cwd() / name for name in (*PROGRAMS, SOURCE, *extras)}
+    return {name: Path.cwd() / name for name in (*PROGRAMS, SOURCE, VERSION, *extras)}
+
+
+def elsewhere(folder):
+    """The programs that another computer has installed."""
+    extras = [path.name for path in folder.iterdir() if EXTRA.fullmatch(path.name)]
+    return {name: folder / name for name in (*PROGRAMS, SOURCE, VERSION, *extras)}
 
 
 def missing():
@@ -418,16 +449,57 @@ def missing():
     return found
 
 
-def advise(lacking):
+def missing_to_build(ffmpeg=None):
+    """The same for building, unless this FFmpeg takes the place of the system's."""
+    found = {name: packages for name, packages in TOOLS.items() if not shutil.which(name)}
+    known = shutil.which("pkg-config")
+    for name, packages in HEADERS.items():
+        if ffmpeg and name.startswith("libav"):
+            continue
+        if not known or subprocess.run([known, "--exists", name]).returncode:
+            found[name] = packages
+    if not shutil.which("cargo") and not shutil.which("rustup") and family() in CARGO:
+        found["cargo"] = CARGO
+    return found
+
+
+def rust():
+    """What to do about Cargo before it can build this, if anything. A package may still bring it."""
+    try:
+        said = subprocess.run(["cargo", "--version"], capture_output=True, text=True).stdout
+    except OSError:
+        said = ""
+    if tuple(int(n) for n in re.findall(r"\d+", said)[:2]) >= MINIMUM_RUST:
+        return None
+    return "rustup" if shutil.which("rustup") else "old"
+
+
+def family():
+    """Whose packages this computer takes, if known."""
     try:
         release = Path("/etc/os-release").read_text()
     except OSError:
         release = ""
     like = re.findall(r'^ID(?:_LIKE)?="?([^"\n]*)', release, re.M)
-    family = next((name for name in " ".join(like).split() if name in GET), None)
-    if not family:
+    return next((name for name in " ".join(like).split() if name in GET), None)
+
+
+def advise(lacking):
+    kind = family()
+    if not kind:
         return ", ".join(lacking)
-    return f"{GET[family]} {' '.join(sorted({packages[family] for packages in lacking.values()}))}"
+    return f"{GET[kind]} {' '.join(sorted({packages[kind] for packages in lacking.values()}))}"
+
+
+def needs(building):
+    """Tells omaportal setup what to get here first."""
+    lacking = missing()
+    if building:
+        lacking.update(missing_to_build())
+        if "cargo" not in lacking and rust():
+            print(f"rust={rust()}")
+    if lacking:
+        print(f"{'get' if family() else 'lacks'}={advise(lacking)}")
 
 
 def validate(programs, stage):
@@ -453,7 +525,9 @@ def validate(programs, stage):
         lacking = missing()
         if set(lacking) - {"ssh"}:
             sys.exit(f"This computer lacks some libraries. Get them, then repeat this:\n\n    {advise(lacking)}\n")
-        sys.exit(f"Cannot run {name}: {problem}\nCheck its libraries, or build Omaportal on this computer.")
+        print(f"Cannot run {name}: {problem}\nCheck its libraries, or build Omaportal on this computer.",
+              file=sys.stderr)
+        sys.exit(UNFIT)
 
 
 def main():
@@ -463,6 +537,9 @@ def main():
     modes.add_argument("--stage", metavar="DIRECTORY", help="lay out the files of a system package that goes to /usr")
     modes.add_argument("--uninstall", action="store_true")
     modes.add_argument("--commit", nargs=len(PROGRAMS), metavar="PROGRAM", help=argparse.SUPPRESS)
+    # What omaportal setup and update use.
+    modes.add_argument("--from", dest="folder", help=argparse.SUPPRESS)
+    modes.add_argument("--needs", choices=("run", "build"), help=argparse.SUPPRESS)
     parser.add_argument("--ffmpeg", metavar="PREFIX", help="include this FFmpeg in the package")
     args = parser.parse_args()
     if "" in (args.package, args.stage, args.ffmpeg):
@@ -477,10 +554,14 @@ def main():
     below = args.stage and Path(args.stage).resolve()
     ffmpeg = args.ffmpeg and Path(args.ffmpeg).resolve()
     commit_paths = [Path(p).resolve() for p in args.commit] if args.commit else None
+    folder = args.folder and Path(args.folder).resolve()
     os.chdir(Path(__file__).resolve().parent)
     layout = Layout()
     if args.uninstall:
         uninstall(layout, read_receipt(layout))
+        return
+    if args.needs:
+        needs(args.needs == "build")
         return
     if commit_paths:
         install_files(layout, read_receipt(layout), dict(zip(PROGRAMS, commit_paths)))
@@ -489,15 +570,27 @@ def main():
     if output and not source:
         sys.exit("Packaging requires the source tree.")
     with tempfile.TemporaryDirectory() as tmp:
-        if source:
+        if folder:
+            programs = elsewhere(folder)
+        elif source:
+            lacking = missing_to_build(ffmpeg)
+            if lacking:
+                sys.exit("Building Omaportal takes more than this computer has. Get it, then repeat this:"
+                         f"\n\n    {advise(lacking)}\n")
+            if rust():
+                sys.exit("Building Omaportal takes Rust 1.99 or newer. "
+                         + ("Run rustup update." if rust() == "rustup" else "Get it from https://rustup.rs."))
+            version = subprocess.run(["scripts/alpha-source", "identify"], check=True, stdout=subprocess.PIPE, text=True)
             programs = build(bool(output), ffmpeg)
             programs[SOURCE] = Path(tmp) / SOURCE
             subprocess.run(["scripts/alpha-source", "archive", programs[SOURCE]], check=True)
+            programs[VERSION] = Path(tmp) / VERSION
+            programs[VERSION].write_text(version.stdout)
         else:
             programs = prebuilt()
         if output:
             output.mkdir(parents=True, exist_ok=True)
-            programs.update(mac_apps(output, programs[SOURCE]))
+            programs.update(mac_apps(output, version.stdout))
             if ffmpeg:
                 programs.update(own_ffmpeg(ffmpeg))
             programs[LICENSES] = Path(tmp) / LICENSES
@@ -512,8 +605,8 @@ def main():
             stage(below, programs)
         else:
             install_files(layout, read_receipt(layout), programs,
-                          Path.cwd() if source and Path(".git").exists() else "")
-            print("Installed ~/.local/bin/omaportal. Run omaportal setup to connect a Mac.")
+                          Path.cwd() if source and not folder and Path(".git").exists() else "")
+            print("Installed ~/.local/bin/omaportal. Run omaportal setup to connect another computer.")
             if str(layout.bin_dir) not in os.getenv("PATH", "").split(":"):
                 print("Add ~/.local/bin to your PATH for that.")
             if not shutil.which("ssh"):

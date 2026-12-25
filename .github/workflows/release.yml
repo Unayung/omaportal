@@ -36,6 +36,8 @@ jobs:
           echo "$(brew --prefix python@3.13)/libexec/bin" >> "$GITHUB_PATH"
 
       - name: Build and test
+        env:
+          OMAPORTAL_RELEASES: ${{ github.server_url }}/${{ github.repository }}/releases
         run: |
           scripts/alpha-source export "$RUNNER_TEMP/source"
           cd "$RUNNER_TEMP/source"

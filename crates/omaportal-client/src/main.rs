@@ -1,6 +1,7 @@
 mod clock;
 mod helper;
 mod manager;
+mod setup;
 mod viewer;
 
 use omaportal_proto::{protocol, quic};
@@ -42,7 +43,13 @@ fn main() -> anyhow::Result<()> {
         Some("manager") => return manager::run(),
         Some(viewer::PROMPT) => viewer::ask_password(&args[1..]),
         Some("unlock") => return exec_sibling("omaportal-unlock", &args[1..]),
-        Some("setup" | "update") => return exec_sibling("omaportal-setup", &args),
+        Some("setup" | "update" | "share") => {
+            if let Err(problem) = setup::run(&args) {
+                eprintln!("{problem:#}");
+                std::process::exit(1);
+            }
+            return Ok(());
+        }
         Some("launcher") => return exec_sibling("omaportal-launcher", &args[1..]),
         Some("pick") if args.len() == 1 => return exec_sibling("omaportal-launcher", &["--windows".into()]),
         Some("--machine") if args.get(2).and_then(|a| a.to_str()) == Some("launcher") => {

@@ -35,6 +35,15 @@ crates/omaportal-client/src/manager/mac.rs
 crates/omaportal-client/src/manager/notifications.rs
 crates/omaportal-client/src/manager/resident.rs
 crates/omaportal-client/src/manager/tests.rs
+crates/omaportal-client/src/setup/computer.rs
+crates/omaportal-client/src/setup/here.rs
+crates/omaportal-client/src/setup/keys.rs
+crates/omaportal-client/src/setup/line.rs
+crates/omaportal-client/src/setup/linux.rs
+crates/omaportal-client/src/setup/mac.rs
+crates/omaportal-client/src/setup/mod.rs
+crates/omaportal-client/src/setup/share.rs
+crates/omaportal-client/src/setup/terminal.rs
 crates/omaportal-client/src/viewer/apps.rs
 crates/omaportal-client/src/viewer/audio.rs
 crates/omaportal-client/src/viewer/clipboard.rs
@@ -214,7 +223,6 @@ linux/omaportal-manager.service
 linux/omaportal-notifications
 linux/omaportal-offline-symbolic.svg
 linux/omaportal-saved
-linux/omaportal-setup
 linux/omaportal-symbolic.svg
 linux/omaportal-tray
 linux/omaportal.desktop
@@ -226,8 +234,10 @@ packaging/finish
 packaging/install.sh
 packaging/licenses
 packaging/linux
+packaging/linux-setup
 packaging/mac-setup
 packaging/macos
+packaging/setup-source
 scripts/alpha-source
 scripts/alpha-source.files
 scripts/dev/connect
@@ -260,6 +270,7 @@ tests/saved
 tests/scroll.m
 tests/setup
 tests/setup.m
+tests/setup_fixture.py
 tests/test_alpha_source.py
 tests/test_release.py
 tests/test_release_preflight.py

@@ -11,10 +11,8 @@ trap 'rm -rf "$stage"' EXIT
 export OMAPORTAL_APP_DIR="$stage/apps" OMAPORTAL_SIGN=-
 export CARGO_TARGET_DIR="$stage/target"
 export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$PWD=/src"$'\x1f'"--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
-# A package for Linux only takes an app of the same source along.
-OMAPORTAL_SOURCE=$(linux/omaportal-setup identify)
 packaging/licenses "$stage/THIRD_PARTY_LICENSES.txt"
-export OMAPORTAL_SOURCE OMAPORTAL_LICENSES="$stage/THIRD_PARTY_LICENSES.txt"
+export OMAPORTAL_LICENSES="$stage/THIRD_PARTY_LICENSES.txt"
 ./build.sh
 app="$OMAPORTAL_APP_DIR/Omaportal.app"
 exe="$app/Contents/MacOS/omaportal"
