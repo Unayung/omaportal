@@ -142,7 +142,12 @@ mod tests {
         let (c, d) = UnixStream::pair()?;
         assert!(fd_idle(c.as_raw_fd()));
         drop(d);
-        assert!(!fd_idle(c.as_raw_fd()));
+        // A program that another test starts right now has a copy for a moment.
+        let closed = (0..1000).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            !fd_idle(c.as_raw_fd())
+        });
+        assert!(closed);
         Ok(())
     }
 
