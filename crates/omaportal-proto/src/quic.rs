@@ -719,12 +719,6 @@ async fn run_client_bridge(
     ctrl_send.write_all(&[HELLO]).await?;
     ctrl_send.write_all(&secret).await?;
 
-    // Once the Mac knows who this is.
-    let mut xfer_send = conn.open_uni().await?;
-    let _ = xfer_send.set_priority(-10);
-    let mut pulse_send = conn.open_uni().await?;
-    let _ = pulse_send.set_priority(10);
-
     // Wait for pre-stream handshake lines on the control stream before starting
     // concurrent video/audio/bulk forwarding so PORTAL2 always arrives first, and
     // then what the Mac can do. A Mac without that would be an old one.
@@ -741,6 +735,12 @@ async fn run_client_bridge(
         let _ = unix_write.lock().await.shutdown().await;
         return Ok(());
     }
+
+    // Not any sooner. Whoever refuses may be gone by now, and then this fails.
+    let mut xfer_send = conn.open_uni().await?;
+    let _ = xfer_send.set_priority(-10);
+    let mut pulse_send = conn.open_uni().await?;
+    let _ = pulse_send.set_priority(10);
 
     // Forward ongoing control stream chunks: everything but media and transfers.
     let uw_ctrl = unix_write.clone();
@@ -1408,6 +1408,23 @@ mod tests {
         viewer.set_read_timeout(Some(Duration::from_secs(5)))?;
         viewer.read_to_end(&mut heard)?;
         assert!(heard == words, "{} of {} bytes", heard.len(), words.len());
+        Ok(())
+    }
+
+    #[test]
+    fn a_quick_refusal_arrives() -> Result<()> {
+        // It may be there before anything else is.
+        for _ in 0..15 {
+            let (mut worker, ssh, server) = host()?;
+            worker.write_all(b"FAIL2 locked now\n")?;
+            drop(worker);
+            let mut viewer = quic(ssh)?;
+            let mut said = String::new();
+            viewer.read_to_string(&mut said)?;
+            assert_eq!(said, "FAIL2 locked now\n");
+            drop(viewer);
+            server.join().unwrap()?;
+        }
         Ok(())
     }
 
