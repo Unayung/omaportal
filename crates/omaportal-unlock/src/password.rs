@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
 const PROMPT_TIMEOUT: Duration = Duration::from_secs(240);
-/// The helper's exit code if it can't show a dialog.
-const NO_GTK: i32 = 3;
+/// The exit code of the prompt if it can't show a window.
+const NO_WINDOW: i32 = 3;
 
 /// Reads a 2-byte big-endian length-prefixed password from `reader` into a
 /// zeroizing buffer and validates its length (1..=256) and printable ASCII range.
@@ -67,7 +67,7 @@ impl HyprlandRules {
         if active {
             run_hyprctl(&[
                 "eval",
-                r#"local r={name="omaportal-password",enabled=true,match={class="^omaportal-password$"},float=true,center=true}; if hl.plugin and hl.plugin.hyprbars then r["hyprbars:no_bar"]=true end; hl.window_rule(r)"#,
+                r#"local r={name="omaportal-password",enabled=true,match={class="^omaportal-password$"},float=true,center=true,dim_around=true}; if hl.plugin and hl.plugin.hyprbars then r["hyprbars:no_bar"]=true end; hl.window_rule(r)"#,
             ]);
         }
         Self { active }
@@ -85,20 +85,17 @@ impl Drop for HyprlandRules {
     }
 }
 
-fn helper_path() -> PathBuf {
-    if let Ok(exe) = env::current_exe()
-        && let Some(dir) = exe.parent()
-    {
-        let sibling = dir.join("omaportal-password");
-        if sibling.is_file() {
-            return sibling;
-        }
-    }
-    PathBuf::from("omaportal-password")
+/// The viewer, which can draw a window like all others of Omaportal.
+fn viewer() -> PathBuf {
+    let sibling = env::current_exe().map(|exe| exe.with_file_name("omaportal"));
+    sibling
+        .ok()
+        .filter(|path| path.is_file())
+        .unwrap_or_else(|| "omaportal".into())
 }
 
-/// The dialog of `omaportal-password`, which answers over a private
-/// `UnixStream::pair()`. Dropping it closes the dialog.
+/// Asks for the password in a window of its own, which answers over a private
+/// `UnixStream::pair()`. Dropping it closes the window.
 pub struct Prompt {
     child: Child,
     socket: UnixStream,
@@ -107,7 +104,8 @@ pub struct Prompt {
 
 impl Prompt {
     pub fn open(user: &str, host: &str) -> Result<Self> {
-        Self::run(Command::new(helper_path()).args([user, host]), user, host)
+        let mut prompt = Command::new(viewer());
+        Self::run(prompt.args(["--ask-password", user, host]), user, host)
     }
 
     fn run(helper: &mut Command, user: &str, host: &str) -> Result<Self> {
@@ -121,7 +119,7 @@ impl Prompt {
             .stdin(Stdio::from(OwnedFd::from(theirs)))
             .stdout(Stdio::null())
             .spawn()
-            .context("launching omaportal-password helper")?;
+            .context("Could not start the password prompt")?;
         Ok(Self {
             child,
             socket,
@@ -140,8 +138,8 @@ impl Prompt {
             }
         };
         ensure!(
-            status.and_then(|status| status.code()) != Some(NO_GTK),
-            "Install GTK 3 and PyGObject for the password prompt"
+            status.and_then(|status| status.code()) != Some(NO_WINDOW),
+            "Could not open a window to ask for the password"
         );
         let typed = typed?;
         ensure!(
@@ -205,7 +203,7 @@ mod tests {
             error(r"printf '\000\003abc' >&0; exit 1"),
             "Unlock cancelled"
         );
-        assert!(error("exit 3").contains("GTK 3"));
+        assert!(error("exit 3").contains("window"));
         // It doesn't outlive the attempt.
         let open = ask("exec sleep 100")?;
         let pid = open.child.id();

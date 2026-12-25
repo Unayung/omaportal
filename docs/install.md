@@ -47,7 +47,6 @@ had it. Your settings, Macs and pinned apps stay.
 | --- | --- | --- | --- |
 | Copy and paste | `wl-clipboard` | `wl-clipboard` | `wl-clipboard` |
 | [Tray](tray.md) and [Mac notifications](#mac-notifications-on-linux) | `python3-gi` | `python3-gobject` | `python-gobject` |
-| [Unlocking](#remote-unlock-optional), in addition | `gir1.2-gtk-3.0` | `gtk3` | `gtk3` |
 | A word when files have arrived | `libnotify-bin` | `libnotify` | `libnotify` |
 | The launcher | `mesa-vulkan-drivers` | `mesa-vulkan-drivers` | `vulkan-driver` |
 
@@ -225,9 +224,7 @@ password there and continues once it is unlocked. If the Mac locks while a
 mirror is open, its message has an **Unlock** button. While Screen Sharing is
 off, the message says so, and nothing asks for a password.
 
-The prompt needs `systemd --user` and GTK 3 for Python: `python3-gi` and
-`gir1.2-gtk-3.0` on Debian and Ubuntu, `python3-gobject` and `gtk3` on Fedora,
-`python-gobject` and `gtk3` on Arch.
+Unlocking needs `systemd --user`.
 
 - `omaportal unlock status` tells whether the Mac is locked.
 - `omaportal unlock stop` locks it and removes the virtual display.

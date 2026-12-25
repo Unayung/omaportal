@@ -65,6 +65,7 @@ crates/omaportal-linux/src/viewer/outbound/pacing_tests.rs
 crates/omaportal-linux/src/viewer/outbound/pacing_tests/ssh.rs
 crates/omaportal-linux/src/viewer/overlay.rs
 crates/omaportal-linux/src/viewer/panel.rs
+crates/omaportal-linux/src/viewer/password.rs
 crates/omaportal-linux/src/viewer/picker.rs
 crates/omaportal-linux/src/viewer/selection.rs
 crates/omaportal-linux/src/viewer/shortcuts.rs
@@ -147,7 +148,6 @@ docs/typing.md
 install-linux
 linux/omaportal-manager.service
 linux/omaportal-notifications
-linux/omaportal-password
 linux/omaportal-saved
 linux/omaportal-setup
 linux/omaportal-tray

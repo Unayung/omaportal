@@ -81,7 +81,7 @@ solves this by opening an encrypted control channel to macOS's built-in
 
 ```text
 Linux (omaportal-unlock)                        macOS (screensharingd)
-  ├─ GTK3 password prompt (framed pipe)
+  ├─ Password prompt (framed socket)
   ├─ Independent SSH tunnel (-W 127.0.0.1:5900) ──► RFB 3.889 + Apple SRP-6a
   ├─ Virtual display request (0x1d, 2× HiDPI)  ──► Primary display sized to Linux
   ├─ Shift input probe + one-shot password     ──► Unlocks Mac login session
@@ -99,7 +99,7 @@ Linux (omaportal-unlock)                        macOS (screensharingd)
    returns immediately without prompting.
 2. **Password prompt & parallel tunnel warmup:** When locked, `systemd-run
    --user` starts a transient `omaportal-unlock-<machine-id>.service` unit.
-   While `omaportal-password` (a small GTK 3 dialog) asks for your Mac login
+   While a small window (`omaportal --ask-password`) asks for your Mac login
    password, a background thread opens an independent `-S none` SSH tunnel
    (`-W 127.0.0.1:5900`) and completes the RFB `3.889` greeting so the channel
    is warm the moment you hit Enter. Your password is never written to disk and

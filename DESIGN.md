@@ -50,5 +50,15 @@ needed right now.
   in one sentence. Its first button helps.
 - Text that an input method composes appears where the app would write it.
 
+## Questions
+
+What has to be asked, such as the password of a locked computer, comes in a
+small window in the middle, like the questions of the system itself.
+
+- It has one line to type in and no buttons. Enter goes on, Escape closes it.
+- It says what for, and by whose name. Around it the desktop is dimmed.
+- A password never leaves the program that asks, other than through the socket
+  that it was given. Caps Lock gets a warning. Input methods stay out.
+
 See [Linux integration](crates/omaportal-launcher/LINUX.md) for how the
 launcher and viewers work together.

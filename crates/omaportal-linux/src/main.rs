@@ -62,6 +62,7 @@ fn main() -> anyhow::Result<()> {
         Some("doctor") => return exec_sibling("doctor", &args[1..]),
         Some("manager") => return manager::run(),
         Some(viewer::KEEPER) => return viewer::keep_clipboard(&args[1..]),
+        Some(viewer::PROMPT) => viewer::ask_password(&args[1..]),
         Some("unlock") => return exec_sibling("omaportal-unlock", &args[1..]),
         Some("setup" | "update") => return exec_sibling("omaportal-setup", &args),
         Some("launcher") => return exec_sibling("omaportal-launcher", &args[1..]),

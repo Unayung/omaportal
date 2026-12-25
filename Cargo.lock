@@ -3573,6 +3573,7 @@ dependencies = [
  "wayland-protocols 0.32.13",
  "wayland-protocols-misc",
  "wayland-protocols-wlr",
+ "zeroize",
 ]
 
 [[package]]

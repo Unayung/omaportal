@@ -10,8 +10,7 @@ license=(MPL-2.0 LGPL-2.1-or-later)
 depends=(sdl3 cairo fontconfig freetype2 libxkbcommon wayland libva libdrm python openssh)
 optdepends=(
     'vulkan-driver: the launcher'
-    'python-gobject: the tray, Mac notifications and unlocking'
-    'gtk3: unlocking a Mac'
+    'python-gobject: the tray and Mac notifications'
     'wl-clipboard: copy and paste'
     'libnotify: a word when files have arrived'
     'xdg-terminal-exec: buttons that open a terminal'

@@ -21,6 +21,7 @@ mod options;
 mod outbound;
 mod overlay;
 mod panel;
+mod password;
 mod picker;
 mod selection;
 mod shortcuts;
@@ -42,6 +43,7 @@ use offline::{Choice, Offline};
 use options::{Options, Target};
 use overlay::Action;
 use selection::Selection;
+pub use password::{PROMPT, ask as ask_password};
 pub use selection::{KEEPER, keep as keep_clipboard};
 use std::{
     env,

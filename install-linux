@@ -23,8 +23,7 @@ VIEWER, LAUNCHER, UNLOCK = "omaportal", "omaportal-launcher", "omaportal-unlock"
 ARCH = os.uname().machine
 # The Mac's half is built from the very same source, so it comes along.
 SOURCE = "source.tar.gz"
-SCRIPTS = ("omaportal-tray", "omaportal-notifications", "omaportal-saved", "omaportal-password",
-           "omaportal-setup")
+SCRIPTS = ("omaportal-tray", "omaportal-notifications", "omaportal-saved", "omaportal-setup")
 ICON = Path("icons/hicolor/scalable/apps/omaportal.svg")
 # Earlier versions had these.
 RETIRED = ("omaportal-drop",)

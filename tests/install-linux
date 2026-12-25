@@ -29,7 +29,6 @@ test ! -e "$lib/releases"
 cmp LICENSE "$lib/LICENSE"
 test -x "$lib/omaportal-tray"
 test -x "$lib/omaportal-unlock"
-test -x "$lib/omaportal-password"
 test -x "$lib/omaportal-notifications"
 unit="$XDG_DATA_HOME/systemd/user/omaportal-manager.service"
 cmp linux/omaportal-manager.service "$unit"
@@ -187,7 +186,7 @@ receipt.write_text(json.dumps(data))
 PYTEST
 "$installer" --uninstall
 for path in "$unit" "$lib/.install.json" "$lib/omaportal" "$lib/omaportal-launcher" \
-            "$lib/omaportal-unlock" "$lib/omaportal-password" "$lib/doctor" \
+            "$lib/omaportal-unlock" "$lib/omaportal-saved" "$lib/doctor" \
             "$lib/omaportal-setup" "$lib/source.tar.gz" "$lib/checkout" \
             "$lib/releases" "$lib/omaportal-macos-arm64.tar.gz" "$lib/THIRD_PARTY_LICENSES.txt" \
             "$apps/omaportal-launcher.desktop" "$icon"; do
