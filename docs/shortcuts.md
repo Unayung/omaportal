@@ -32,12 +32,16 @@ what every app can do:
 The shortcuts of the desktop over there do nothing in an app mirror.
 Ctrl+Alt+Delete can't close its windows, for example.
 
-If you sit at a Mac, ⌘ takes the place of Super, and with any other letter it is
-Ctrl for the app. What moves through text and deletes it works as in your other
-apps:
+If you sit at a Mac, ⌘ takes the place of Super. **⌘W** and **⌘Q** close the
+window in front over there, as Super+W does on Omarchy, whether it is a terminal
+or any other app. With other letters, ⌘ is Ctrl for the app: ⌘S saves and ⌘F
+searches. What moves through text and deletes it works as in your other apps:
 
 | You press | What happens |
 | --- | --- |
+| ⌘W or ⌘Q | Closes the window or dialog in front. The app can still ask about unsaved work. In a browser, ⌃W closes just the tab |
+| ⌥⌘Q | Closes only the mirror, and leaves the app open |
+| ⌘H or ⌘M | Hides or minimizes the mirror |
 | ⌥ + ←, → or ⌫ | Goes on by a word, or deletes one |
 | ⌘ + ← or → | Goes to the start or the end of the line |
 | ⌘ + ↑ or ↓ | Goes to the start or the end of the text |
@@ -92,7 +96,8 @@ desktop and sends Super+Return and Ctrl+Alt+T to the app:
 
 Close the launcher first and open the mirror again afterwards. A shortcut for
 the app needs Super, Ctrl or Alt. With `"super+q": "app"`, Super+Q quits the app
-as on a Mac, instead of only closing the mirror.
+as on a Mac, instead of only closing the mirror. If the other computer runs Linux,
+it closes the window there, and so does Super+W with `"super+w": "app"`.
 
 ## What your desktop has to support
 

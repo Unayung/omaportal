@@ -495,7 +495,7 @@ impl Controls {
         }
         self.keyboard.pc = tx.linux() && !cfg!(target_os = "macos");
         if let Some(s) = &mut self.shortcuts {
-            s.linux = tx.linux();
+            s.linux = tx.linux() && system::KEEPS_SHORTCUTS;
         }
         if self.allowed && !self.bench && self.bar.app {
             tx.ask_for_links()?;
@@ -622,7 +622,9 @@ impl Controls {
         } else {
             Stroke::Key
         };
-        let taken = self.shortcuts.as_ref().is_some_and(|s| s.taken(&k, flags));
+        // Super+Q closes the window over there if that computer runs Linux.
+        let taken = self.allowed && tx.linux() && flags == COMMAND
+            || self.shortcuts.as_ref().is_some_and(|s| s.taken(&k, flags));
         let key = k.key;
         if self.bar.app && k.down && k.key == SDLK_Q && flags & COMMAND != 0 && !taken {
             change.action = Some(Disconnect);
@@ -1549,6 +1551,45 @@ mod tests {
         Ok(())
     }
 
+    // Super is only for this desktop if that is one that uses it.
+    fn linux_computers_get_super(
+        d: &Display,
+        tx: &Sender,
+        expect: &mut impl FnMut(&str) -> Result<()>,
+    ) -> Result<()> {
+        tx.able(&crate::protocol::Abilities::parse("9.0.0 linux"));
+        let mut c = Controls::new(true, &Options::default(), false);
+        c.bar.app = true;
+        // This desktop can't share. A Mac always does.
+        c.shortcuts = Some(Shortcuts::new(&Default::default()));
+        let press = |c: &mut Controls, key, held| {
+            let key = SDL_KeyboardEvent {
+                r#type: SDL_EVENT_KEY_DOWN,
+                key,
+                r#mod: held,
+                down: true,
+                ..Default::default()
+            };
+            Ok::<_, anyhow::Error>(c.dispatch(d, tx, Some(SDL_Event { key }))?.action)
+        };
+        let command = SDL_KMOD_LGUI;
+        for (key, code) in [(SDLK_C, 8), (SDLK_S, 1), (SDLK_W, 13), (SDLK_LEFT, 123)] {
+            assert!(press(&mut c, key, command)?.is_none());
+            expect(&format!("I 1 K {code} 1 0 8"))?;
+        }
+        // It closes the window over there. With Option it only closes this one.
+        assert!(press(&mut c, SDLK_Q, command)?.is_none());
+        expect("I 1 K 12 1 0 8")?;
+        let keeps = SDL_KMOD_LGUI | SDL_KMOD_LALT;
+        assert_eq!(press(&mut c, SDLK_Q, keeps)?, Some(Disconnect));
+        // Someone who can only watch can't close anything else.
+        c.allowed = false;
+        assert_eq!(press(&mut c, SDLK_Q, command)?, Some(Disconnect));
+        expect("")?;
+        tx.able(&crate::protocol::Abilities::default());
+        Ok(())
+    }
+
     fn links_open_here(
         d: &mut Display,
         tx: &Sender,
@@ -2002,6 +2043,7 @@ mod tests {
         typing_becomes_keys_or_text(&d, &tx, &mut expect)?;
         menus_are_searched_here(&mut d, &tx, &mut expect)?;
         keys_that_macs_lack(&d, &tx, &mut expect)?;
+        linux_computers_get_super(&d, &tx, &mut expect)?;
         links_open_here(&mut d, &tx, &mut expect)?;
         files_are_dragged_out(&d)?;
         fingers_scroll_the_mac(&d, &tx, &mut expect)?;

@@ -66,7 +66,7 @@ pub struct Shortcuts {
     binds: Option<Vec<Bind>>,
     scroll_delay: Duration,
     lent: Vec<Lent>,
-    /// The app runs on Linux, too, where Super is for the desktop as it is here.
+    /// The app and this desktop both run on Linux, where Super is for the desktop.
     pub linux: bool,
 }
 

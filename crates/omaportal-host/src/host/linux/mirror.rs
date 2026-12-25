@@ -332,6 +332,11 @@ impl Session {
         front.map_or(first, |w| w.address.clone())
     }
 
+    /// The app may ask about unsaved work first.
+    fn close(&self) -> bool {
+        windows::run(&windows::action("window.close", &self.front(), "")).is_ok()
+    }
+
     /// Makes sure that keys get to the stage, and not to whoever sits here.
     fn focus(&self) -> bool {
         let here = || self.focused.load(Ordering::Acquire);
@@ -361,7 +366,11 @@ pub fn post(kind: u8, a: i32, b: i32, c: i32, modifiers: i32) -> bool {
     }
     if b == 0 {
         let key = session.pressed.lock().unwrap().up(a);
-        return hands.post(kind, key, 0, 0, modifiers);
+        return key.is_none_or(|key| hands.post(kind, key, 0, 0, modifiers));
+    }
+    if keys::closes(a, modifiers) && !screens::locked() {
+        // Not another one while it is held.
+        return c != 0 || session.close();
     }
     clipboard::keyed();
     if !session.focus() {

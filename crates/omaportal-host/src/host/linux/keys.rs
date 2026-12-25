@@ -60,6 +60,14 @@ pub fn shortcut(kind: u8, key: i32, modifiers: i32, terminal: impl FnOnce() -> b
     }
 }
 
+/// Whether this closes the window in front, as it does on the desktop of Omarchy. On a
+/// Mac it means about the same. Many apps have no key of their own for that.
+pub fn closes(key: i32, modifiers: i32) -> bool {
+    matches!(key, W | Q) && modifiers == COMMAND
+}
+
+const Q: i32 = 12;
+const W: i32 = 13;
 const U: i32 = 32;
 const BACKSPACE: i32 = 51;
 const HOME: i32 = 115;
@@ -104,8 +112,9 @@ impl Pressed {
         self.0.insert(key, now);
         (now, shortcut(b'K', now, modifiers, terminal))
     }
-    pub fn up(&mut self, key: i32) -> i32 {
-        self.0.remove(&key).unwrap_or(key)
+    /// None if it didn't go down here.
+    pub fn up(&mut self, key: i32) -> Option<i32> {
+        self.0.remove(&key)
     }
 }
 
@@ -248,13 +257,21 @@ mod tests {
         let mut pressed = Pressed::default();
         let app = || false;
         assert_eq!(pressed.down(LEFT, COMMAND, app), (LEFT, CONTROL));
-        assert_eq!(pressed.up(LEFT), LEFT);
+        assert_eq!(pressed.up(LEFT), Some(LEFT));
         MAC.store(true, Ordering::Relaxed);
         assert_eq!(pressed.down(LEFT, COMMAND, app), (HOME, 0));
         assert_eq!(pressed.down(8, COMMAND, app), (8, CONTROL));
         MAC.store(false, Ordering::Relaxed);
-        assert_eq!([LEFT, 8, 0].map(|key| pressed.up(key)), [HOME, 8, 0]);
-        assert_eq!(pressed.up(LEFT), LEFT);
+        assert_eq!([LEFT, 8].map(|key| pressed.up(key)), [HOME, 8].map(Some));
+        assert_eq!(pressed.up(LEFT), None);
+    }
+
+    #[test]
+    fn super_with_two_letters_closes_the_window() {
+        assert!(closes(W, COMMAND) && closes(Q, COMMAND));
+        // A browser closes just the tab.
+        assert!(!closes(W, CONTROL) && !closes(Q, 0));
+        assert!(!closes(Q, COMMAND | SHIFT) && !closes(8, COMMAND));
     }
 
     #[test]
