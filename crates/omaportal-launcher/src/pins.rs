@@ -49,7 +49,7 @@ fn desktop_contents(m: &Machine, multiple: bool) -> Result<String> {
     let exe = desktop_exec(&command())?;
     // Leave windowed mode unset so the viewer reads today's defaults.
     Ok(format!(
-        "[Desktop Entry]\nType=Application\nName=Desktop ({label})\nComment=Mirror the main display of {} with omaportal\nExec={exe} desktop --machine {}\nIcon=computer\nStartupWMClass=omaportal-desktop-{}\nCategories=Network;RemoteAccess;\nKeywords=Mac;Desktop;Screen;Share;Remote;Omaportal;\nX-Omaportal-Desktop={}\n",
+        "[Desktop Entry]\nType=Application\nName=Desktop ({label})\nComment=Mirror the main display of {} with omaportal\nExec={exe} desktop --machine {}\nIcon=omaportal\nStartupWMClass=omaportal-desktop-{}\nCategories=Network;RemoteAccess;\nKeywords=Mac;Desktop;Screen;Share;Remote;Omaportal;\nX-Omaportal-Desktop={}\n",
         m.host,
         m.selector(),
         m.id,

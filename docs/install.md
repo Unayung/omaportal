@@ -311,6 +311,26 @@ app](#build-the-mac-app) on the Mac.
   privacy grants and Remote Login manually. Keep any access still needed for
   other work.
 
+## Coming from Frostlight
+
+Omaportal began as [Frostlight](https://github.com/bgub/frostlight) and has
+other names for everything, so both can be there at the same time. At its first
+start, it takes over the Macs that Frostlight has saved, with their settings.
+
+Install Omaportal and run `omaportal setup` for each Mac. macOS asks for the
+permissions once more, because to it, this is another app. Then remove
+Frostlight:
+
+- On Linux, run `~/.local/lib/frostlight/install-linux --uninstall`, or
+  `sudo pacman -R frostlight-bin` for the Arch package. Apps that you pinned
+  with it need a new pin. The old ones are in `~/.local/share/applications` and
+  begin with `beam-mac-` and `frostlight-`.
+- If **Frostlight Links** is the Mac's default browser, choose another one in
+  **System Settings → Desktop & Dock** first. Then move
+  `~/Applications/frostlight.app` to the Trash and run
+  `tccutil reset All com.bgub.beam` in Terminal, which removes it from the
+  privacy settings.
+
 ## Do it by hand
 
 Everything `omaportal setup` does also works step by step. Use matching,

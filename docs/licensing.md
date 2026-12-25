@@ -2,9 +2,10 @@
 
 ## Omaportal source notice
 
-The following notice applies to Omaportal's original source throughout
-this alpha, including its original native code, Rust packages, scripts,
-tests and documentation. The [LICENSE](../LICENSE) file contains Mozilla's
+Omaportal is based on [Frostlight](https://github.com/bgub/frostlight) by bgub
+and keeps its license. The following notice applies to the original source of
+both throughout this alpha, including its original native code, Rust packages,
+scripts, tests and documentation. The [LICENSE](../LICENSE) file contains Mozilla's
 [unmodified MPL 2.0](https://www.mozilla.org/en-US/MPL/). Third-party works
 retain their own terms and notices. This notice makes no ownership claim
 over dependencies, upstream patches or third-party compatibility code.

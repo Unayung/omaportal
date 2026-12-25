@@ -146,6 +146,7 @@ linux/omaportal-saved
 linux/omaportal-setup
 linux/omaportal-tray
 linux/omaportal.desktop
+linux/omaportal.svg
 packaging/arch/PKGBUILD
 packaging/doctor
 packaging/ffmpeg

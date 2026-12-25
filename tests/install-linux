@@ -41,6 +41,8 @@ grep -F 'manager is not running' "$root/error"
 test ! -e "$XDG_RUNTIME_DIR/omaportal/manager.sock"
 grep -Fx 'viewer diagnostic' "$XDG_RUNTIME_DIR/omaportal.log"
 desktop-file-validate "$apps/omaportal.desktop"
+icon="$XDG_DATA_HOME/icons/hicolor/scalable/apps/omaportal.svg"
+cmp linux/omaportal.svg "$icon"
 
 # Produce a local core archive without touching the current installation.
 cp "$lib/.install.json" "$root/before"
@@ -153,6 +155,7 @@ test "$(readlink "$system/bin/omaportal-launcher")" = ../lib/omaportal/omaportal
 grep -Fx 'ExecStart=/usr/lib/omaportal/omaportal manager serve' "$system/lib/systemd/user/omaportal-manager.service"
 desktop-file-validate "$system"/share/applications/*.desktop
 grep -Fx 'Exec=omaportal launcher' "$system/share/applications/omaportal.desktop"
+cmp linux/omaportal.svg "$system/share/icons/hicolor/scalable/apps/omaportal.svg"
 cmp LICENSE "$system/share/licenses/omaportal/LICENSE"
 test ! -e "$system/lib/omaportal/releases"
 test ! -e "$system/lib/omaportal/install-linux"
@@ -187,7 +190,7 @@ for path in "$unit" "$lib/.install.json" "$lib/omaportal" "$lib/omaportal-launch
             "$lib/omaportal-unlock" "$lib/omaportal-password" "$lib/doctor" \
             "$lib/omaportal-setup" "$lib/source.tar.gz" "$lib/checkout" \
             "$lib/releases" "$lib/omaportal-macos-arm64.tar.gz" "$lib/THIRD_PARTY_LICENSES.txt" \
-            "$apps/omaportal-launcher.desktop"; do
+            "$apps/omaportal-launcher.desktop" "$icon"; do
     test ! -e "$path" && test ! -L "$path" || exit 1
 done
 grep -Fx private "$lib/notes"

@@ -3538,7 +3538,7 @@ dependencies = [
 
 [[package]]
 name = "omaportal-launcher"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -3551,7 +3551,7 @@ dependencies = [
 
 [[package]]
 name = "omaportal-linux"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -3575,7 +3575,7 @@ dependencies = [
 
 [[package]]
 name = "omaportal-mac"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "cc",
@@ -3585,7 +3585,7 @@ dependencies = [
 
 [[package]]
 name = "omaportal-proto"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "quinn",
@@ -3597,7 +3597,7 @@ dependencies = [
 
 [[package]]
 name = "omaportal-session"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "libc",
@@ -3609,7 +3609,7 @@ dependencies = [
 
 [[package]]
 name = "omaportal-unlock"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "aes",
  "anyhow",

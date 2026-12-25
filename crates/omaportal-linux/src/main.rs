@@ -87,6 +87,7 @@ fn report_viewer_error(err: &anyhow::Error) {
 }
 
 fn main() -> anyhow::Result<()> {
+    settings::move_in();
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     match args.first().and_then(|a| a.to_str()) {
         Some("doctor") => return exec_sibling("doctor", &args[1..]),

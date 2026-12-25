@@ -4,7 +4,7 @@ Open a Mac app from your Linux desktop. Its window runs on the Mac and appears a
 
 ## Prompt for your coding agent
 
-Read https://omaportal.bgub.dev/llms.txt and https://omaportal.bgub.dev/guides/install.md, and install Omaportal on my Linux machine and my Mac. Pause and ask me whenever I need to approve macOS Screen Recording, Accessibility, Remote Login, or Screen Sharing, or verify the SSH host key fingerprint. Finish by running omaportal doctor and helping me optionally configure remote unlock.
+Read https://github.com/Unayung/omaportal/blob/main/README.md and https://github.com/Unayung/omaportal/blob/main/docs/install.md, and install Omaportal on my Linux machine and my Mac. Pause and ask me whenever I need to approve macOS Screen Recording, Accessibility, Remote Login, or Screen Sharing, or verify the SSH host key fingerprint. Finish by running omaportal doctor and helping me optionally configure remote unlock.
 
 ## What makes Omaportal different
 

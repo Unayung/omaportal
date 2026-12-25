@@ -8,7 +8,7 @@ export HOME="$root" XDG_RUNTIME_DIR="$root" XDG_CONFIG_HOME="$root/config" XDG_D
 unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET HYPRLAND_INSTANCE_SIGNATURE OMAPORTAL_DEV_DIR DBUS_SESSION_BUS_ADDRESS
 cp install-linux "$root/"
 mkdir "$root/linux" "$root/packaging"
-cp linux/omaportal.desktop linux/omaportal-{tray,notifications,saved,password,setup,manager.service} "$root/linux/"
+cp linux/omaportal.{desktop,svg} linux/omaportal-{tray,notifications,saved,password,setup,manager.service} "$root/linux/"
 cp packaging/doctor "$root/packaging/"
 cd "$root"
 cat > omaportal <<'EOF'

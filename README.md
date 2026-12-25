@@ -1,15 +1,20 @@
 # Omaportal
 
-Open a Mac app from your Linux app menu. Its window runs on the Mac and
-appears alongside your Wayland windows, with its own icon, audio and input.
-You can also pick a specific window or stream the whole desktop.
+Open the apps of your Mac on your Omarchy desktop. Each window runs on the Mac
+and appears alongside your Wayland windows, with its own icon, audio and
+input. You can also pick a specific window or stream the whole desktop.
+
+Omaportal wears the theme of [Omarchy](https://omarchy.org), and works on other
+Wayland desktops, too. It isn't an official part of Omarchy. It began as
+[Frostlight](https://github.com/bgub/frostlight) by bgub, which most of it still
+comes from. [Coming from Frostlight?](docs/install.md#coming-from-frostlight)
 
 **Source alpha.** Start with a Mac you control, awake and signed in, and a
 Linux desktop that can reach it over SSH. Both computers share the Mac's
 real session. Someone at the Mac can see your work, change focus or move the
 pointer. Copy and paste can replace either clipboard.
 
-[Docs](https://omaportal.bgub.dev) · [Install and uninstall](docs/install.md) ·
+[Install and uninstall](docs/install.md) · [Shortcuts](docs/shortcuts.md) ·
 [Compatibility](docs/compatibility.md) · [Security](SECURITY.md)
 
 ## Install

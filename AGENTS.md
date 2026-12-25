@@ -22,6 +22,7 @@ Omaportal streams a macOS desktop or individual macOS windows to Linux (Wayland/
 
 ## Hard invariants
 
+- **Frostlight:** Omaportal began as [Frostlight](https://github.com/bgub/frostlight). `scripts/dev/from-frostlight` gives a checkout of it our names, so that its later changes can be merged.
 - **macOS TCC identity:** Keep `CFBundleIdentifier = io.github.unayung.omaportal` in `crates/omaportal-mac/mac/Info.plist`, `build.sh`, and `crates/omaportal-mac/mac/Catalog.m`, and `/tmp/omaportal-{uid}` in `crates/omaportal-mac/src/host/service.rs`. Changing the bundle ID invalidates users' Screen Recording / Accessibility grants.
 - **Rust ↔ Objective-C bridge:** Every `extern "C"` declaration in `crates/omaportal-mac/src/` must match `crates/omaportal-mac/mac/Bridge.h`. Verified by `./tests/check-bridge`.
 - **Licensing / clean-room:** All public code is MPL-2.0. Never copy third-party or copyleft code into the tree; `scripts/release-preflight` enforces SPDX/manifest hygiene.

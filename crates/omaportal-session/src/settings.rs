@@ -63,6 +63,33 @@ pub fn config() -> PathBuf {
     config_home().join("omaportal/settings.json")
 }
 
+/// Omaportal began as Frostlight. Takes over the computers that it has saved,
+/// once, and leaves its file as it is.
+pub fn move_in() {
+    if env::var_os("HOME").is_none() {
+        return;
+    }
+    if let Err(error) = adopt(&config_home()) {
+        eprintln!("Cannot take over the settings of Frostlight: {error}");
+    }
+}
+
+fn adopt(config: &Path) -> Result<()> {
+    let new = config.join("omaportal/machines.json");
+    if new.exists() {
+        return Ok(());
+    }
+    match fs::read(config.join("frostlight/machines.json")) {
+        Ok(saved) => match atomic_write_new(new.clone(), &saved) {
+            // The launcher and a mirror may start at the same time.
+            Err(_) if new.exists() => Ok(()),
+            result => result,
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.into()),
+    }
+}
+
 /// Who handles a shortcut typed into an app mirror.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -357,6 +384,25 @@ mod tests {
         assert!(!own.smart_shortcuts);
         assert_eq!(own.shortcut_owners["super+j"], ShortcutOwner::Linux);
         assert_eq!(own.shortcut_owners["super+return"], ShortcutOwner::Mac);
+        Ok(())
+    }
+
+    #[test]
+    fn takes_over_what_frostlight_has_saved() -> Result<()> {
+        let config = tempfile::tempdir()?;
+        let (old, new) = ("frostlight/machines.json", "omaportal/machines.json");
+        let read = |name: &str| fs::read_to_string(config.path().join(name)).ok();
+        adopt(config.path())?;
+        assert_eq!(read(new), None);
+        atomic_write(config.path().join(old), b"theirs")?;
+        for _ in 0..2 {
+            adopt(config.path())?;
+            assert_eq!(read(new).as_deref(), Some("theirs"));
+        }
+        atomic_write(config.path().join(new), b"ours")?;
+        adopt(config.path())?;
+        assert_eq!(read(new).as_deref(), Some("ours"));
+        assert_eq!(read(old).as_deref(), Some("theirs"));
         Ok(())
     }
 

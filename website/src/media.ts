@@ -7,8 +7,6 @@ export const DEMO_VIDEO: {
   title: string;
   caption: string;
 } = {
-  youtubeId: "D7_c2Q1395s",
-  poster: "https://i.ytimg.com/vi/D7_c2Q1395s/maxres3.jpg",
   title: "Omaportal — Mac apps on Linux and Wayland",
   caption:
     "Stream the full Mac desktop or individual apps like Messages tiled on Wayland, resize seamlessly, paste from Linux, and drag in screenshots.",

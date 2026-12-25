@@ -642,6 +642,7 @@ fn run_palette(saved: Machines, args: LaunchArgs) -> bool {
 }
 
 fn main() -> anyhow::Result<()> {
+    settings::move_in();
     let mut args = env::args().skip(1).peekable();
     match args.peek().map(String::as_str) {
         Some("--help" | "-h") => {

@@ -25,12 +25,13 @@ ARCH = os.uname().machine
 SOURCE = "source.tar.gz"
 SCRIPTS = ("omaportal-tray", "omaportal-notifications", "omaportal-saved", "omaportal-password",
            "omaportal-setup")
+ICON = Path("icons/hicolor/scalable/apps/omaportal.svg")
 # Earlier versions had these.
 RETIRED = ("omaportal-drop",)
 EXECUTABLES = (VIEWER, LAUNCHER, UNLOCK, "install-linux", *("linux/" + name for name in SCRIPTS),
                "packaging/doctor")
 NOTICES = ("LICENSE", "THIRD_PARTY_NOTICES.md")
-PAYLOAD = (*EXECUTABLES, "linux/omaportal.desktop", "linux/omaportal-manager.service",
+PAYLOAD = (*EXECUTABLES, "linux/omaportal.desktop", "linux/omaportal.svg", "linux/omaportal-manager.service",
            "docs/install.md", "docs/decoder.md", *NOTICES, "ARCH", SOURCE)
 # What a package may have in addition: its own FFmpeg, so that it runs where the
 # distribution has another version, apps for Macs, the licenses of it all, and
@@ -73,12 +74,13 @@ class Layout:
         self.apps = self.data / "applications"
         self.menu = self.apps / "omaportal.desktop"
         self.palette = self.apps / "omaportal-launcher.desktop"
+        self.icon = self.data / ICON
         self.unit = self.data / "systemd/user/omaportal-manager.service"
         # What systemctl enable adds.
         self.wanted = self.config / "systemd/user/graphical-session.target.wants" / self.unit.name
         self.cli = self.bin_dir / "omaportal"
         self.shortcut = self.bin_dir / "omaportal-launcher"
-        self.managed = {self.cli, self.shortcut, self.menu, self.palette, self.unit}
+        self.managed = {self.cli, self.shortcut, self.menu, self.palette, self.icon, self.unit}
         self.retired = {self.lib / name for name in RETIRED}
         self.managed.update(self.lib / name for name in (*COMMANDS, SOURCE, CHECKOUT, *NOTICES, *RETIRED))
 
@@ -233,6 +235,7 @@ def stage(root, programs):
     text = {unit: Path("linux", unit.name).read_text().replace("%h/.local/", "/usr/")}
     text.update(entries(share / "applications/omaportal.desktop",
                         share / "applications/omaportal-launcher.desktop", "omaportal"))
+    text[share / ICON] = Path("linux", ICON.name).read_text(encoding="utf-8")
     for path, content in text.items():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")
@@ -255,6 +258,7 @@ def install_files(layout, owned, programs, checkout=None):
     files = {layout.lib / name: path for name, path in contents(programs).items()}
     files.update(entries(layout.menu, layout.palette, desktop_exec(layout.cli)))
     files[layout.unit] = Path("linux", layout.unit.name).read_text()
+    files[layout.icon] = Path("linux", ICON.name)
     if checkout is not None:
         files[layout.lib / CHECKOUT] = f"{checkout}\n"
     links = {
