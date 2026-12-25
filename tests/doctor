@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Run the real diagnostic against a private fake ssh, with no network or user config. Needs a release build."""
+import json
 import os
 from pathlib import Path
 import re
@@ -25,10 +26,10 @@ exit "$CODE"
     ssh.chmod(0o755)
     args = root / "args"
 
-    def check(expected, host="sam@studio.local", code=0, output="", error="", rc=1, path=ssh.parent):
+    def check(expected, host="sam@studio.local", code=0, output="", error="", rc=1, path=ssh.parent, words=None):
         args.unlink(missing_ok=True)
         result = subprocess.run(
-            [programs / "omaportal", "doctor", host], capture_output=True, text=True, timeout=20,
+            [programs / "omaportal", *(words or ("doctor", host))], capture_output=True, text=True, timeout=20,
             env=dict(HOME=directory, XDG_CACHE_HOME=f"{directory}/cache", PATH=str(path), LANG="C.UTF-8",
                      OUTPUT=output, ERROR=error, CODE=str(code)),
         )
@@ -66,6 +67,17 @@ exit "$CODE"
     check("Nobody is logged in", output="capture=0 input=0 AX=0 system=linux\n")
     check("shown and controlled", "omarchy", output=f"{ok}linux\n", rc=0)
 
+    # Those that are saved. Without a name, it is the default one.
+    mac_os = os.uname().sysname == "Darwin"
+    saved = root / ("Library/Application Support" if mac_os else ".config") / "omaportal/machines.json"
+    saved.parent.mkdir(parents=True, exist_ok=True)
+    saved.write_text(json.dumps(dict(default="1" * 16, machines=[
+        dict(id="1" * 16, host="attic"), dict(id="2" * 16, host="sam@cellar")])))
+    for host, words in (("attic", ["doctor"]), ("sam@cellar", ["doctor", "--machine", "sam@cellar"]),
+                        ("sam@cellar", ["--machine", "sam@cellar", "doctor"])):
+        check("shown and controlled", host, output=f"{ok}mac\n", rc=0, words=words)
+    check("Usage", words=["doctor", "--machine", "attic", "sam@cellar"], rc=2)
+
     # Whatever shell gets that line, it finds what is installed there.
     def found(*places):
         home = Path(tempfile.mkdtemp(dir=root))
@@ -85,7 +97,7 @@ exit "$CODE"
     assert found(linux) == (3, "omaportal-host --bridge window 5 7 60\n")
 
     # Mirrors failed to use UDP once, then twice in a row. Afterwards they try again.
-    caches = root / ("Library/Caches" if os.uname().sysname == "Darwin" else "cache")
+    caches = root / ("Library/Caches" if mac_os else "cache")
     note = caches / "omaportal/no-udp/studio"
     note.parent.mkdir(parents=True, exist_ok=True)
     note.write_text("x")

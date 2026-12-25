@@ -3,21 +3,30 @@ use crate::viewer;
 use anyhow::{Context, Result, bail, ensure};
 use omaportal_session::{
     connection::destination,
-    settings::Machine,
+    settings::{Machine, Machines, machine_args},
     trouble::{Kind, Trouble},
 };
 use std::{collections::HashMap, ffi::OsString};
 
-const USAGE: &str = "Usage: omaportal doctor SSH_ALIAS_OR_USER@HOST";
+const USAGE: &str = "Usage: omaportal doctor [SSH_ALIAS_OR_USER@HOST | --machine HOST]";
 
 pub fn run(args: &[OsString]) -> Result<()> {
-    let args: Vec<_> = args.iter().map(|arg| arg.to_str()).collect();
-    let host = match args[..] {
-        [Some("--help" | "-h")] => {
-            println!("{USAGE}\nChecks this computer and the way to another one. Changes nothing.");
+    let args = args.iter().map(|arg| arg.to_string_lossy().into_owned());
+    let (selector, args) = machine_args(args)?;
+    let args: Vec<_> = args.iter().map(String::as_str).collect();
+    let machine = match args[..] {
+        ["--help" | "-h"] => {
+            println!(
+                "{USAGE}\nChecks this computer and the way to another one, which is your default \
+                 computer unless you name one. Changes nothing."
+            );
             return Ok(());
         }
-        [Some(host)] if destination(host) => host,
+        [host] if selector.is_none() && destination(host) => Machine {
+            host: host.into(),
+            ..Machine::default()
+        },
+        [] => Machines::load()?.resolve(selector.as_deref())?.clone(),
         _ => {
             eprintln!("{USAGE}");
             std::process::exit(2);
@@ -25,11 +34,8 @@ pub fn run(args: &[OsString]) -> Result<()> {
     };
     let here = viewer::run(vec!["--test".into()]);
     here.context("This computer can't show any video. See docs/decoder.md")?;
+    let host = &machine.host;
     println!("Connecting to {host} by SSH…");
-    let machine = Machine {
-        host: host.into(),
-        ..Machine::default()
-    };
     let answer = machine.ask("status")?;
     let answer = String::from_utf8_lossy(&answer);
     let Some(status) = read(&answer) else {

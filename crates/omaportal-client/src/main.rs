@@ -25,7 +25,7 @@ Take care of your computers:
   setup          connect another computer, step by step
   update         bring all of them to the same version
   share          let others open the windows of this computer
-  doctor HOST    find out why a connection doesn't work
+  doctor         find out why a connection doesn't work
   unlock ensure  unlock a Mac. unlock stop locks it again
   manager        keep the connections ready in the background
 
@@ -75,7 +75,11 @@ fn report_viewer_error(err: &anyhow::Error) {
 
 fn main() -> anyhow::Result<()> {
     settings::move_in();
-    let args = viewer::arguments();
+    let mut args = viewer::arguments();
+    // The computer may come before any command.
+    if args.len() > 2 && args[0] == "--machine" {
+        args[..3].rotate_left(2);
+    }
     match args.first().and_then(|a| a.to_str()) {
         Some("manager") => return manager::run(),
         Some(viewer::PROMPT) => viewer::ask_password(&args[1..]),
@@ -93,16 +97,6 @@ fn main() -> anyhow::Result<()> {
         }
         Some("launcher") => return exec_sibling("omaportal-launcher", &args[1..]),
         Some("pick") if args.len() == 1 => return exec_sibling("omaportal-launcher", &["--windows".into()]),
-        Some("--machine") if args.get(2).and_then(|a| a.to_str()) == Some("launcher") => {
-            let mut forwarded = vec!["--machine".into(), args[1].clone()];
-            forwarded.extend_from_slice(&args[3..]);
-            return exec_sibling("omaportal-launcher", &forwarded);
-        }
-        Some("--machine") if args.get(2).and_then(|a| a.to_str()) == Some("unlock") => {
-            let mut forwarded = vec!["--machine".into(), args[1].clone()];
-            forwarded.extend_from_slice(&args[3..]);
-            return exec_sibling("omaportal-unlock", &forwarded);
-        }
         _ if args.iter().any(|a| a == "-h" || a == "--help") => {
             println!("{USAGE}");
             return Ok(());
