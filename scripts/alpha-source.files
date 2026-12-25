@@ -110,7 +110,9 @@ crates/omaportal-proto/src/protocol/wire.rs
 crates/omaportal-proto/src/quic.rs
 crates/omaportal-session/Cargo.toml
 crates/omaportal-session/src/connection.rs
+crates/omaportal-session/src/hyprland.rs
 crates/omaportal-session/src/lib.rs
+crates/omaportal-session/src/look.rs
 crates/omaportal-session/src/manager/client.rs
 crates/omaportal-session/src/settings.rs
 crates/omaportal-session/src/trouble.rs

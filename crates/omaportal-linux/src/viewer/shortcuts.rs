@@ -14,15 +14,11 @@ use super::{
 };
 use crate::protocol::{COMMAND, CONTROL, OPTION, SHIFT};
 use crate::settings::{Settings, ShortcutOwner};
+use omaportal_session::hyprland;
 use sdl3_sys::everything::*;
 use std::{
     collections::BTreeMap,
-    io::{Read, Write},
-    os::{
-        fd::{AsFd, OwnedFd},
-        unix::net::UnixStream,
-    },
-    path::PathBuf,
+    os::fd::{AsFd, OwnedFd},
     time::{Duration, Instant},
 };
 use wayland_client::{
@@ -170,8 +166,8 @@ impl Shortcuts {
     }
     /// Pick up shortcuts changed while another window had focus.
     pub fn refresh(&mut self) {
-        self.binds = hyprland("j/binds").map(|list| parse_binds(&list));
-        let delay = hyprland("j/getoption binds:scroll_event_delay");
+        self.binds = hyprland::ask("j/binds").map(|list| parse_binds(&list));
+        let delay = hyprland::option("binds:scroll_event_delay");
         let delay = delay.and_then(|o| o["int"].as_u64()).unwrap_or(300);
         self.scroll_delay = Duration::from_millis(delay);
     }
@@ -328,20 +324,6 @@ fn chord(text: &str) -> Option<(Trigger, i32)> {
     Some((key?, held))
 }
 
-fn hyprland(request: &str) -> Option<serde_json::Value> {
-    let socket = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?)
-        .join("hypr")
-        .join(std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE")?)
-        .join(".socket.sock");
-    let mut socket = UnixStream::connect(socket).ok()?;
-    let patience = Some(Duration::from_millis(500));
-    socket.set_read_timeout(patience).ok()?;
-    socket.set_write_timeout(patience).ok()?;
-    socket.write_all(request.as_bytes()).ok()?;
-    let mut reply = vec![];
-    socket.read_to_end(&mut reply).ok()?;
-    serde_json::from_slice(&reply).ok()
-}
 fn parse_binds(list: &serde_json::Value) -> Vec<Bind> {
     let parse = |bind: &serde_json::Value| {
         let text = |field: &str| bind[field].as_str().unwrap_or_default();
