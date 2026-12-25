@@ -43,8 +43,8 @@ connection. To repeat it after installation, run
 "$HOME/.local/lib/omaportal/omaportal" --test
 ```
 
-Success prints `Logical key mapping OK` after checking the keys and decoding
-a synthetic BT.709 frame in software. The viewer needs a picture immediately
+Success prints `This computer can show video.` after checking the keys and
+decoding a synthetic BT.709 frame in software. The viewer needs a picture immediately
 from the first packet so it can acknowledge that frame. On Fedora 44 we saw
 OpenH264 buffer the first frame and lose color metadata. A build offering
 only `libopenh264` cannot pass this check. Forcing software decoding with

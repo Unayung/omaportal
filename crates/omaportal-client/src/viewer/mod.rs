@@ -123,7 +123,7 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
     if args == ["--test"] {
         ensure!(keys::verify(), "Logical key mapping failed");
         video::verify()?;
-        println!("Logical key mapping OK");
+        println!("This computer can show video.");
         return Ok(());
     }
     let args = args.into_iter().map(OsString::into_string);

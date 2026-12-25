@@ -33,7 +33,7 @@ class Connections(unittest.TestCase):
     def test_decoder_probe_without_session(self):
         result = subprocess.run([self.lab.exe, "--test"], env={}, capture_output=True,
                                 check=True, timeout=5)
-        self.assertIn(b"Logical key mapping OK", result.stdout)
+        self.assertIn(b"This computer can show video.", result.stdout)
         self.assertFalse(self.lab.events("ssh"))
 
     def test_existing_runtime_and_single_owner(self):

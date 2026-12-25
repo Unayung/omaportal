@@ -37,7 +37,7 @@ exit "$CODE"
         if path != ssh.parent or rc == 2 or host == "--help":
             assert not args.exists()
             return
-        assert "Logical key mapping OK" in combined
+        assert "This computer can show video." in combined
         argv = args.read_text().splitlines()
         assert argv[-3:] == ["--", host, bridge + " status"]
         assert argv[:2] == ["-S", "none"]
