@@ -1,14 +1,12 @@
 // Files that are dragged out of a Mac app. They land in the Downloads folder,
 // and whatever they are dropped on gets them from there.
-use super::clipboard;
+use super::{clipboard, system};
 use anyhow::{Context, Result};
 use std::{
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
     sync::{Condvar, Mutex},
-    thread,
     time::Duration,
 };
 use url::Url;
@@ -45,7 +43,7 @@ impl Delivery {
         change(&mut p);
         match (&p.files, p.over) {
             _ if settled => {}
-            (Some(files), Some(true)) if !files.is_empty() => tell(files),
+            (Some(files), Some(true)) if !files.is_empty() => system::show_saved(files),
             (Some(files), Some(false)) => {
                 for file in files {
                     let _ = fs::remove_file(file);
@@ -80,13 +78,7 @@ pub fn save(packet: &[u8]) -> Result<Vec<PathBuf>> {
 }
 fn folder() -> Result<PathBuf> {
     let home = PathBuf::from(std::env::var_os("HOME").context("No home directory")?);
-    let named = Command::new("xdg-user-dir")
-        .arg("DOWNLOAD")
-        .stderr(Stdio::null())
-        .output()
-        .ok()
-        .and_then(|said| String::from_utf8(said.stdout).ok())
-        .map(|path| PathBuf::from(path.trim_end_matches('\n')))
+    let named = system::downloads()
         // It names the home directory if there is no such folder.
         .filter(|path| path.is_absolute() && *path != home);
     Ok(named.unwrap_or_else(|| home.join("Downloads")))
@@ -125,22 +117,6 @@ fn create(folder: &Path, name: &str) -> io::Result<(PathBuf, fs::File)> {
         }
     }
 }
-// The notification may outlive this window.
-fn tell(files: &[PathBuf]) {
-    let helper = std::env::current_exe().map(|exe| exe.with_file_name("omaportal-saved"));
-    match helper.and_then(|helper| {
-        Command::new(helper)
-            .args(files)
-            .stdin(Stdio::null())
-            .spawn()
-    }) {
-        Ok(mut child) => {
-            thread::spawn(move || child.wait());
-        }
-        Err(e) => eprintln!("Saved {files:?}, but could not say so: {e}"),
-    }
-}
-
 #[test]
 fn downloads_replace_nothing() -> Result<()> {
     let root = tempfile::tempdir()?;
@@ -169,6 +145,7 @@ fn downloads_replace_nothing() -> Result<()> {
 }
 #[test]
 fn a_drop_waits_for_its_files() -> Result<()> {
+    use std::thread;
     let root = tempfile::tempdir()?;
     let file = root.path().join("a b.pdf");
     fs::write(&file, "x")?;

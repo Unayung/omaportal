@@ -14,6 +14,6 @@ fn main() {
         let lib = config.probe(package).unwrap_or_else(|e| panic!("{e}"));
         cc.includes(lib.include_paths);
     }
-    cc.files(["native/codec.c", "native/gpu.c"])
-        .compile("omaportal_codec");
+    cc.files(["native/linux/codec.c", "native/linux/gpu.c", "native/icon.c"])
+        .compile("omaportal_native");
 }

@@ -119,8 +119,8 @@ workflow only makes a draft.
    Reject [nonfree builds](https://ffmpeg.org/doxygen/trunk/md_LICENSE.html).
    Review the patents on H.264 and HEVC in the distribution jurisdictions
    separately. See [FFmpeg's legal guidance](https://ffmpeg.org/legal.html).
-3. **Audio.** The Mac links `libopus.a` directly. Linux `opus 0.4.0`
-   enables the bundled static codec in `opusic-sys 0.7.9`. Its package
+3. **Audio.** The Mac links `libopus.a` directly. Linux uses the bundled
+   static codec in `opusic-sys 0.7.9`. Its package
    includes a CMake patch. Check the actual bundled tree and options.
    The reviewed Mac and bundled Linux copies match
    [Opus 1.6.1](https://ftp.osuosl.org/pub/xiph/releases/opus/opus-1.6.1.tar.gz)

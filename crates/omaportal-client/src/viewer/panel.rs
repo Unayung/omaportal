@@ -4,9 +4,9 @@ use super::{
     display::{Sdl, clear, error, on_desktop, renderer, upload_surface},
     keys::Rect,
     style,
+    system::canvas::Image,
 };
 use anyhow::{Result, ensure};
-use cairo::ImageSurface;
 use sdl3_sys::everything::*;
 use std::{
     ffi::{CStr, CString},
@@ -18,7 +18,7 @@ pub trait Contents {
     type Answer;
     /// In the units that it is drawn in.
     fn size(&self) -> (f64, f64);
-    fn paint(&self) -> Result<ImageSurface>;
+    fn paint(&self) -> Result<Image>;
     /// Where typing goes on.
     fn caret(&self) -> Rect;
     /// Returns the answer, or whether it looks different now. The place is that

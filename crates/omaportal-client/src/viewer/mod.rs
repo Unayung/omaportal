@@ -1,15 +1,11 @@
 use crate::clock::Tick;
 mod apps;
 mod audio;
-mod awake;
 mod clipboard;
-mod codec;
 mod controls;
 mod display;
 mod downloads;
-mod drag;
 mod errands;
-mod fonts;
 mod front;
 mod geometry;
 mod keys;
@@ -18,17 +14,20 @@ mod menu;
 mod metrics;
 mod offline;
 mod options;
+mod opus;
 mod outbound;
 mod overlay;
 mod panel;
 mod password;
 mod picker;
-mod selection;
+mod scroll;
 mod shortcuts;
 mod stream;
 mod style;
-mod touchpad;
+#[cfg_attr(target_os = "linux", path = "linux/mod.rs")]
+mod system;
 mod typing;
+mod video;
 
 use crate::helper::{Said, reap_within};
 use crate::protocol::{Command, Size};
@@ -42,9 +41,7 @@ use errands::{ARRIVALS, PASTES};
 use offline::{Choice, Offline};
 use options::{Options, Target};
 use overlay::Action;
-use selection::Selection;
 pub use password::{PROMPT, ask as ask_password};
-pub use selection::{KEEPER, keep as keep_clipboard};
 use std::{
     env,
     io::{self, BufReader},
@@ -59,6 +56,8 @@ use std::{
     time::{Duration, Instant},
 };
 use stream::{Reported, Sender, Stream};
+use system::selection::Selection;
+pub use system::{chore, tell};
 
 /// Opening a window takes long enough by itself. Only a slower Mac needs one
 /// that says so.
@@ -121,7 +120,7 @@ impl Line {
 pub fn run() -> Result<()> {
     if env::args().skip(1).eq(["--test"]) {
         ensure!(keys::verify(), "Logical key mapping failed");
-        codec::verify()?;
+        video::verify()?;
         println!("Logical key mapping OK");
         return Ok(());
     }
@@ -516,11 +515,11 @@ fn view(
         eprintln!("View only. Enable Accessibility for omaportal.")
     }
     let transfers = o.transfers(allowed);
-    if transfers && clipboard.0.is_none() && display::on_wayland() {
+    if transfers && clipboard.0.is_none() {
         clipboard.0 = Selection::open(&o.machine.id);
     }
     let tx = Sender::start(&socket, transfers, clipboard.0.clone())?;
-    let stream = Stream::new(codec::wanted(settings.sharp));
+    let stream = Stream::new(system::codec::wanted(settings.sharp));
     let mut frames = Frames::default();
     // The first picture is on its way. Have it ready by the time there is a
     // window to show it.

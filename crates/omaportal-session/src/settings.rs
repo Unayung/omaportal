@@ -59,6 +59,12 @@ pub fn config_home() -> PathBuf {
     xdg_home("XDG_CONFIG_HOME", ".config")
 }
 
+/// Where sockets are, and whatever else ends with the session.
+pub fn runtime() -> Option<PathBuf> {
+    let runtime = env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+    runtime.filter(|path| path.is_absolute())
+}
+
 pub fn config() -> PathBuf {
     config_home().join("omaportal/settings.json")
 }

@@ -3,12 +3,12 @@ use crate::settings::{Machine, Machines};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
-    env,
+    env, fs,
     io::{self, Read, Write},
     os::{
         fd::{AsRawFd, FromRawFd},
         unix::{
-            fs::{FileTypeExt, MetadataExt},
+            fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt},
             net::UnixStream,
         },
     },
@@ -43,12 +43,35 @@ pub fn private_dir(path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Makes it if there is none.
+pub fn setup_dir(dir: &Path) -> Result<()> {
+    if let Err(e) = fs::DirBuilder::new().mode(0o700).create(dir)
+        && e.kind() != io::ErrorKind::AlreadyExists
+    {
+        return Err(e.into());
+    }
+    // Older metric writers created this directory with the default umask.
+    // Tighten only an owned, non-writable-by-others directory, by fd.
+    let fd = fs::File::options()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(dir)?;
+    let m = fd.metadata()?;
+    ensure!(
+        m.uid() == unsafe { libc::geteuid() } && m.mode() & 0o022 == 0,
+        "Unsafe manager directory"
+    );
+    if m.mode() & 0o077 != 0 {
+        fd.set_permissions(fs::Permissions::from_mode(0o700))?;
+    }
+    private_dir(dir)
+}
+
 pub fn directory() -> Result<PathBuf> {
-    let root = PathBuf::from(env::var_os("XDG_RUNTIME_DIR").context("Missing XDG_RUNTIME_DIR")?);
+    let root = crate::settings::runtime().context("Missing XDG_RUNTIME_DIR")?;
     // ssh expands tokens in ControlPath even when specified with -S.
     ensure!(
-        root.is_absolute()
-            && root.canonicalize()? == root
+        root.canonicalize()? == root
             && !root
                 .to_str()
                 .context("Invalid runtime directory")?
@@ -260,4 +283,21 @@ pub fn lost(m: &Machine) {
     {
         let _ = socket.write(&line);
     }
+}
+
+#[test]
+fn upgrade_owned_runtime_directory_only() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("omaportal");
+    fs::create_dir(&dir)?;
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755))?;
+    let link = root.path().join("link");
+    std::os::unix::fs::symlink(&dir, &link)?;
+    assert!(setup_dir(&link).is_err());
+    assert_eq!(dir.metadata()?.mode() & 0o777, 0o755);
+    setup_dir(&dir)?;
+    assert_eq!(dir.metadata()?.mode() & 0o777, 0o700);
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o777))?;
+    assert!(setup_dir(&dir).is_err());
+    Ok(())
 }

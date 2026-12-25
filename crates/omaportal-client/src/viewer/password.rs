@@ -4,10 +4,10 @@ use super::{
     keys::Rect,
     panel::{self, Contents},
     style::Pen,
+    system::{self, canvas::Image},
     typing::string,
 };
 use anyhow::{Context, Result};
-use cairo::ImageSurface;
 use omaportal_session::{look::Color, trouble};
 use sdl3_sys::everything::*;
 use std::{
@@ -78,7 +78,7 @@ impl Contents for Prompt {
     fn size(&self) -> (f64, f64) {
         (WIDTH, HEIGHT)
     }
-    fn paint(&self) -> Result<ImageSurface> {
+    fn paint(&self) -> Result<Image> {
         let (surface, pen) = Pen::new(WIDTH, HEIGHT)?;
         let (c, look) = (&pen.c, pen.look());
         let text = look.popup.text;
@@ -174,8 +174,7 @@ impl Contents for Prompt {
 /// `--ask-password USER HOST`. The answer is two bytes with its length and then
 /// the password. Never returns.
 pub fn ask(args: &[OsString]) -> ! {
-    // SAFETY: Only affects who may look into this process, which is nobody.
-    unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0) };
+    system::keep_secrets();
     let args: Vec<_> = args.iter().filter_map(|arg| arg.to_str()).collect();
     let [user, host] = args[..] else {
         eprintln!("usage: omaportal {PROMPT} USER HOST");

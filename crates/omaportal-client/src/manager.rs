@@ -6,7 +6,7 @@ mod tests;
 
 use crate::{
     clock::boottime as now,
-    connection::client::{self, Request},
+    connection::client::{self, Request, setup_dir},
     settings::{self, Machine, Machines},
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -19,7 +19,7 @@ use std::{
     os::{
         fd::{AsRawFd, FromRawFd, OwnedFd},
         unix::{
-            fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
+            fs::OpenOptionsExt,
             net::{UnixListener, UnixStream},
             process::CommandExt,
         },
@@ -346,29 +346,6 @@ fn tray() -> Option<Listener> {
     }
     let program = env::current_exe().ok()?.with_file_name("omaportal-tray");
     Listener::start(Command::new(program).stderr(Stdio::null())).ok()
-}
-
-pub(crate) fn setup_dir(dir: &Path) -> Result<()> {
-    if let Err(e) = fs::DirBuilder::new().mode(0o700).create(dir)
-        && e.kind() != io::ErrorKind::AlreadyExists
-    {
-        return Err(e.into());
-    }
-    // Older metric writers created this directory with the default umask.
-    // Tighten only an owned, non-writable-by-others directory, by fd.
-    let fd = fs::File::options()
-        .read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
-        .open(dir)?;
-    let m = fd.metadata()?;
-    ensure!(
-        m.uid() == unsafe { libc::geteuid() } && m.mode() & 0o022 == 0,
-        "Unsafe manager directory"
-    );
-    if m.mode() & 0o077 != 0 {
-        fd.set_permissions(fs::Permissions::from_mode(0o700))?;
-    }
-    client::private_dir(dir)
 }
 
 fn serve() -> Result<()> {

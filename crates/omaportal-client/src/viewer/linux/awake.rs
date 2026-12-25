@@ -2,7 +2,8 @@
 //
 // SDL can do that too. But on a desktop without a screensaver service on
 // D-Bus, SDL 3.4 never lets go again.
-use super::display::{Display, on_wayland, wayland};
+use super::{on_wayland, wayland};
+use crate::viewer::display::Display;
 use sdl3_sys::everything::*;
 use wayland_client::{
     Connection, Dispatch, EventQueue, QueueHandle, delegate_noop,
@@ -59,7 +60,7 @@ impl Drop for Awake {
 
 impl Display {
     pub fn keep_awake(&self, on: bool) {
-        let mut awake = self.awake.borrow_mut();
+        let mut awake = self.extras.awake.borrow_mut();
         if !on {
             *awake = None;
         } else if awake.is_none() && on_wayland() {

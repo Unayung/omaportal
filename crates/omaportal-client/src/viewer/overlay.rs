@@ -1,13 +1,12 @@
 use super::{
-    fonts::key_signs,
     keys::{self, Keyboard, Rect},
     menu::VISIBLE,
     style::{Pen, inside, scale},
+    system::canvas::{Image, key_signs},
     typing::Draft,
 };
 use crate::protocol::Size;
 use anyhow::Result;
-use cairo::ImageSurface;
 use omaportal_session::look::{Color, Control};
 use std::f64::consts::{FRAC_PI_2 as HALF, PI};
 
@@ -105,7 +104,7 @@ impl Banner {
     }
 }
 
-pub fn banner(banner: Banner) -> Result<ImageSurface> {
+pub fn banner(banner: Banner) -> Result<Image> {
     let (w, h) = banner.size();
     let (surface, pen) = Pen::new(w, h)?;
     let look = pen.look();
@@ -310,7 +309,7 @@ impl DraftStyle {
         )
     }
 }
-pub fn draft(style: DraftStyle) -> Result<ImageSurface> {
+pub fn draft(style: DraftStyle) -> Result<Image> {
     let (shown, height) = style.shown();
     let (shown, height) = (f64::from(shown), f64::from(height));
     // As large as the text of the app, whatever the size of ours is.
@@ -433,7 +432,7 @@ impl Card {
     }
 }
 
-pub fn card(card: Card) -> Result<ImageSurface> {
+pub fn card(card: Card) -> Result<Image> {
     let plan = card.plan()?;
     let (surface, pen) = Pen::new(CARD_W, plan.height)?;
     let look = pen.look();
@@ -670,7 +669,7 @@ impl List {
 }
 
 /// Over the picture of an app.
-pub fn list(list: List) -> Result<ImageSurface> {
+pub fn list(list: List) -> Result<Image> {
     let (surface, pen) = Pen::new(LIST_W, LIST_H)?;
     let shown = Rect(0., 0., LIST_W, list_height(list.rows.len()));
     pen.panel(shown, &pen.look().menu)?;
@@ -678,7 +677,7 @@ pub fn list(list: List) -> Result<ImageSurface> {
     Ok(surface)
 }
 /// In a window of its own, which the desktop has given a border.
-pub fn full_list(list: &List, height: f64) -> Result<ImageSurface> {
+pub fn full_list(list: &List, height: f64) -> Result<Image> {
     let (surface, pen) = Pen::new(LIST_W, height)?;
     pen.ink(Color {
         alpha: 1.,
@@ -741,7 +740,7 @@ pub fn notice_bounds(notice: &str, size: Size) -> Rect {
         10. * scale
     })
 }
-pub fn notice(notice: &'static str) -> Result<ImageSurface> {
+pub fn notice(notice: &'static str) -> Result<Image> {
     let width = notice_width(notice);
     let (surface, pen) = Pen::new(width, NOTICE_H)?;
     let popup = &pen.look().popup;
@@ -755,7 +754,7 @@ pub fn notice(notice: &'static str) -> Result<ImageSurface> {
     Ok(surface)
 }
 
-pub fn keyboard(k: Keyboard) -> Result<ImageSurface> {
+pub fn keyboard(k: Keyboard) -> Result<Image> {
     let (surface, pen) = Pen::new(keys::WIDTH, keys::HEIGHT)?;
     let look = pen.look();
     let text = look.popup.text;
@@ -813,7 +812,7 @@ pub fn keyboard(k: Keyboard) -> Result<ImageSurface> {
     Ok(surface)
 }
 
-pub fn toolbar(bar: Bar) -> Result<ImageSurface> {
+pub fn toolbar(bar: Bar) -> Result<Image> {
     let (surface, pen) = Pen::new(WIDTH, HEIGHT)?;
     let (c, look) = (&pen.c, pen.look());
     if !bar.expanded {
@@ -968,7 +967,7 @@ fn icon(pen: &Pen, bar: Bar, action: Action) -> Result<()> {
 
 /// What hangs on the pointer while files are dragged out of the window. Pale
 /// until they are here.
-pub fn dragged(label: &str, ready: bool) -> Result<ImageSurface> {
+pub fn dragged(label: &str, ready: bool) -> Result<Image> {
     // Beside the pointer, not under it.
     const LEFT: f64 = 16.;
     const TOP: f64 = 12.;

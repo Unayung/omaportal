@@ -1,8 +1,8 @@
 use super::{
-    clipboard,
+    clipboard::{self, Newest},
     downloads::{self, Delivery},
     errands::ARRIVALS,
-    selection::{Newest, Selection},
+    system::{self, selection::Selection},
 };
 use crate::protocol::{
     Abilities, COMMAND, CONCEALED, Command, IMAGE, MAX_TRANSFER, TEXT, Typed,
@@ -174,7 +174,7 @@ impl Transfers {
                 let marks = paths.is_none() && s.takes_offers.load(Ordering::Relaxed);
                 let secret = || {
                     let newest = newest().1;
-                    marks && matches!(newest, Newest::Linux { concealed, .. } if concealed)
+                    marks && matches!(newest, Newest::Here { concealed, .. } if concealed)
                 };
                 let mut concealed = secret();
                 let mut bytes = prepare_fn(paths)?;
@@ -270,7 +270,7 @@ impl Transfers {
             || self
                 .selection
                 .as_ref()
-                .is_some_and(|s| matches!(s.newest().1, Newest::Mac | Newest::Nowhere))
+                .is_some_and(|s| matches!(s.newest().1, Newest::There | Newest::Nowhere))
     }
 }
 fn stalled() -> anyhow::Error {
@@ -297,7 +297,7 @@ impl Sender {
     ) -> Result<Self> {
         Self::with_prepare(socket, transfers, selection, |paths| match paths {
             Some(files) => clipboard::files(&files),
-            None => clipboard::local(),
+            None => system::clipboard::local(),
         })
     }
     fn with_prepare(
@@ -475,7 +475,7 @@ impl Sender {
             // First, so that whatever is copied there meanwhile wins.
             && let heard = t.heard.load(Ordering::Acquire)
             && let Some((change, newest)) = t.selection.as_ref().map(|s| s.newest())
-            && let Newest::Linux { kind, concealed } = newest
+            && let Newest::Here { kind, concealed } = newest
             && let Some(kind @ (b'T' | b'I')) = kind
         {
             let kind = if kind == b'T' { TEXT } else { IMAGE };
@@ -973,7 +973,7 @@ mod tests {
             Ok(())
         }
     }
-    const LINUX_TEXT: Newest = Newest::Linux {
+    const LINUX_TEXT: Newest = Newest::Here {
         kind: Some(b'T'),
         concealed: false,
     };
@@ -994,7 +994,7 @@ mod tests {
         mac.tx.paste(None)?;
         mac.expect(&NATIVE)?;
         mac.linux.changed(LINUX_TEXT);
-        mac.linux.changed(Newest::Mac);
+        mac.linux.changed(Newest::There);
         mac.tx.paste(None)?;
         mac.expect(&NATIVE)?;
         mac.linux.changed(LINUX_TEXT);
@@ -1039,15 +1039,15 @@ mod tests {
             (Some(b'F'), false, &[]),
             (None, false, &[]),
         ] {
-            mac.linux.changed(Newest::Linux { kind, concealed });
+            mac.linux.changed(Newest::Here { kind, concealed });
             mac.tx.offer()?;
             mac.expect(sent)?;
         }
-        mac.linux.changed(Newest::Mac);
+        mac.linux.changed(Newest::There);
         mac.tx.offer()?;
         mac.expect(&[])?;
         // Clipboard managers on the Mac must not keep a password.
-        mac.linux.changed(Newest::Linux {
+        mac.linux.changed(Newest::Here {
             kind: Some(b'T'),
             concealed: true,
         });

@@ -1,9 +1,9 @@
 pub use super::outbound::Sender;
 use super::{
     audio::Audio,
-    codec::{Decoder, Frame},
     display, menu,
     overlay::BannerKind,
+    system::codec::{Decoder, Frame},
     typing::Caret,
 };
 use crate::protocol::{Abilities, Command, LIMIT, LONGEST_LINK, Size, line, wire::*};

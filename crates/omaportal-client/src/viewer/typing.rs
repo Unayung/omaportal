@@ -9,7 +9,7 @@
 // kind of event an input method's text comes in. `Display::typed` takes it from
 // there. It shows whether a Mac with a US keyboard would type the same.
 use super::{
-    display::{Display, error, on_wayland},
+    display::{Display, error},
     keys::{Rect, mac_key},
     overlay,
     shortcuts::modifier,
@@ -247,10 +247,6 @@ impl Display {
     #[cfg(test)]
     pub fn composing(&self) -> bool {
         self.draft.borrow().is_some()
-    }
-    /// Whether keys arrive that the input method already used.
-    pub fn sees_used_keys(&self) -> bool {
-        !on_wayland()
     }
 }
 

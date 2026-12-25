@@ -4,11 +4,8 @@
 // desktop takes over. It needs the serial number of the press that began it,
 // which SDL keeps to itself, so this listens to the pointer on the same
 // connection.
-use super::{
-    display::{Display, on_wayland, wayland},
-    downloads::Delivery,
-    overlay, selection,
-};
+use super::{on_wayland, selection, wayland};
+use crate::viewer::{display::Display, downloads::Delivery, overlay};
 use anyhow::{Context, Result};
 use sdl3_sys::everything::*;
 use std::{
@@ -372,17 +369,17 @@ impl Display {
     /// Files can be dragged out of this window from now on.
     pub fn allow_drags(&self) {
         if on_wayland() {
-            *self.drags.borrow_mut() = Drags::new(self.window);
+            *self.extras.drags.borrow_mut() = Drags::new(self.window);
         }
     }
     /// Lets the drag that just left the window go on as one of this desktop.
     pub fn drag_out(&self, label: &str, delivery: &Arc<Delivery>) -> bool {
-        let mut drags = self.drags.borrow_mut();
+        let mut drags = self.extras.drags.borrow_mut();
         drags.as_mut().is_some_and(|d| d.start(label, delivery))
     }
     /// Whether such a drag needs attention soon.
     pub fn follow_drags(&self) -> bool {
-        let mut drags = self.drags.borrow_mut();
+        let mut drags = self.extras.drags.borrow_mut();
         drags.as_mut().is_some_and(|d| d.follow(self.window))
     }
 }

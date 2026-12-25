@@ -3,10 +3,10 @@ use super::{
     keys::Rect,
     overlay::{self, LIST_W, List, Row, list_height},
     panel::{self, Contents},
+    system::canvas::Image,
     typing::{Draft, string},
 };
 use anyhow::Result;
-use cairo::ImageSurface;
 use omaportal_session::trouble;
 use sdl3_sys::everything::*;
 use std::ops::ControlFlow::{self, Break, Continue};
@@ -94,7 +94,7 @@ impl Contents for Search<'_> {
     fn size(&self) -> (f64, f64) {
         (LIST_W, list_height(self.windows.len().min(VISIBLE)))
     }
-    fn paint(&self) -> Result<ImageSurface> {
+    fn paint(&self) -> Result<Image> {
         overlay::full_list(&self.view(), self.size().1)
     }
     fn caret(&self) -> Rect {

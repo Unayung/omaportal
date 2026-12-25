@@ -1,10 +1,13 @@
 // What the viewer draws itself looks like the desktop it is on, and changes with
 // it. Sizes are those of a desktop with ordinary text. Larger text makes
 // everything larger, and pictures have as many pixels as the display does.
-use super::{display::wake, fonts, keys::Rect};
+use super::{
+    display::wake,
+    keys::Rect,
+    system::canvas::{self, Context, Font, Image, LineCap, LineJoin, LinearGradient},
+};
 use crate::protocol::Size;
 use anyhow::Result;
-use cairo::{Context, FontSlant, FontWeight, Format, ImageSurface, LineCap, LineJoin};
 use omaportal_session::look::{self, Border, Color, Control, Look, Surface};
 use std::{
     cell::{Cell, RefCell},
@@ -129,19 +132,19 @@ pub struct Pen {
     font: Cell<(f64, bool)>,
 }
 impl Pen {
-    pub fn new(w: f64, h: f64) -> Result<(ImageSurface, Self)> {
+    pub fn new(w: f64, h: f64) -> Result<(Image, Self)> {
         let style = style();
         let pixels = style.scale() * style.density;
         Self::with(style, pixels, w, h)
     }
     /// In the units of the window, for what is next to text of the app.
-    pub fn unscaled(w: f64, h: f64) -> Result<(ImageSurface, Self)> {
+    pub fn unscaled(w: f64, h: f64) -> Result<(Image, Self)> {
         let style = style();
         let pixels = style.density;
         Self::with(style, pixels, w, h)
     }
     /// For Wayland, which wants whole numbers here.
-    pub fn doubled(w: f64, h: f64) -> Result<(ImageSurface, Self)> {
+    pub fn doubled(w: f64, h: f64) -> Result<(Image, Self)> {
         let style = style();
         let scale = style.scale();
         let even = |v: f64| (v * scale).ceil() / scale;
@@ -151,15 +154,14 @@ impl Pen {
     pub fn ruler() -> Result<Self> {
         Ok(Self::new(1., 1.)?.1)
     }
-    fn with(style: Rc<Style>, pixels: f64, w: f64, h: f64) -> Result<(ImageSurface, Self)> {
+    fn with(style: Rc<Style>, pixels: f64, w: f64, h: f64) -> Result<(Image, Self)> {
         let size = |v: f64| (v * pixels - 0.01).ceil().max(1.) as i32;
-        let surface = ImageSurface::create(Format::ARgb32, size(w), size(h))?;
-        let c = Context::new(&surface)?;
+        let (image, c) = canvas::image(size(w), size(h))?;
         c.scale(pixels, pixels);
         c.set_line_join(LineJoin::Round);
         c.set_line_cap(LineCap::Round);
         let font = Cell::new((12., false));
-        Ok((surface, Self { c, style, font }))
+        Ok((image, Self { c, style, font }))
     }
     pub fn look(&self) -> &Look {
         &self.style.look
@@ -202,7 +204,7 @@ impl Pen {
             let [from, to] = border.line(w as f32, h as f32);
             let at = |(px, py): (f32, f32)| (x + f64::from(px), y + f64::from(py));
             let ((x0, y0), (x1, y1)) = (at(from), at(to));
-            let colors = cairo::LinearGradient::new(x0, y0, x1, y1);
+            let colors = LinearGradient::new(x0, y0, x1, y1);
             let last = border.colors.len().saturating_sub(1).max(1) as f64;
             for (i, color) in border.colors.iter().enumerate() {
                 let [red, green, blue, alpha] = parts(*color);
@@ -240,43 +242,25 @@ impl Pen {
     pub fn font(&self, size: f64, bold: bool) {
         self.font.set((size, bold));
     }
-    // Calls back with each part of the text, once its font is set.
-    fn each(&self, text: &str, mut part: impl FnMut(&str) -> Result<()>) -> Result<()> {
+    fn face(&self) -> Font<'_> {
         let (size, bold) = self.font.get();
-        let weight = if bold {
-            FontWeight::Bold
-        } else {
-            FontWeight::Normal
-        };
-        self.c.set_font_size(size);
-        for (family, text) in fonts::parts(&self.look().font, text) {
-            self.c.select_font_face(&family, FontSlant::Normal, weight);
-            part(text)?;
+        Font {
+            family: &self.look().font,
+            size,
+            bold,
         }
-        Ok(())
     }
     pub fn width(&self, text: &str) -> Result<f64> {
-        let mut width = 0.;
-        self.each(text, |part| {
-            width += self.c.text_extents(part)?.x_advance();
-            Ok(())
-        })?;
-        Ok(width)
+        canvas::width(&self.c, self.face(), text)
     }
     /// Texts of any script share a line. Returns where this one ends.
     pub fn write(&self, text: &str, x: f64, middle: f64) -> Result<f64> {
-        let (size, _) = self.font.get();
-        let mut x = x;
+        let font = self.face();
         // Capital letters are about this high in all fonts.
-        let line = middle + size * 0.36;
-        self.each(text, |part| {
-            self.c.move_to(x, line);
-            self.c.show_text(part)?;
-            x += self.c.text_extents(part)?.x_advance();
-            Ok(())
-        })?;
+        let line = middle + font.size * 0.36;
+        let end = canvas::write(&self.c, font, text, x, line)?;
         self.c.new_path();
-        Ok(x)
+        Ok(end)
     }
     pub fn center(&self, text: &str, x: f64, middle: f64) -> Result<()> {
         self.write(text, x - self.width(text)? / 2., middle)?;

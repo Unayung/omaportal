@@ -31,10 +31,7 @@ fn exec_sibling(name: &str, args: &[std::ffi::OsString]) -> anyhow::Result<()> {
 pub(crate) fn note_error(summary: &str) {
     let message = format!("Error: {summary}\n");
     eprint!("{message}");
-    let dir = std::env::var_os("XDG_RUNTIME_DIR")
-        .map(std::path::PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .unwrap_or_else(settings::cache);
+    let dir = settings::runtime().unwrap_or_else(settings::cache);
     let _ = settings::atomic_write(dir.join("omaportal.log"), message.as_bytes());
 }
 
@@ -47,12 +44,7 @@ fn report_viewer_error(err: &anyhow::Error) {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or("Run the same command in a terminal for details.");
-    let _ = std::process::Command::new("notify-send")
-        .args(["Omaportal could not connect", body])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
+    viewer::tell("Omaportal could not connect", body);
 }
 
 fn main() -> anyhow::Result<()> {
@@ -61,7 +53,6 @@ fn main() -> anyhow::Result<()> {
     match args.first().and_then(|a| a.to_str()) {
         Some("doctor") => return exec_sibling("doctor", &args[1..]),
         Some("manager") => return manager::run(),
-        Some(viewer::KEEPER) => return viewer::keep_clipboard(&args[1..]),
         Some(viewer::PROMPT) => viewer::ask_password(&args[1..]),
         Some("unlock") => return exec_sibling("omaportal-unlock", &args[1..]),
         Some("setup" | "update") => return exec_sibling("omaportal-setup", &args),
@@ -78,6 +69,9 @@ fn main() -> anyhow::Result<()> {
             return exec_sibling("omaportal-unlock", &forwarded);
         }
         _ => {}
+    }
+    if let Some(done) = viewer::chore(&args) {
+        return done;
     }
     if let Err(err) = viewer::run() {
         report_viewer_error(&err);

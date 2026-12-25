@@ -37,10 +37,10 @@ channel work.
 HEVC video, or H.264 for viewers that don't ask for it.
 [Rate control](docs/adaptive.md) uses frame size, queueing and decode
 acknowledgements. The [FFmpeg decoder](docs/decoder.md) preserves reference
-order. [OpenGL](crates/omaportal-client/native/gpu.c) converts pictures where the decoder
+order. [OpenGL](crates/omaportal-client/native/linux/gpu.c) converts pictures where the decoder
 left them and [SDL](crates/omaportal-client/src/viewer/display.rs) presents the newest. The viewer
 maps input to the presented geometry and the host rejects stale presses.
 Opus carries 48 kHz stereo audio.
 
 [Bridge.h](crates/omaportal-host/mac/Bridge.h) defines Rust and Objective-C ownership. On Linux,
-[native/codec.c](crates/omaportal-client/native/codec.c) isolates FFmpeg layout details.
+[native/linux/codec.c](crates/omaportal-client/native/linux/codec.c) isolates FFmpeg layout details.

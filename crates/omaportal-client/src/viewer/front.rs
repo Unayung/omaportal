@@ -3,15 +3,15 @@
 //! Every viewer listens on a socket of its own. `remote APP --raise` asks all
 //! of them, and only opens the app if none has it already.
 use super::{
-    display::{on_desktop, on_wayland, wayland},
+    display::on_desktop,
     options::{Options, Target},
+    system,
 };
 use crate::connection::client;
 use crate::settings::Machine;
 use anyhow::{Context, Result};
 use sdl3_sys::everything::*;
 use std::{
-    env,
     ffi::c_void,
     fs,
     io::{self, BufRead, BufReader, Read, Write},
@@ -20,13 +20,6 @@ use std::{
     process, ptr, thread,
     time::Duration,
 };
-use wayland_client::{
-    Connection, Dispatch, QueueHandle, delegate_noop,
-    globals::{GlobalListContents, registry_queue_init},
-    protocol::wl_registry::{self, WlRegistry},
-};
-use wayland_protocols::xdg::activation::v1::client::xdg_activation_v1::XdgActivationV1;
-
 /// A viewer that hangs must not keep the app from opening.
 const PATIENCE: Duration = Duration::from_millis(300);
 
@@ -54,7 +47,7 @@ pub fn listen(o: &Options) -> Option<Listener> {
     };
     let listener = || {
         let dir = client::directory()?;
-        crate::manager::setup_dir(&dir)?;
+        client::setup_dir(&dir)?;
         Listener::open(
             dir.join(format!("w{}", process::id())),
             subject(&o.machine, shown),
@@ -99,10 +92,7 @@ fn answer(mut socket: UnixStream, subject: &str) -> Result<Option<String>> {
 
 /// Whether a viewer had the app already. Then it is in front now.
 pub fn raise(m: &Machine, bundle: &str) -> bool {
-    client::directory().is_ok_and(|dir| {
-        let token = env::var("XDG_ACTIVATION_TOKEN").unwrap_or_default();
-        ask_all(&dir, m, bundle, &token)
-    })
+    client::directory().is_ok_and(|dir| ask_all(&dir, m, bundle, &system::token()))
 }
 
 fn ask_all(dir: &Path, m: &Machine, bundle: &str, token: &str) -> bool {
@@ -163,34 +153,9 @@ unsafe extern "C" fn raise_window(token: *mut c_void) {
     if window.is_null() {
         return;
     }
-    if token.is_empty() || !on_wayland() || activate(window, token).is_none() {
+    if token.is_empty() || system::activate(window, token).is_none() {
         unsafe { SDL_RaiseWindow(window) };
     }
-}
-
-struct State;
-impl Dispatch<WlRegistry, GlobalListContents> for State {
-    fn event(
-        _: &mut Self,
-        _: &WlRegistry,
-        _: wl_registry::Event,
-        _: &GlobalListContents,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-    }
-}
-delegate_noop!(State: XdgActivationV1);
-
-/// SDL only activates with tokens of its own. They prove that this window was
-/// used, but the click was on a notification.
-fn activate(window: *mut SDL_Window, token: String) -> Option<()> {
-    let (connection, surface) = wayland(window)?;
-    let (globals, queue) = registry_queue_init::<State>(&connection).ok()?;
-    let activation: XdgActivationV1 = globals.bind(&queue.handle(), 1..=1, ()).ok()?;
-    activation.activate(token, &surface);
-    activation.destroy();
-    connection.flush().ok()
 }
 
 #[cfg(test)]

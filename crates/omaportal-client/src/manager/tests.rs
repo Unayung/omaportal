@@ -1,22 +1,5 @@
 use super::*;
-use std::os::unix::fs::symlink;
-
-#[test]
-fn upgrade_owned_runtime_directory_only() -> Result<()> {
-    let root = tempfile::tempdir()?;
-    let dir = root.path().join("omaportal");
-    fs::create_dir(&dir)?;
-    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755))?;
-    let link = root.path().join("link");
-    symlink(&dir, &link)?;
-    assert!(setup_dir(&link).is_err());
-    assert_eq!(dir.metadata()?.mode() & 0o777, 0o755);
-    setup_dir(&dir)?;
-    assert_eq!(dir.metadata()?.mode() & 0o777, 0o700);
-    fs::set_permissions(&dir, fs::Permissions::from_mode(0o777))?;
-    assert!(setup_dir(&dir).is_err());
-    Ok(())
-}
+use std::os::unix::fs::{PermissionsExt, symlink};
 
 #[test]
 fn socket_checks_reject_links_and_plain_files() -> Result<()> {

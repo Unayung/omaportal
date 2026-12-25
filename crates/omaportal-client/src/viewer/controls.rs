@@ -5,9 +5,10 @@ use super::{
     links,
     menu::{self, Outcome},
     overlay::{Action, Action::*, Banner, BannerAction, BannerKind, Bar, List},
+    scroll::Scroll,
     shortcuts::{Shortcuts, Trigger, Verdict, modifier},
     stream::Sender,
-    touchpad::Scroll,
+    system,
     typing::{Caret, Draft, Stroke, Typing, string, stroke, types},
 };
 use crate::protocol::{COMMAND, CONTROL, Command, Phase, SHIFT};
@@ -610,7 +611,7 @@ impl Controls {
         let flags = self.key_modifiers(&k);
         let listening = k.down && d.listening();
         let typed = (listening && types(k.key)).then(|| d.typed()).flatten();
-        let composing = d.sees_used_keys() && self.composing();
+        let composing = system::sees_used_keys() && self.composing();
         let stroke = if listening {
             stroke(k.key, flags, typed.clone(), composing)
         } else {

@@ -1,35 +1,34 @@
-use super::display::error;
+use super::{
+    display::error,
+    opus::Decoder,
+    system::{Claim, claim},
+};
 use anyhow::{Result, ensure};
 use sdl3_sys::everything::*;
 use std::{
     collections::VecDeque,
     ffi::c_void,
-    os::{
-        linux::net::SocketAddrExt,
-        unix::net::{SocketAddr, UnixDatagram},
-    },
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
-// All windows of a Mac app carry the same mix. An abstract socket gives
-// one unmuted viewer the playback slot and disappears even on a crash.
+// All windows of a Mac app carry the same mix. Only one unmuted viewer plays it.
 struct PlaybackSlot {
-    address: SocketAddr,
-    owner: Option<UnixDatagram>,
+    name: String,
+    owner: Option<Claim>,
     retry: Instant,
 }
 impl PlaybackSlot {
-    fn new(machine: &str, pid: i32) -> std::io::Result<Self> {
-        Ok(Self {
-            address: SocketAddr::from_abstract_name(format!("omaportal.{machine}.audio.{pid}"))?,
+    fn new(machine: &str, pid: i32) -> Self {
+        Self {
+            name: format!("{machine}.audio.{pid}"),
             owner: None,
             retry: Instant::now(),
-        })
+        }
     }
     fn acquire(&mut self) -> bool {
         if self.owner.is_none() && Instant::now() >= self.retry {
-            self.owner = UnixDatagram::bind_addr(&self.address).ok();
+            self.owner = claim(&self.name);
             self.retry = Instant::now() + Duration::from_millis(200);
         }
         self.owner.is_some()
@@ -155,7 +154,7 @@ unsafe extern "C" fn feed(user: *mut c_void, stream: *mut SDL_AudioStream, bytes
 pub struct Audio {
     playout: Arc<Mutex<Playout>>,
     stream: *mut SDL_AudioStream,
-    decoder: opus::Decoder,
+    decoder: Decoder,
     muted: bool,
     slot: Option<PlaybackSlot>,
 }
@@ -175,8 +174,8 @@ impl Drop for Audio {
 }
 impl Audio {
     pub fn open(machine: &str, muted: bool, app: Option<i32>) -> Result<Self> {
-        let slot = app.map(|pid| PlaybackSlot::new(machine, pid)).transpose()?;
-        let decoder = opus::Decoder::new(48000, opus::Channels::Stereo)?;
+        let slot = app.map(|pid| PlaybackSlot::new(machine, pid));
+        let decoder = Decoder::new(48000)?;
         let spec = SDL_AudioSpec {
             format: SDL_AUDIO_F32,
             channels: 2,
@@ -222,7 +221,7 @@ impl Audio {
                 slot.owner = None;
             }
             self.playout.lock().unwrap().silence();
-            let _ = self.decoder.reset_state();
+            self.decoder.reset();
             unsafe {
                 SDL_ClearAudioStream(self.stream);
             }
@@ -234,7 +233,7 @@ impl Audio {
             return;
         }
         let mut pcm = [0f32; PACKET * 2];
-        let Ok(frames) = self.decoder.decode_float(data, &mut pcm, false) else {
+        let Some(frames) = self.decoder.decode(data, &mut pcm) else {
             return;
         };
         self.playout.lock().unwrap().push(&pcm[..frames * 2]);
@@ -244,12 +243,12 @@ impl Audio {
 #[test]
 fn one_player_per_app() {
     let pid = -(std::process::id() as i32);
-    let mut a = PlaybackSlot::new("a", pid).unwrap();
-    let mut b = PlaybackSlot::new("a", pid).unwrap();
+    let mut a = PlaybackSlot::new("a", pid);
+    let mut b = PlaybackSlot::new("a", pid);
     assert!(a.acquire());
     assert!(!b.acquire());
-    assert!(PlaybackSlot::new("b", pid).unwrap().acquire());
-    assert!(PlaybackSlot::new("a", pid - 1).unwrap().acquire());
+    assert!(PlaybackSlot::new("b", pid).acquire());
+    assert!(PlaybackSlot::new("a", pid - 1).acquire());
     drop(a);
     // Concurrent test subprocesses can briefly inherit the fd until exec.
     let deadline = Instant::now() + Duration::from_secs(1);

@@ -1,14 +1,10 @@
 use super::{
-    awake::Awake,
-    codec::{Frame, Gpu},
-    drag::Drags,
     geometry::Geometry,
     keys::{Keyboard, Rect},
     overlay::{self, Banner, Bar, Card, DraftStyle, List},
-    shortcuts::Desktop,
     stream::Shape,
     style::{self, style},
-    touchpad::Touchpad,
+    system::{self, canvas::Image, codec::Frame, screen::Screen},
 };
 use crate::protocol::Size;
 
@@ -18,11 +14,6 @@ use sdl3_sys::everything::*;
 use std::{
     ffi::CStr,
     ptr::{null, null_mut},
-};
-use wayland_client::{
-    Connection, Proxy,
-    backend::{Backend, ObjectId},
-    protocol::wl_surface::WlSurface,
 };
 unsafe extern "C" {
     fn omaportal_window_icon(window: *mut SDL_Window, png: *const u8, len: usize);
@@ -45,30 +36,10 @@ pub fn error() -> anyhow::Error {
         unsafe { CStr::from_ptr(SDL_GetError()) }.to_string_lossy()
     )
 }
-pub fn on_wayland() -> bool {
-    let driver = unsafe { SDL_GetCurrentVideoDriver() };
-    !driver.is_null() && unsafe { CStr::from_ptr(driver) } == c"wayland"
-}
-/// SDL's connection to the compositor, and this window there. SDL owns both,
-/// and they outlive whoever asks.
-pub fn wayland(window: *mut SDL_Window) -> Option<(Connection, WlSurface)> {
-    let pointer =
-        |name| unsafe { SDL_GetPointerProperty(SDL_GetWindowProperties(window), name, null_mut()) };
-    let display = pointer(SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER);
-    let surface = pointer(SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER);
-    if display.is_null() || surface.is_null() {
-        return None;
-    }
-    let backend = unsafe { Backend::from_foreign_display(display.cast()) };
-    let connection = Connection::from_backend(backend);
-    let id = unsafe { ObjectId::from_ptr(WlSurface::interface(), surface.cast()) }.ok()?;
-    let surface = WlSurface::from_id(&connection, id).ok()?;
-    Some((connection, surface))
-}
 /// Whether somebody looks at the windows. Tests and scripts have none.
 pub fn on_desktop() -> bool {
     let driver = unsafe { SDL_GetCurrentVideoDriver() };
-    !driver.is_null() && [c"wayland", c"x11"].contains(&unsafe { CStr::from_ptr(driver) })
+    !driver.is_null() && system::DESKTOPS.contains(&unsafe { CStr::from_ptr(driver) })
 }
 pub fn wake() {
     unsafe {
@@ -89,20 +60,8 @@ impl Sdl {
     }
 
     pub fn init(bench: bool) -> Result<Self> {
+        system::prepare();
         unsafe {
-            // Some SDL builds prefer Xwayland even when a Wayland socket is
-            // advertised. Respect user driver lists and offscreen test hints.
-            if ["WAYLAND_DISPLAY", "WAYLAND_SOCKET"]
-                .iter()
-                .any(|key| std::env::var_os(key).is_some_and(|value| !value.is_empty()))
-                && std::env::var_os("SDL_VIDEODRIVER").is_none()
-            {
-                SDL_SetHintWithPriority(
-                    SDL_HINT_VIDEO_DRIVER,
-                    c"wayland,x11".as_ptr(),
-                    SDL_HINT_DEFAULT,
-                );
-            }
             if bench {
                 SDL_SetHint(SDL_HINT_APP_ID, c"omaportal-benchmark".as_ptr());
             }
@@ -148,7 +107,7 @@ struct Layer<T> {
 }
 pub(super) unsafe fn upload_surface(
     texture: *mut SDL_Texture,
-    surface: &mut cairo::ImageSurface,
+    surface: &mut Image,
 ) -> Result<()> {
     let pitch = surface.stride();
     ensure!(
@@ -266,7 +225,7 @@ impl<T: Clone + Eq> Layer<T> {
         &mut self,
         renderer: *mut SDL_Renderer,
         state: T,
-        paint: fn(T) -> Result<cairo::ImageSurface>,
+        paint: fn(T) -> Result<Image>,
         dest: SDL_FRect,
     ) -> Result<()> {
         unsafe {
@@ -317,18 +276,15 @@ pub struct Overlays {
 pub struct Display {
     pub(super) window: *mut SDL_Window,
     renderer: *mut SDL_Renderer,
-    /// Without it, SDL converts the pictures.
-    gpu: Option<Gpu>,
-    texture: *mut SDL_Texture,
+    screen: Screen,
     pub size: Size,
     /// What the Mac said when the session began.
     announced: Size,
-    /// The texture holds a picture of the Mac.
+    /// The screen holds a picture of the Mac.
     pub live: bool,
     /// How many there were.
     pub pictures: u64,
     floating: bool,
-    color: SDL_Colorspace,
     bar: Layer<Bar>,
     keyboard: Layer<Keyboard>,
     banner: Layer<Banner>,
@@ -342,23 +298,17 @@ pub struct Display {
     cursor: *mut SDL_Cursor,
     pub changes: u32,
     pub geometry: Option<Geometry>,
-    // Looked up on first use. None if the compositor has no virtual keyboard.
-    pub(super) desktop: std::cell::RefCell<Option<Option<Desktop>>>,
-    pub(super) awake: std::cell::RefCell<Option<Awake>>,
-    pub(super) drags: std::cell::RefCell<Option<Drags>>,
-    pub(super) touchpad: std::cell::RefCell<Option<Touchpad>>,
+    pub(super) extras: system::Extras,
 }
 impl Drop for Display {
     fn drop(&mut self) {
-        self.desktop.take();
-        self.awake.take();
-        self.drags.take();
+        self.extras = Default::default();
         unsafe {
             SDL_SetCursor(SDL_GetDefaultCursor());
             if !self.cursor.is_null() {
                 SDL_DestroyCursor(self.cursor)
             }
-            self.gpu = None;
+            self.screen.close();
             if !self.renderer.is_null() {
                 SDL_DestroyRenderer(self.renderer)
             }
@@ -390,17 +340,16 @@ impl Display {
             let initial = initial_size(size, floating, geometry.as_ref());
             let window = SDL_CreateWindow(title.as_ptr(), initial.0, initial.1, flags);
             ensure!(!window.is_null(), error());
+            let renderer = renderer(window);
             let mut d = Self {
                 window,
-                renderer: renderer(window),
-                gpu: None,
-                texture: null_mut(),
+                renderer,
+                screen: Screen::new(renderer),
                 size,
                 announced: size,
                 live: false,
                 pictures: 0,
                 floating,
-                color: SDL_COLORSPACE_YUV_DEFAULT,
                 bar: Layer::new(),
                 keyboard: Layer::new(),
                 banner: Layer::new(),
@@ -413,13 +362,9 @@ impl Display {
                 cursor: null_mut(),
                 changes: 0,
                 geometry,
-                desktop: Default::default(),
-                awake: Default::default(),
-                drags: Default::default(),
-                touchpad: Default::default(),
+                extras: Default::default(),
             };
             ensure!(!d.renderer.is_null(), error());
-            d.gpu = Gpu::new(d.renderer);
             d.resize(size)?;
             if control {
                 SDL_ShowCursor();
@@ -463,47 +408,10 @@ impl Display {
         unsafe { omaportal_window_icon(self.window, png.as_ptr(), png.len()) }
     }
     pub fn resize(&mut self, size: Size) -> Result<()> {
-        unsafe {
-            let Size(w, h) = size;
-            let props = SDL_CreateProperties();
-            ensure!(props.0 != 0, error());
-            // The GPU gets the planes itself and leaves finished pixels.
-            let (format, access) = match self.gpu {
-                Some(_) => (SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET),
-                None => (SDL_PIXELFORMAT_IYUV, SDL_TEXTUREACCESS_STREAMING),
-            };
-            let color = self
-                .gpu
-                .as_ref()
-                .map_or(self.color, |_| SDL_COLORSPACE_SRGB);
-            let configured = [
-                (SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER, format.0 as i64),
-                (SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER, access.0 as i64),
-                (SDL_PROP_TEXTURE_CREATE_WIDTH_NUMBER, w as i64),
-                (SDL_PROP_TEXTURE_CREATE_HEIGHT_NUMBER, h as i64),
-                (SDL_PROP_TEXTURE_CREATE_COLORSPACE_NUMBER, color.0 as i64),
-            ]
-            .into_iter()
-            .all(|(key, value)| SDL_SetNumberProperty(props, key, value));
-            let texture = if configured {
-                SDL_CreateTextureWithProperties(self.renderer, props)
-            } else {
-                null_mut()
-            };
-            SDL_DestroyProperties(props);
-            ensure!(
-                !texture.is_null() && SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_NONE),
-                error()
-            );
-            if !self.texture.is_null() {
-                SDL_DestroyTexture(self.texture)
-            }
-            self.texture = texture;
-            self.live = false;
-            self.size = size;
-            set_letterbox(self.renderer, size)?;
-        }
-        Ok(())
+        self.screen.resize(size)?;
+        self.live = false;
+        self.size = size;
+        unsafe { set_letterbox(self.renderer, size) }
     }
     pub fn upload(&mut self, f: Frame, follow: bool) -> Result<()> {
         if self.size != f.size {
@@ -519,21 +427,9 @@ impl Display {
                 f.size
             );
             eprintln!("Stream resized to {}x{}", f.size.0, f.size.1);
-        }
-        if self.size != f.size || self.color != f.color {
-            self.color = f.color;
             self.resize(f.size)?;
         }
-        if let Some(gpu) = &self.gpu
-            && !unsafe { gpu.draw(self.texture, &f) }
-        {
-            eprintln!("Could not draw with OpenGL directly. Leaving it to SDL");
-            self.gpu = None;
-            self.resize(f.size)?;
-        }
-        if self.gpu.is_none() {
-            ensure!(unsafe { f.upload(self.texture) }, error());
-        }
+        self.screen.show(&f)?;
         self.live = true;
         self.pictures += 1;
         Ok(())
@@ -632,7 +528,7 @@ impl Display {
             SDL_SetCursor(SDL_GetDefaultCursor());
             clear(r, false)?;
             if self.live {
-                let drawn = SDL_RenderTexture(r, self.texture, null(), null());
+                let drawn = SDL_RenderTexture(r, self.screen.texture(), null(), null());
                 ensure!(drawn, error());
             }
             let place = window_units(r, size)?;
@@ -650,7 +546,7 @@ impl Display {
         let r = self.renderer;
         unsafe {
             clear(r, self.full())?;
-            ensure!(SDL_RenderTexture(r, self.texture, null(), null()), error());
+            ensure!(SDL_RenderTexture(r, self.screen.texture(), null(), null()), error());
             if let Some(Overlays {
                 bar,
                 keyboard: k,
@@ -756,8 +652,8 @@ pub(super) fn sizes_are_checked() -> Result<()> {
         d.upload(frame, false)?;
         Ok::<_, anyhow::Error>(d.size)
     };
-    let small = super::codec::tiny;
-    let large = || Ok::<_, anyhow::Error>(super::codec::from_a_mac()?.remove(1));
+    let small = super::video::tiny;
+    let large = || Ok::<_, anyhow::Error>(super::video::from_a_mac()?.remove(1));
     assert_eq!(show(Size(64, 64), large()?)?, Size(64, 64));
     assert_eq!(show(Size(64, 64), small()?)?, Size(16, 16));
     // An encoder with another limit takes over.
@@ -779,12 +675,12 @@ pub(super) fn colors_are_true() -> Result<()> {
             40 + 5 * (63 - n)
         }
     };
-    for name in [c"opengl", c"opengles2", c"software"] {
+    for name in system::RENDERERS {
         unsafe {
             SDL_SetHintWithPriority(SDL_HINT_RENDER_DRIVER, name.as_ptr(), SDL_HINT_OVERRIDE)
         };
         let mut d = Display::new(Size(64, 64), false, true, true, false, None)?;
-        for (i, frame) in super::codec::from_a_mac()?.into_iter().enumerate() {
+        for (i, frame) in super::video::from_a_mac()?.into_iter().enumerate() {
             d.upload(frame, true)?;
             let off = d
                 .copy()?
@@ -795,10 +691,10 @@ pub(super) fn colors_are_true() -> Result<()> {
                 });
             let mean = f64::from(off.sum::<i32>()) / (64. * 64. * 3.);
             // SDL shows color half a pixel off. H.264 loses more on its own.
-            let limit = match (&d.gpu, i) {
-                (Some(_), 1 | 2) => 0.8,
-                (Some(_), _) => 1.6,
-                (None, _) => 3.,
+            let limit = match (d.screen.exact(), i) {
+                (true, 1 | 2) => 0.8,
+                (true, _) => 1.6,
+                (false, _) => 3.,
             };
             eprintln!("{name:?} shows picture {i} with a mean error of {mean:.2}");
             assert!(mean < limit, "{name:?} shows picture {i} wrong");
@@ -816,7 +712,7 @@ impl Display {
             let target =
                 SDL_CreateTexture(r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, w, h);
             let drawn = SDL_SetRenderTarget(r, target)
-                && SDL_RenderTexture(r, self.texture, null(), null());
+                && SDL_RenderTexture(r, self.screen.texture(), null(), null());
             let seen = SDL_RenderReadPixels(r, null());
             ensure!(drawn && !seen.is_null(), error());
             let pixel = |x, y| {

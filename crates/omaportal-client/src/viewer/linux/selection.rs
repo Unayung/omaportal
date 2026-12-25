@@ -6,8 +6,14 @@
 // on a Mac is offered with an extra format naming that Mac. Every mirror of the
 // same Mac then knows that its clipboard still has the original, along with the
 // formatting that a transfer would lose.
-use super::{clipboard, errands::PASTES};
-use crate::protocol::MAX_TRANSFER;
+use super::{clipboard, on_wayland};
+use crate::{
+    protocol::MAX_TRANSFER,
+    viewer::{
+        clipboard::{Content, Newest},
+        errands::PASTES,
+    },
+};
 use anyhow::{Context, Result};
 use std::{
     env,
@@ -32,30 +38,18 @@ use wayland_protocols_wlr::data_control::v1::client::{
     zwlr_data_control_source_v1::{self as source, ZwlrDataControlSourceV1 as Source},
 };
 
-/// Which computer has the newest copy, as far as this viewer can tell.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Newest {
-    /// The Linux clipboard is empty.
-    #[default]
-    Nowhere,
-    /// The kind of packet it would become, if any.
-    Linux { kind: Option<u8>, concealed: bool },
-    /// The Mac still has the original.
-    Mac,
-}
-
 // Password managers add this to what they copy.
 const CONCEALED: &str = "x-kde-passwordManagerHint";
 
 fn on_linux(formats: &[String]) -> Newest {
-    Newest::Linux {
+    Newest::Here {
         kind: clipboard::best(|mime| formats.iter().any(|f| f == mime)).map(|(_, kind)| kind),
         concealed: formats.iter().any(|f| f == CONCEALED),
     }
 }
 fn newest(formats: &[String], mac: &str) -> Newest {
     if formats.iter().any(|f| f == mac) {
-        Newest::Mac
+        Newest::There
     } else {
         on_linux(formats)
     }
@@ -96,6 +90,9 @@ pub struct Selection {
 impl Selection {
     /// None if the desktop doesn't let a window follow its clipboard.
     pub fn open(machine: &str) -> Option<Arc<Self>> {
+        if !on_wayland() {
+            return None;
+        }
         let mac = format!("application/x-omaportal-mac;id={machine}");
         let (selection, mut queue, mut state) = Self::connect(mac).ok()?;
         thread::Builder::new()
@@ -142,34 +139,35 @@ impl Selection {
     /// Returns the last change here before that.
     pub fn kept(&self) -> u64 {
         let mut shared = self.shared();
-        shared.newest = Newest::Mac;
+        shared.newest = Newest::There;
         shared.changes
     }
     /// The Mac has nothing at all, perhaps since it was restarted.
     pub fn lost(&self) {
         let mut shared = self.shared();
-        if shared.newest == Newest::Mac {
+        if shared.newest == Newest::There {
             shared.newest = shared.copy;
         }
     }
     /// Offer what was copied on the Mac to Linux apps, unless something else
     /// was copied here since.
-    pub fn publish(&self, formats: &[&str], data: &[u8], since: u64) -> Result<()> {
+    pub fn publish(&self, content: &Content, since: u64) -> Result<()> {
+        let (formats, data) = clipboard::offered(content)?;
         let copied = Copied {
             formats: formats.iter().map(|f| f.to_string()).collect(),
-            data: data.to_vec(),
+            data: data.into_owned(),
         };
         self.serve(Arc::new(copied), Some(since))
     }
     fn serve(&self, copied: Arc<Copied>, since: Option<u64>) -> Result<()> {
         let mut shared = self.shared();
         if since.is_some_and(|since| since != shared.changes)
-            && matches!(shared.newest, Newest::Linux { .. })
+            && matches!(shared.newest, Newest::Here { .. })
         {
             return Ok(());
         }
         // Set before the compositor confirms it. A quick paste can't wait.
-        shared.newest = Newest::Mac;
+        shared.newest = Newest::There;
         shared.own = Some(copied.clone());
         if let Some(d) = &self.desktop {
             let source = d.manager.create_data_source(&d.handle, copied.clone());
@@ -191,7 +189,7 @@ impl Selection {
             && leave(&self.mac, &copied).is_err()
             && let Some(format) = copied.formats.first()
         {
-            let _ = clipboard::copy(format, &copied.data);
+            let _ = clipboard::serve(format, &copied.data);
         }
     }
 }
@@ -359,22 +357,22 @@ impl Selection {
 
 #[test]
 fn a_late_copy_of_the_mac_never_replaces_a_newer_one() -> Result<()> {
-    let linux = Newest::Linux {
+    let linux = Newest::Here {
         kind: Some(b'T'),
         concealed: false,
     };
     let selection = Selection::without_desktop();
     let since = selection.kept();
     selection.changed(linux);
-    selection.publish(&["text/plain"], b"late", since)?;
+    selection.publish(&Content::Text("late"), since)?;
     assert_eq!(selection.newest().1, linux);
     assert!(selection.shared().own.is_none());
     let since = selection.kept();
-    selection.publish(&["text/plain"], b"new", since)?;
+    selection.publish(&Content::Text("new"), since)?;
     // Linux confirms it, and the next one is on its way.
-    selection.changed(Newest::Mac);
-    selection.publish(&["text/plain"], b"newer", since)?;
-    assert_eq!(selection.newest().1, Newest::Mac);
+    selection.changed(Newest::There);
+    selection.publish(&Content::Text("newer"), since)?;
+    assert_eq!(selection.newest().1, Newest::There);
     assert_eq!(selection.shared().own.as_ref().unwrap().data, b"newer");
     Ok(())
 }
@@ -414,7 +412,7 @@ fn an_app_can_take_its_time_with_a_paste() -> Result<()> {
 fn newest_copy_by_its_formats() {
     let mac = "application/x-omaportal-mac;id=studio";
     let formats = |list: &[&str]| list.iter().map(|f| f.to_string()).collect::<Vec<_>>();
-    let linux = |kind, concealed| Newest::Linux { kind, concealed };
+    let linux = |kind, concealed| Newest::Here { kind, concealed };
     for (list, expected) in [
         (&["text/plain", "TEXT"][..], linux(Some(b'T'), false)),
         (
@@ -424,8 +422,8 @@ fn newest_copy_by_its_formats() {
         (&["text/plain", "text/uri-list"], linux(Some(b'F'), false)),
         (&["text/plain", CONCEALED], linux(Some(b'T'), true)),
         (&["image/svg+xml"], linux(None, false)),
-        (&["text/plain", mac], Newest::Mac),
-        (&[mac], Newest::Mac),
+        (&["text/plain", mac], Newest::There),
+        (&[mac], Newest::There),
         // Copied in a mirror of another Mac.
         (
             &["text/plain", "application/x-omaportal-mac;id=mini"],
@@ -439,7 +437,7 @@ fn newest_copy_by_its_formats() {
 #[test]
 fn a_mac_that_lost_its_copy() {
     let linux = Selection::without_desktop();
-    let text = Newest::Linux {
+    let text = Newest::Here {
         kind: Some(b'T'),
         concealed: false,
     };
@@ -449,7 +447,7 @@ fn a_mac_that_lost_its_copy() {
     linux.lost();
     assert_eq!(linux.newest().1, text);
     // It was copied there, and what Linux got of it is all that is left.
-    linux.changed(Newest::Mac);
+    linux.changed(Newest::There);
     linux.shared().copy = text;
     linux.lost();
     assert_eq!(linux.newest().1, text);
