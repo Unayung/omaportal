@@ -28,6 +28,7 @@ pub struct Window {
     /// Zero for the one that has the focus, and more for those before it.
     pub rank: i64,
     pub terminal: bool,
+    pub x11: bool,
 }
 
 /// A workspace may have a number, a name or a special place.
@@ -65,6 +66,7 @@ impl Window {
             terminal: tags
                 .filter_map(Value::as_str)
                 .any(|tag| tag.trim_end_matches('*') == "terminal"),
+            x11: of["xwayland"].as_bool().unwrap_or_default(),
         })
     }
 

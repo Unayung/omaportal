@@ -34,8 +34,10 @@ doesn't matter whether PulseAudio or PipeWire plays it.
 
 Hidden screens are real ones for Hyprland, only without a display. Each mirror has
 its own. Dialogs of the app come along, and other windows that it opens get a mirror
-of their own. In the end, or when the connection breaks, the window goes back to its
-workspace, its size and its place, even if Omaportal was killed.
+of their own. If a dialog is larger than your window, such as the one that chooses
+files, everything gets smaller until it is closed. In the end, or when the connection
+breaks, the window goes back to its workspace, its size and its place, even if Omaportal
+was killed.
 
 ## The whole desktop
 

@@ -208,10 +208,17 @@ impl Session {
         if window.floating {
             // Hyprland opens everything on the screen with the focus. That isn't the
             // stage while someone uses this computer.
-            let stage = self.stage();
+            let mut stage = self.stage();
             let ours = windows::parent(window, &windows).is_some_and(|w| stage.shows(w));
-            if ours && !stage.shows(window) {
-                let _ = stage.join(window);
+            if !ours && !stage.shows(window) {
+                return;
+            }
+            let _ = stage.join(window);
+            drop(stage);
+            // If it only floats because of a rule, it was taken for one of the windows
+            // behind. Those for X11 know better when they want the focus.
+            if self.focused.load(Ordering::Acquire) && !window.x11 && !window.pinned {
+                let _ = windows::focus(address);
             }
             return;
         }
@@ -232,14 +239,16 @@ impl Session {
     /// The end, unless there is another one to show.
     fn closed(&self, address: &str) {
         let mut window = self.window();
+        let mut stage = self.stage();
         if window.address != address {
+            let _ = stage.less();
             return;
         }
-        let stage = self.stage();
         let mut windows = windows::all().unwrap_or_default();
         windows.retain(|w| stage.shows(w) && worthwhile(w));
         if let Some(next) = windows.into_iter().next() {
             let _ = stage.fill(&next.address);
+            let _ = stage.less();
             audio::follow(next.pid);
             *window = next;
             return;
@@ -272,14 +281,22 @@ impl Session {
         let _ = self.stage().fill(&address);
     }
 
+    /// Which window gets the keys. It may be a dialog.
+    fn front(&self) -> String {
+        let first = self.window().address.clone();
+        let mut windows = windows::all().unwrap_or_default();
+        let stage = self.stage();
+        windows.retain(|w| w.address == first || w.floating && !w.pinned && stage.shows(w));
+        windows.into_iter().next().map_or(first, |w| w.address)
+    }
+
     /// Makes sure that keys get to the stage, and not to whoever sits here.
     fn focus(&self) -> bool {
         let here = || self.focused.load(Ordering::Acquire);
         if here() {
             return true;
         }
-        let address = self.window().address.clone();
-        let _ = windows::focus(&address);
+        let _ = windows::focus(&self.front());
         let begin = Instant::now();
         while !here() && begin.elapsed() < FOCUSING {
             thread::sleep(Duration::from_millis(2));

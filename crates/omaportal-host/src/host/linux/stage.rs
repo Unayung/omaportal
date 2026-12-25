@@ -5,7 +5,7 @@
 use super::{
     super::service,
     capture::GONE,
-    desktop,
+    desktop, rate,
     screens::{self, Screen},
     windows::{self, Window, action},
 };
@@ -42,6 +42,9 @@ pub struct Stage {
     pub name: String,
     /// What Hyprland calls it in its lists.
     screen: i64,
+    /// What the viewer asked for.
+    asked: Size,
+    /// What it is now. Some dialogs need more.
     size: Size,
     place: Place,
     /// What a window here has covered.
@@ -52,6 +55,20 @@ pub struct Stage {
     note: File,
     path: PathBuf,
     over: bool,
+}
+
+/// The size of a screen that has room for these dialogs. It keeps the proportions that
+/// the viewer asked for. So the picture still fills the window over there, only smaller.
+fn room(asked: Size, dialogs: &[Window]) -> Size {
+    let Size(w, h) = asked;
+    let part = |points: i64, pixels: i32| points as f64 * f64::from(SCALE) / f64::from(pixels);
+    let needs = |dialog: &Window| part(dialog.size.0, w).max(part(dialog.size.1, h));
+    let most = dialogs.iter().map(needs).fold(1., f64::max);
+    if most == 1. {
+        return asked;
+    }
+    let grown = |pixels: i32| (f64::from(pixels / SCALE) * most).ceil() as i32 * SCALE;
+    rate::possible(grown(w), grown(h))
 }
 
 /// What the viewer borrows from whoever sits here.
@@ -367,6 +384,7 @@ impl Stage {
         let mut stage = Self {
             name,
             screen: -1,
+            asked: size,
             size,
             place,
             bars: vec![],
@@ -404,10 +422,24 @@ impl Stage {
     }
 
     pub fn resize(&mut self, size: Size) -> Result<()> {
-        self.size = size;
-        self.rule()?;
+        self.asked = size;
+        self.settle(None)
+    }
+
+    /// Makes room for all dialogs, and puts this one in the middle.
+    fn settle(&mut self, new: Option<&Window>) -> Result<()> {
         let mut dialogs = windows::all()?;
-        dialogs.retain(|window| window.floating && self.shows(window));
+        dialogs.retain(|w| w.floating && w.fullscreen.0 == 0 && self.shows(w));
+        let size = match self.place {
+            Place::Far(..) => room(self.asked, &dialogs),
+            _ => self.asked,
+        };
+        if size == self.size {
+            dialogs.retain(|w| new.is_some_and(|new| new.address == w.address));
+        } else {
+            self.size = size;
+            self.rule()?;
+        }
         if dialogs.is_empty() {
             return Ok(());
         }
@@ -419,6 +451,14 @@ impl Stage {
         }
         let center = |dialog: &Window| action("window.center", &dialog.address, "");
         windows::run(&dialogs.iter().map(center).collect::<String>())
+    }
+
+    /// A window has closed. If it was a dialog, nothing needs its room any more.
+    pub fn less(&mut self) -> Result<()> {
+        if self.size == self.asked {
+            return Ok(());
+        }
+        self.settle(None)
     }
 
     /// Brings a window and its dialogs here, and lets it fill the screen.
@@ -440,10 +480,12 @@ impl Stage {
         for dialog in &windows {
             if windows::parent(dialog, &windows) == Some(window) {
                 self.remember(dialog)?;
-                all += &self.center(dialog);
+                all += &self.fetch(&dialog.address);
+                all += &action("window.center", &dialog.address, "");
             }
         }
-        windows::run(&all)
+        windows::run(&all)?;
+        self.settle(None)
     }
 
     /// Notes where a window was.
@@ -475,15 +517,15 @@ impl Stage {
         action("window.move", address, &there)
     }
 
-    /// The same for a dialog, which gets to the middle.
-    fn center(&self, dialog: &Window) -> String {
-        let address = &dialog.address;
-        self.fetch(address) + &action("window.center", address, "")
-    }
-
-    /// A dialog of a window on this stage has just opened somewhere else.
-    pub fn join(&self, dialog: &Window) -> Result<()> {
-        windows::run(&self.center(dialog))
+    /// A dialog has just opened, here or somewhere else.
+    pub fn join(&mut self, dialog: &Window) -> Result<()> {
+        if !self.shows(dialog) {
+            windows::run(&self.fetch(&dialog.address))?;
+        } else if room(self.size, std::slice::from_ref(dialog)) == self.size {
+            // The app may have a reason for its place.
+            return Ok(());
+        }
+        self.settle(Some(dialog))
     }
 
     /// Another window takes the place of one that closed.
@@ -694,6 +736,28 @@ mod tests {
         let lua = tiled.restore();
         assert!(!lua.contains("window.resize") && lua.contains("window.pin"));
         assert!(!lua.contains("get_monitor") && lua.contains("internal=1,client=2"));
+    }
+
+    #[test]
+    fn dialogs_have_room() {
+        let dialog = |w, h| Window {
+            size: (w, h),
+            ..Window::default()
+        };
+        let asked = Size(1200, 800);
+        assert_eq!(room(asked, &[]), asked);
+        assert_eq!(room(asked, &[dialog(600, 400), dialog(300, 90)]), asked);
+        // One is too wide, and the other one too high.
+        assert_eq!(room(asked, &[dialog(900, 90)]), Size(1800, 1200));
+        assert_eq!(
+            room(asked, &[dialog(900, 90), dialog(300, 800)]),
+            Size(2400, 1600)
+        );
+        let Size(w, h) = room(Size(1238, 758), &[dialog(875, 600)]);
+        assert!((1750..1980).contains(&w) && (1200..1210).contains(&h) && w % 2 + h % 2 == 0);
+        // A decoder has its limits.
+        let Size(w, h) = room(Size(4000, 600), &[dialog(900, 900)]);
+        assert!(w <= 4096 && h > 600);
     }
 
     #[test]
