@@ -46,9 +46,10 @@ impl Incoming {
                 },
             );
         }
-        // Whose computer it is, in the words of its user.
-        if let Some(name) = text.strip_prefix("NAME ") {
-            system::introduced(name);
+        // What runs on the other computer, and what its user calls it.
+        if let Some(viewer) = text.strip_prefix("FROM ") {
+            let (system, name) = viewer.split_once(' ').context("Invalid viewer")?;
+            system::introduced(system, name);
             return Ok(Action::Continue);
         }
         // Keep frame ACKs and heartbeat traffic on the stack.
@@ -192,7 +193,7 @@ fn paste_commit_and_cancel() -> Result<()> {
     assert!(parse(&mut input, "I 1 A").is_err());
     assert!(parse(&mut input, "X 5 3 0 3 extra").is_err());
     assert!(parse(&mut input, "P 3").is_err());
-    let named = parse(&mut input, "NAME Sam's desk 2")?;
-    assert!(matches!(named, Action::Continue));
+    let from = parse(&mut input, "FROM linux Sam's desk 2")?;
+    assert!(matches!(from, Action::Continue));
     Ok(())
 }

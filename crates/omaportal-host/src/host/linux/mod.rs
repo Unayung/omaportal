@@ -25,7 +25,13 @@ use super::output::Feedback;
 use crate::protocol::{LINUX, Size};
 use anyhow::{Result, bail};
 use omaportal_session::hyprland;
-use std::{path::PathBuf, process, sync::Mutex, thread, time::Duration};
+use std::{
+    path::PathBuf,
+    process,
+    sync::{Mutex, atomic::Ordering},
+    thread,
+    time::Duration,
+};
 
 pub use catalog::answer as query;
 pub use desktop::{BLIND, launch};
@@ -136,8 +142,9 @@ pub fn resize(size: Size) {
     whole::resize(size).unwrap_or_else(|| mirror::resize(size));
 }
 
-/// The viewer says whose it is.
-pub fn introduced(name: &str) {
+/// The viewer says what it runs on and whose it is.
+pub fn introduced(system: &str, name: &str) {
+    keys::MAC.store(system == "macos", Ordering::Relaxed);
     sign::introduced(name);
 }
 

@@ -2,6 +2,10 @@
 //! keyboard. The keymap that goes with them says the same, whatever keyboard this
 //! computer has.
 use crate::protocol::{COMMAND, CONTROL, OPTION, SHIFT};
+use std::{
+    collections::BTreeMap,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 /// Linux's code of the same key. The other half is for keys that Macs don't have.
 #[rustfmt::skip]
@@ -53,6 +57,55 @@ pub fn shortcut(kind: u8, key: i32, modifiers: i32, terminal: impl FnOnce() -> b
         b'K' if letter && terminal() => rest | CONTROL | SHIFT,
         b'K' | b'B' | b'W' => rest | CONTROL,
         _ => rest,
+    }
+}
+
+const U: i32 = 32;
+const BACKSPACE: i32 = 51;
+const HOME: i32 = 115;
+const DELETE: i32 = 117;
+const END: i32 = 119;
+const LEFT: i32 = 123;
+const RIGHT: i32 = 124;
+const DOWN: i32 = 125;
+const UP: i32 = 126;
+
+/// The viewer runs on a Mac, and whoever types there is used to that.
+pub static MAC: AtomicBool = AtomicBool::new(false);
+
+/// What does here what these keys do on a Mac. They move and delete by words with
+/// Option, and as far as the line or the text goes with Cmd.
+fn habit(key: i32, modifiers: i32, terminal: impl Fn() -> bool) -> (i32, i32) {
+    let shift = modifiers & SHIFT;
+    match (key, modifiers & !SHIFT) {
+        // Programs in a terminal have it on Alt, too.
+        (BACKSPACE, OPTION) if terminal() => (key, modifiers),
+        (BACKSPACE | DELETE | LEFT | RIGHT, OPTION) => (key, shift | CONTROL),
+        (BACKSPACE, COMMAND) if terminal() => (U, CONTROL),
+        (BACKSPACE, COMMAND) => (key, SHIFT | CONTROL),
+        (LEFT, COMMAND) => (HOME, shift),
+        (RIGHT, COMMAND) => (END, shift),
+        (UP, COMMAND) => (HOME, shift | CONTROL),
+        (DOWN, COMMAND) => (END, shift | CONTROL),
+        _ => (key, modifiers),
+    }
+}
+
+/// What the keys that are down at the viewer have become here. They come up as the
+/// same, whatever is held by then.
+#[derive(Default)]
+pub struct Pressed(BTreeMap<i32, i32>);
+impl Pressed {
+    pub fn down(&mut self, key: i32, modifiers: i32, terminal: impl Fn() -> bool) -> (i32, i32) {
+        let (now, modifiers) = match MAC.load(Ordering::Relaxed) {
+            true => habit(key, modifiers, &terminal),
+            false => (key, modifiers),
+        };
+        self.0.insert(key, now);
+        (now, shortcut(b'K', now, modifiers, terminal))
+    }
+    pub fn up(&mut self, key: i32) -> i32 {
+        self.0.remove(&key).unwrap_or(key)
     }
 }
 
@@ -164,6 +217,44 @@ mod tests {
         assert_eq!(terminal(24, COMMAND), CONTROL);
         // Everything else is as it was pressed.
         assert_eq!(terminal(8, CONTROL), CONTROL);
+    }
+
+    #[test]
+    fn keys_of_a_mac_do_the_same_here() {
+        let app = |key, modifiers| habit(key, modifiers, || false);
+        let terminal = |key, modifiers| habit(key, modifiers, || true);
+        // By words.
+        for key in [LEFT, RIGHT, BACKSPACE, DELETE] {
+            assert_eq!(app(key, OPTION), (key, CONTROL));
+        }
+        assert_eq!(app(LEFT, OPTION | SHIFT), (LEFT, CONTROL | SHIFT));
+        assert_eq!(terminal(RIGHT, OPTION), (RIGHT, CONTROL));
+        assert_eq!(terminal(BACKSPACE, OPTION), (BACKSPACE, OPTION));
+        // To the ends of the line and of everything.
+        assert_eq!(app(LEFT, COMMAND), (HOME, 0));
+        assert_eq!(app(RIGHT, COMMAND | SHIFT), (END, SHIFT));
+        assert_eq!(app(UP, COMMAND), (HOME, CONTROL));
+        assert_eq!(app(DOWN, COMMAND | SHIFT), (END, CONTROL | SHIFT));
+        assert_eq!(app(BACKSPACE, COMMAND), (BACKSPACE, CONTROL | SHIFT));
+        assert_eq!(terminal(BACKSPACE, COMMAND), (U, CONTROL));
+        // Editors move lines with the first one, on both systems.
+        for (key, modifiers) in [(UP, OPTION), (LEFT, COMMAND | OPTION), (8, COMMAND)] {
+            assert_eq!(app(key, modifiers), (key, modifiers));
+        }
+    }
+
+    #[test]
+    fn a_key_comes_up_as_what_went_down() {
+        let mut pressed = Pressed::default();
+        let app = || false;
+        assert_eq!(pressed.down(LEFT, COMMAND, app), (LEFT, CONTROL));
+        assert_eq!(pressed.up(LEFT), LEFT);
+        MAC.store(true, Ordering::Relaxed);
+        assert_eq!(pressed.down(LEFT, COMMAND, app), (HOME, 0));
+        assert_eq!(pressed.down(8, COMMAND, app), (8, CONTROL));
+        MAC.store(false, Ordering::Relaxed);
+        assert_eq!([LEFT, 8, 0].map(|key| pressed.up(key)), [HOME, 8, 0]);
+        assert_eq!(pressed.up(LEFT), LEFT);
     }
 
     #[test]

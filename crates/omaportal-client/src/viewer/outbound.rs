@@ -296,11 +296,12 @@ impl Drop for Sender {
         }
     }
 }
-/// The first thing to say. Whoever sits there sees who is using that computer.
+/// The first thing to say. Whoever sits there sees who is using that computer, and
+/// Linux takes the keys of a Mac for what they mean there.
 pub fn introduce(mut socket: &UnixStream) -> io::Result<()> {
     let name = crate::settings::computer().replace(char::is_control, " ");
     let name: String = name.chars().take(60).collect();
-    writeln!(socket, "NAME {name}")
+    writeln!(socket, "FROM {} {name}", std::env::consts::OS)
 }
 impl Sender {
     pub fn start(
@@ -876,7 +877,8 @@ mod tests {
         introduce(&socket)?;
         drop(socket);
         let said: Vec<_> = BufReader::new(peer).lines().collect::<io::Result<_>>()?;
-        assert_eq!(said, [format!("NAME {}", crate::settings::computer())]);
+        let system = if cfg!(target_os = "macos") { "macos" } else { "linux" };
+        assert_eq!(said, [format!("FROM {system} {}", crate::settings::computer())]);
         Ok(())
     }
 

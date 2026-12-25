@@ -29,9 +29,22 @@ what every app can do:
 | Everything else with Super | Your desktop |
 | Everything without Super | The app, unless your desktop uses it |
 
-On a Mac, ⌘ takes the place of Super, and with any other letter it is Ctrl for
-the app. The shortcuts of the desktop over there do nothing in an app mirror.
+The shortcuts of the desktop over there do nothing in an app mirror.
 Ctrl+Alt+Delete can't close its windows, for example.
+
+If you sit at a Mac, ⌘ takes the place of Super, and with any other letter it is
+Ctrl for the app. What moves through text and deletes it works as in your other
+apps:
+
+| You press | What happens |
+| --- | --- |
+| ⌥ + ←, → or ⌫ | Goes on by a word, or deletes one |
+| ⌘ + ← or → | Goes to the start or the end of the line |
+| ⌘ + ↑ or ↓ | Goes to the start or the end of the text |
+| ⌘ + ⌫ | Deletes everything before it in the line, in most apps |
+
+A [whole desktop](linux-computers.md#the-whole-desktop) gets all keys as they are,
+with ⌘ as Super and ⌥ as Alt.
 
 ## The toolbar
 

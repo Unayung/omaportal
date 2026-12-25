@@ -33,6 +33,7 @@ struct Session {
     stage: Mutex<Stage>,
     /// Without them, the viewer only looks.
     hands: Option<Hands>,
+    pressed: Mutex<keys::Pressed>,
     /// What the viewer asked for, or what followed when that closed.
     window: Mutex<Window>,
     /// Keys get to a window on the stage, or to the program that locked this computer.
@@ -137,6 +138,7 @@ fn show(mut stage: Stage, window: Window, name: String, rate: i32, allowed: bool
     let session = SESSION.get_or_init(|| Session {
         stage: Mutex::new(stage),
         hands,
+        pressed: Default::default(),
         window: Mutex::new(window),
         focused: AtomicBool::new(screens::locked()),
     });
@@ -291,18 +293,27 @@ pub fn post(kind: u8, a: i32, b: i32, c: i32, modifiers: i32) -> bool {
     let Some((session, hands)) = control() else {
         return false;
     };
-    let key = kind == b'K';
-    if key && keys::modifier(a) == Some(COMMAND) {
+    if kind != b'K' {
+        let modifiers = keys::shortcut(kind, a, modifiers, terminal);
+        return hands.post(kind, a, b, c, modifiers);
+    }
+    if keys::modifier(a) == Some(COMMAND) {
         return true;
     }
-    if key && b != 0 {
-        clipboard::keyed();
-        if !session.focus() {
-            return false;
-        }
+    if b == 0 {
+        let key = session.pressed.lock().unwrap().up(a);
+        return hands.post(kind, key, 0, 0, modifiers);
     }
-    let modifiers = keys::shortcut(kind, a, modifiers, terminal);
-    hands.post(kind, a, b, c, modifiers)
+    clipboard::keyed();
+    if !session.focus() {
+        return false;
+    }
+    // Apps repeat a key by themselves while it is held.
+    if c != 0 {
+        return true;
+    }
+    let (key, modifiers) = session.pressed.lock().unwrap().down(a, modifiers, terminal);
+    hands.post(kind, key, b, 0, modifiers)
 }
 
 fn control() -> Option<(&'static Session, &'static Hands)> {

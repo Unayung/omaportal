@@ -66,7 +66,7 @@ pub const NAME: &str = "mac";
 /// Why there is nothing to see.
 pub const BLIND: &str = "Enable Screen Recording for omaportal";
 /// macOS shows by itself that someone sees the screen, but not who.
-pub fn introduced(_name: &str) {}
+pub fn introduced(_system: &str, _name: &str) {}
 /// The key that pastes, and what is held with it.
 pub fn paste() -> (i32, i32) {
     (9, COMMAND)
