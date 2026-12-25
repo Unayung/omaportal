@@ -46,6 +46,11 @@ impl Incoming {
                 },
             );
         }
+        // Whose computer it is, in the words of its user.
+        if let Some(name) = text.strip_prefix("NAME ") {
+            system::introduced(name);
+            return Ok(Action::Continue);
+        }
         // Keep frame ACKs and heartbeat traffic on the stack.
         let mut parts = [""; 5];
         let mut count = 0;
@@ -187,5 +192,7 @@ fn paste_commit_and_cancel() -> Result<()> {
     assert!(parse(&mut input, "I 1 A").is_err());
     assert!(parse(&mut input, "X 5 3 0 3 extra").is_err());
     assert!(parse(&mut input, "P 3").is_err());
+    let named = parse(&mut input, "NAME Sam's desk 2")?;
+    assert!(matches!(named, Action::Continue));
     Ok(())
 }

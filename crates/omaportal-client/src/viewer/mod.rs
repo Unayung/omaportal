@@ -521,6 +521,7 @@ fn view(
     if transfers && clipboard.0.is_none() {
         clipboard.0 = Selection::open(&o.machine.id);
     }
+    outbound::introduce(&socket)?;
     let tx = Sender::start(&socket, transfers, clipboard.0.clone())?;
     let stream = Stream::new(system::codec::wanted(settings.sharp));
     let mut frames = Frames::default();

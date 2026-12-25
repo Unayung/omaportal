@@ -143,6 +143,7 @@ crates/omaportal-host/src/host/linux/pattern.rs
 crates/omaportal-host/src/host/linux/picture.rs
 crates/omaportal-host/src/host/linux/rate.rs
 crates/omaportal-host/src/host/linux/screens.rs
+crates/omaportal-host/src/host/linux/sign.rs
 crates/omaportal-host/src/host/linux/stage.rs
 crates/omaportal-host/src/host/linux/still.rs
 crates/omaportal-host/src/host/linux/video.rs
@@ -224,6 +225,7 @@ linux/omaportal-manager.service
 linux/omaportal-notifications
 linux/omaportal-offline-symbolic.svg
 linux/omaportal-saved
+linux/omaportal-shared-symbolic.svg
 linux/omaportal-symbolic.svg
 linux/omaportal-tray
 linux/omaportal.desktop

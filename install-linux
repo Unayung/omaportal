@@ -25,7 +25,7 @@ SOURCE = "source.tar.gz"
 VERSION = "version"
 SCRIPTS = ("omaportal-tray", "omaportal-notifications", "omaportal-saved")
 ICON = Path("icons/hicolor/scalable/apps/omaportal.svg")
-TRAY_ICONS = tuple(f"omaportal{state}-symbolic.svg" for state in ("", "-idle", "-connecting", "-offline"))
+TRAY_ICONS = tuple(f"omaportal{state}-symbolic.svg" for state in ("", "-idle", "-connecting", "-offline", "-shared"))
 # Earlier versions had these.
 RETIRED = ("omaportal-drop", "doctor")
 EXECUTABLES = (*PROGRAMS, "install-linux", *("linux/" + name for name in SCRIPTS))

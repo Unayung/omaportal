@@ -14,6 +14,7 @@ mod pattern;
 mod picture;
 mod rate;
 mod screens;
+mod sign;
 mod stage;
 mod still;
 mod video;
@@ -133,6 +134,11 @@ pub fn focus() {
 }
 pub fn resize(size: Size) {
     whole::resize(size).unwrap_or_else(|| mirror::resize(size));
+}
+
+/// The viewer says whose it is.
+pub fn introduced(name: &str) {
+    sign::introduced(name);
 }
 
 /// The key that pastes, and what is held with it.

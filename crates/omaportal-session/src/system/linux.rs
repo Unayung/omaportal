@@ -65,6 +65,23 @@ pub fn runtime() -> Option<PathBuf> {
     runtime.filter(|path| path.is_absolute())
 }
 
+/// What its user calls this computer. Most only have the name that others in the
+/// network know.
+pub fn computer() -> String {
+    let given = std::fs::read_to_string("/etc/machine-info").unwrap_or_default();
+    let network = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
+    called(&given, &network)
+}
+fn called(given: &str, network: &str) -> String {
+    let given = given
+        .lines()
+        .find_map(|line| line.strip_prefix("PRETTY_HOSTNAME="))
+        .map(|name| name.trim_matches(['"', '\'']))
+        .filter(|name| !name.is_empty());
+    let short = network.trim().split('.').next();
+    given.or(short).unwrap_or_default().to_owned()
+}
+
 /// The user at the other end.
 pub fn peer(socket: &UnixStream) -> io::Result<libc::uid_t> {
     let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
@@ -217,6 +234,15 @@ pub fn offer(title: &str, body: &str, button: &str, command: &[String]) -> bool 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn this_computer_has_a_name() {
+        assert_eq!(called("", "desk.example.org\n"), "desk");
+        let given = "ICON_NAME=computer\nPRETTY_HOSTNAME=\"Sam's desk\"\n";
+        assert_eq!(called(given, "desk\n"), "Sam's desk");
+        assert_eq!(called("PRETTY_HOSTNAME=\n", "desk\n"), "desk");
+        assert!(!computer().is_empty());
+    }
 
     #[test]
     fn programs_know_their_installation() {

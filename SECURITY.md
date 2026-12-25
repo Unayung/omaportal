@@ -73,6 +73,11 @@ there, just as they can run anything else in your account there.
   concurrent local input. Use `--view-only` to suppress remote input
   and transfers. Opening an app or creating a virtual display can still
   change the desktop. An SSH user can request a different session.
+- **Who is connected.** A viewer tells the other computer the name of yours. Linux
+  shows it there with [a way to end the
+  connection](docs/linux-computers.md#who-uses-your-computer), and macOS shows by itself
+  that somebody sees the screen. That is information, not protection: anyone with a
+  shell can leave the name out, give another one or stop the program that shows it.
 - **Links.** If you choose so in the setup, the Mac can open pages in the
   Linux browser: one for each click or key in a mirror, within seconds of it,
   and only `http` and `https`. Linux can have the Mac open that page itself.

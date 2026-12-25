@@ -64,6 +64,19 @@ unlike [with a Mac](sessions.md#the-apple-screen-sharing-control-channel).
 After a restart, there is no desktop until someone logs in over there. The mirror
 says so and begins as soon as that has happened.
 
+## Who uses your computer
+
+When another computer opens something of yours, a notification says which one it is
+and what it opened. An icon in the panel stays for as long as that lasts, and its menu
+lists every window and screen that is open elsewhere. **Disconnect** is in both. It ends
+everything that this computer has open, and nothing opens again until somebody over there
+chooses **Connect again**. Whoever was here in the last ten minutes isn't announced again.
+
+This keeps you informed, but it keeps nobody out who can log in over SSH. Remove their key
+from `~/.ssh/authorized_keys` for that. The list of your windows in someone's launcher, with
+small pictures of them, doesn't count as a visit. The sign needs the same as [the
+tray](tray.md), and Omarchy puts its icon behind the arrow in the bar.
+
 ## Things to know
 
 - Some windows don't show up in pictures of the screen, such as those of password

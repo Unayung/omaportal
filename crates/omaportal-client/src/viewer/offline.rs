@@ -38,6 +38,8 @@ pub struct Offline {
     command: Vec<String>,
     /// The user has to do something elsewhere first.
     patient: bool,
+    /// Nothing changes unless the user wants it.
+    settled: bool,
     from: Instant,
     drawn: Option<Card>,
 }
@@ -49,6 +51,7 @@ impl Offline {
             choices: vec![],
             command: vec![],
             patient: false,
+            settled: false,
             from: Instant::now(),
             drawn: None,
         };
@@ -66,6 +69,7 @@ impl Offline {
         };
         self.choices = buttons.iter().map(|(choice, _)| *choice).collect();
         self.patient = false;
+        self.settled = false;
         self.from = Instant::now();
         // It may say the same as the last one, before the picture was back.
         self.drawn = None;
@@ -84,6 +88,7 @@ impl Offline {
             Kind::Locked | Kind::Unlock if o.unlock_command().is_some() => (Unlock, "Unlock"),
             Kind::Closed if known => (Reopen, "Open again"),
             Kind::Closed => (Another, "Choose a window"),
+            Kind::Ended => (Retry, "Connect again"),
             _ => match &terminal {
                 Some((label, _)) => (Terminal, *label),
                 None => (Retry, "Try again"),
@@ -103,6 +108,7 @@ impl Offline {
             trouble.kind,
             Kind::Offline | Kind::Unknown | Kind::Silent | Kind::Refused | Kind::Dropped
         );
+        self.settled = trouble.kind == Kind::Ended;
         if trouble.kind == Kind::Dropped {
             self.from += QUIET;
         }
@@ -185,7 +191,7 @@ impl Offline {
             let choice = self.poll(d, &note)?;
             // A waking click must not approve an offer from before the
             // suspend. Look what is wrong now first.
-            if resumed() && choice != Some(Close) {
+            if resumed() && choice != Some(Close) && !self.settled {
                 return Ok(Retry);
             }
             if let Some(choice) = choice {
@@ -270,6 +276,12 @@ pub(super) mod tests {
         offline.explain(&Trouble::new(Kind::Closed, "m5", ""), &o);
         assert_eq!(offline.choices, [Another, Close]);
         assert_eq!(offline.note(None), "");
+        // Someone over there didn't want it. Waking up is no reason to go on.
+        offline.explain(&Trouble::told("m5", "ended", "Somebody ended this"), &o);
+        assert_eq!(offline.choices, [Retry, Close]);
+        offline.from -= SETTLE;
+        click(&offline, size, 1);
+        assert_eq!(offline.wait_unless(d, None, || true)?, Close);
         offline.explain(&Trouble::new(Kind::Silent, "m5", ""), &o);
         assert_eq!(
             offline.note(Some(Duration::from_millis(3100))),

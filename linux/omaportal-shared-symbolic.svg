@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <!-- SPDX-License-Identifier: MPL-2.0 -->
+  <ellipse cx="4.75" cy="8" rx="2.75" ry="6" fill="none" stroke="#9aa5ce" stroke-width="1.5"/>
+  <path d="M9 3.75V12.6L11 10.85L12.3 13.6L13.9 12.85L12.6 10.15L15.4 9.9Z" fill="#9aa5ce"/>
+</svg>

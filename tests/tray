@@ -51,7 +51,9 @@ from gi.repository import Gio, GLib
 import gi
 import json
 import os
+import select
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -232,5 +234,104 @@ try:
 finally:
     manager.communicate(timeout=3)
 wait(lambda: not owns_name())
-print("Omaportal tray and wrapper passed on private D-Bus")
+
+# Who uses this computer from elsewhere. Without a bus, there is nobody to tell.
+place = str(Path("sharing").absolute())
+alone = {k: v for k, v in os.environ.items() if k != "DBUS_SESSION_BUS_ADDRESS"}
+assert subprocess.run([tray, "--sharing", place], env=alone, timeout=3).returncode == 1
+notes = []
+service = "org.freedesktop.Notifications"
+
+
+def notified(bus, sender, path, iface, method, args, invocation):
+    notes.append((method, args.unpack()))
+    invocation.return_value(v("(u)", (len(notes),)) if method == "Notify" else None)
+
+
+info = Gio.DBusNodeInfo.new_for_xml(f"""<node><interface name="{service}">
+<method name="Notify"><arg type="s" direction="in"/><arg type="u" direction="in"/><arg type="s" direction="in"/>
+<arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="as" direction="in"/>
+<arg type="a{{sv}}" direction="in"/><arg type="i" direction="in"/><arg type="u" direction="out"/></method>
+<method name="CloseNotification"><arg type="u" direction="in"/></method>
+</interface></node>""")
+bus.register_object("/org/freedesktop/Notifications", info.interfaces[0], notified, None, None)
+Gio.bus_own_name_on_connection(bus, service, Gio.BusNameOwnerFlags.NONE, None, None)
+
+
+def begin():
+    helper = subprocess.Popen([tray, "--sharing", place], stdout=subprocess.PIPE)
+    assert helper.stdout.read() == b""  # From now on, it can be reached.
+    return helper
+
+
+def guest(**seen):
+    connection = socket.socket(socket.AF_UNIX)
+    connection.settimeout(3)
+    connection.connect(place)
+    seen = dict(name="book", address="192.0.2.5", what="app", app="Files", control=True) | seen
+    connection.sendall(json.dumps(seen).encode() + b"\n")
+    return connection
+
+
+def shown():
+    return [args[3:5] for method, args in notes if method == "Notify"]
+
+
+def there(sender):
+    return bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                         "NameHasOwner", v("(s)", (sender,)), None, Gio.DBusCallFlags.NONE, 1500, None).unpack()[0]
+
+
+registered.clear()
+helper = begin()
+try:
+    subprocess.run([tray, "--sharing", place], check=True, timeout=2)  # One is enough.
+    files = guest()
+    wait(lambda: registered and shown())
+    name = registered[0][0]
+    assert list(labels()) == ["book · 192.0.2.5", "Files", "Disconnect book"]
+    p = props()
+    assert p["Id"] == "omaportal-sharing" and p["ItemIsMenu"]
+    assert p["ToolTip"][2:] == ("book uses this computer", "book: Files")
+    assert (Path(p["IconThemePath"]) / f"{p['IconName']}.svg").is_file()
+    assert shown() == [("book uses this computer", "It has Files open.")]
+    assert notes[0][1][5] == ["end", "Disconnect"]
+    # The same computer is no news. Another one is, even if it only looks.
+    mail = guest(app="Mail")
+    wait(lambda: "Mail" in labels())
+    looks = guest(name="", address="192.0.2.6", what="desktop", app="", control=False)
+    wait(lambda: len(shown()) == 2)
+    assert shown()[1] == ("192.0.2.6 watches this computer", "It has the whole desktop open.")
+    assert "Whole desktop (view only)" in labels() and "192.0.2.6" in labels()
+    assert props()["ToolTip"][2] == "2 computers use this one"
+    click(labels()["Disconnect book"])
+    for connection in (files, mail):
+        assert connection.recv(9) == b"end\n"
+        connection.close()
+    wait(lambda: "Files" not in labels() and "192.0.2.6" in labels())
+    wait(lambda: ("CloseNotification", (1,)) in notes)
+    # The button of the notification does the same.
+    bus.emit_signal(None, "/org/freedesktop/Notifications", service, "ActionInvoked",
+                    v("(us)", ([n for n, note in enumerate(notes, 1) if note[0] == "Notify"][1], "end")))
+    wait(lambda: select.select([looks], [], [], 0)[0])
+    assert looks.recv(9) == b"end\n"
+    looks.close()
+    # With the last one, the icon goes. Someone who is back soon isn't announced again.
+    wait(lambda: not there(name))
+    again = guest()
+    wait(lambda: len(registered) == 2)
+    name = registered[1][0]
+    assert "Files" in labels() and len(shown()) == 2
+finally:
+    helper.kill()
+    helper.wait()
+assert again.recv(9) == b""
+helper = begin()  # What is left of the last one is not in the way.
+again = guest(what="screen", app="")
+wait(lambda: len(registered) == 3)
+name = registered[2][0]
+assert "Screen of its own" in labels()
+helper.kill()
+helper.wait()
+print("Omaportal tray, sharing sign and wrapper passed on private D-Bus")
 PY

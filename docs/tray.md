@@ -22,6 +22,9 @@ If several computers are saved, one that is offline or connecting takes
 priority. The icon has one color, so that panels such as Omarchy's can draw it
 in that of the theme.
 
+On a computer whose windows are open elsewhere, another icon shows [who uses
+it](linux-computers.md#who-uses-your-computer).
+
 **Start at login** in the menu [connects your default Mac](manager.md#start-at-login)
 whenever you log in. It is off until you choose it, and only there on systems
 with systemd.

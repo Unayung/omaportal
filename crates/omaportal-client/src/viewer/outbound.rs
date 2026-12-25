@@ -296,6 +296,12 @@ impl Drop for Sender {
         }
     }
 }
+/// The first thing to say. Whoever sits there sees who is using that computer.
+pub fn introduce(mut socket: &UnixStream) -> io::Result<()> {
+    let name = crate::settings::computer().replace(char::is_control, " ");
+    let name: String = name.chars().take(60).collect();
+    writeln!(socket, "NAME {name}")
+}
 impl Sender {
     pub fn start(
         socket: &UnixStream,
@@ -862,7 +868,17 @@ fn write_loop(s: &State, w: &mut UnixStream) -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::protocol::line;
-    use std::io::{BufReader, Read};
+    use std::io::{BufRead, BufReader, Read};
+
+    #[test]
+    fn says_whose_viewer_it_is() -> Result<()> {
+        let (socket, peer) = UnixStream::pair()?;
+        introduce(&socket)?;
+        drop(socket);
+        let said: Vec<_> = BufReader::new(peer).lines().collect::<io::Result<_>>()?;
+        assert_eq!(said, [format!("NAME {}", crate::settings::computer())]);
+        Ok(())
+    }
 
     #[test]
     fn delayed_paste_does_not_starve_feedback() -> Result<()> {

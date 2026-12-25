@@ -7,6 +7,7 @@ use super::{
     clipboard, desktop, fail, greet,
     hands::Hands,
     rate, screens,
+    sign::{self, Seen},
     stage::{self, Stage, lua},
     video, windows,
 };
@@ -85,6 +86,8 @@ pub fn show(wanted: Desktop) -> Result<()> {
     // What the viewer opens belongs here.
     focus();
     let points = Size(points.0 as i32, points.1 as i32);
+    let seen = if own { Seen::Desktop } else { Seen::Screen };
+    sign::show(seen, wanted.allowed);
     greet(size, points, 1, wanted.allowed);
     video::start(wanted.rate, |error| fail(&error));
     if wanted.audio {

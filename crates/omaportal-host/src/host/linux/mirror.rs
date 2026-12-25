@@ -8,6 +8,7 @@ use super::{
     clipboard, desktop, exit, fail, greet,
     hands::Hands,
     keys, rate, screens,
+    sign::{self, Seen},
     stage::{SCALE, Stage, lua},
     video,
     windows::{self, Window},
@@ -67,8 +68,9 @@ pub fn window(id: u32, pid: i32, rate: i32, allowed: bool) -> Result<()> {
     let windows = windows::all()?;
     let window = windows.into_iter().find(|w| w.id == id && w.pid == pid);
     let window = window.context(GONE)?;
-    Apps::installed().owner(&window).context(GONE)?;
-    show(Stage::raise(size(&window))?, window, rate, allowed)
+    let apps = Apps::installed();
+    let name = apps.name(&apps.owner(&window).context(GONE)?, &window);
+    show(Stage::raise(size(&window))?, window, name, rate, allowed)
 }
 
 pub fn mirror(bundle: &str, rate: i32, allowed: bool, front: bool) -> Result<()> {
@@ -98,7 +100,7 @@ pub fn mirror(bundle: &str, rate: i32, allowed: bool, front: bool) -> Result<()>
     let (id, pid) = (window.id, window.pid);
     let (name, title) = (apps.name(bundle, &window), clean(window.title_or_class()));
     send(format!("TARGET\t{id}\t{pid}\t{name}\t{title}\n").as_bytes());
-    show(stage, window, rate, allowed)
+    show(stage, window, name, rate, allowed)
 }
 
 /// Starts an app on this stage and waits for its window.
@@ -123,7 +125,7 @@ fn open(apps: &Apps, bundle: &str, stage: &Stage) -> Result<Window> {
     bail!("App opened without a shareable window. Try Desktop.")
 }
 
-fn show(mut stage: Stage, window: Window, rate: i32, allowed: bool) -> Result<()> {
+fn show(mut stage: Stage, window: Window, name: String, rate: i32, allowed: bool) -> Result<()> {
     // Nothing gets lost between this and the first look.
     let events = hyprland::events().context("Hyprland doesn't answer")?;
     stage.take(&window.address)?;
@@ -138,6 +140,7 @@ fn show(mut stage: Stage, window: Window, rate: i32, allowed: bool) -> Result<()
         window: Mutex::new(window),
         focused: AtomicBool::new(screens::locked()),
     });
+    sign::show(Seen::App(name), allowed);
     greet(size, Size(size.0 / SCALE, size.1 / SCALE), 0, allowed);
     video::start(rate, |error| fail(&error));
     audio::start(app);

@@ -237,6 +237,7 @@ unsafe extern "C" {
         encoding: u32,
         external: u8,
     ) -> Text;
+    fn CFStringGetCString(text: Text, buffer: *mut u8, len: isize, encoding: u32) -> u8;
     fn CFRelease(object: *const libc::c_void);
     fn CFUserNotificationDisplayAlert(
         timeout: f64,
@@ -262,11 +263,11 @@ unsafe extern "C" {
         main: Text,
     ) -> i32;
 }
+const UTF8: u32 = 0x0800_0100;
 /// Text as macOS keeps it.
 pub struct Words(pub Text);
 impl Words {
     pub fn new(text: &str) -> Self {
-        const UTF8: u32 = 0x0800_0100;
         let (bytes, len) = (text.as_ptr(), text.len() as isize);
         // SAFETY: It copies them.
         Self(unsafe { CFStringCreateWithBytes(std::ptr::null(), bytes, len, UTF8, 0) })
@@ -278,6 +279,27 @@ impl Drop for Words {
             unsafe { CFRelease(self.0) }
         }
     }
+}
+
+#[link(name = "SystemConfiguration", kind = "framework")]
+unsafe extern "C" {
+    fn SCDynamicStoreCopyComputerName(store: *const libc::c_void, encoding: *mut u32) -> Text;
+}
+/// What its user calls this computer.
+pub fn computer() -> String {
+    let mut bytes = [0u8; 256];
+    // SAFETY: Nothing is needed for it, and the text goes after it was copied.
+    let copied = unsafe {
+        let name = Words(SCDynamicStoreCopyComputerName(
+            std::ptr::null(),
+            std::ptr::null_mut(),
+        ));
+        !name.0.is_null()
+            && CFStringGetCString(name.0, bytes.as_mut_ptr(), bytes.len() as isize, UTF8) != 0
+    };
+    let name = std::ffi::CStr::from_bytes_until_nul(&bytes).ok();
+    let name = name.filter(|_| copied).map(|name| name.to_string_lossy());
+    name.unwrap_or_default().into_owned()
 }
 
 const NOTE: libc::c_ulong = 1;
@@ -364,6 +386,11 @@ mod tests {
         let flags = unsafe { libc::fcntl(socket()?.as_raw_fd(), libc::F_GETFL) };
         assert!(flags & libc::O_NONBLOCK != 0);
         Ok(())
+    }
+
+    #[test]
+    fn this_computer_has_a_name() {
+        assert!(!computer().is_empty());
     }
 
     #[test]

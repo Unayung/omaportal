@@ -33,6 +33,8 @@ pub enum Kind {
     Empty,
     /// The window or its app is gone.
     Closed,
+    /// Somebody at the other computer didn't want this anymore.
+    Ended,
     /// The connection broke, for whatever reason.
     Dropped,
     /// The unlock command didn't work.
@@ -103,6 +105,7 @@ impl Trouble {
         let kind = match code {
             "locked" => Locked,
             "asleep" => Asleep,
+            "ended" => Ended,
             _ if starts(&["Enable Screen Recording"]) => Capture,
             _ if starts(&["Nobody is logged in"]) => Empty,
             _ if starts(&["Window no longer", "Window closed", "Application closed"]) => Closed,
@@ -140,6 +143,7 @@ impl Trouble {
             Asleep => format!("The display of {mac} is asleep"),
             Empty => format!("Nobody is logged in to {mac}"),
             Closed => "This window is gone".into(),
+            Ended => format!("{mac} ended the connection"),
             Dropped => format!("Lost the connection to {mac}"),
             Unlock => format!("Couldn’t unlock {mac}"),
             Other => format!("{mac} reports a problem"),
@@ -180,6 +184,7 @@ impl Trouble {
             Asleep => format!("Wake {} to continue.", self.name()),
             Empty => "Log in there to continue.".into(),
             Closed => format!("It was closed on {}.", self.name()),
+            Ended => "Somebody chose Disconnect there.".into(),
             Dropped => String::new(),
             Settings | Unlock | Other | Failed => self.detail.clone(),
         }
@@ -203,7 +208,7 @@ impl Trouble {
     /// How long to wait before the next try. Without one, the user decides.
     pub fn delay(&self, tries: u32) -> Option<Duration> {
         match self.kind {
-            Closed | Unlock | Other | Failed => None,
+            Closed | Ended | Unlock | Other | Failed => None,
             Dropped if tries == 0 => Some(Duration::ZERO),
             Offline | Unknown | Silent | Refused | Dropped | Locked | Asleep | Empty => {
                 Some(Duration::from_millis(400 << tries.min(4)))
@@ -374,6 +379,7 @@ mod tests {
             ("failed", "Window closed.", Closed),
             ("failed", "Application closed", Closed),
             ("failed", "Virtual display unavailable", Other),
+            ("ended", "Somebody ended this at the other computer", Ended),
             // Only the code may lead to a sign-in.
             ("failed", "locked", Other),
         ] {

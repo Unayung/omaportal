@@ -1,14 +1,21 @@
 #!/usr/bin/env python3
-"""Optional StatusNotifierItem of the Linux connection manager, which starts it
-and writes a line of JSON whenever there is something new to show."""
+"""Optional icons in panels that support StatusNotifierItem.
 
+The connection manager starts one, and writes a line of JSON whenever there is
+something new to show. The other one shows who uses this computer from elsewhere.
+The first window or screen that is open there starts it, with --sharing and a
+socket, where each of them says what it is."""
+
+import html
 import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import subprocess
 import sys
 import threading
+import time
 
 try:
     from gi.repository import Gio, GLib
@@ -17,7 +24,6 @@ except (ImportError, ValueError):
 
 V = GLib.Variant
 CLI = str(Path(__file__).absolute().with_name("omaportal"))
-NAME = "org.omaportal.Tray"
 WATCHER = "org.kde.StatusNotifierWatcher"
 ITEM = "org.kde.StatusNotifierItem"
 MENU = "com.canonical.dbusmenu"
@@ -75,21 +81,38 @@ STATES = {
 }
 
 
-class Tray:
-    def __init__(self, bus, line):
+NOTIFICATIONS = "org.freedesktop.Notifications"
+
+
+def notify(bus, summary, body="", actions=(), seconds=-1, then=None):
+    """What a desktop without notifications doesn't show stays in the menu."""
+    def shown(bus, result):
+        try:
+            number = bus.call_finish(result).unpack()[0]
+        except GLib.Error:
+            return
+        if then:
+            then(number)
+
+    bus.call(NOTIFICATIONS, "/org/freedesktop/Notifications", NOTIFICATIONS, "Notify",
+             V("(susssasa{sv}i)", ("Omaportal", 0, "omaportal", summary, html.escape(body, quote=False), actions,
+                                   {"desktop-entry": V("s", "omaportal")}, seconds * 1000 if seconds > 0 else -1)),
+             None, Gio.DBusCallFlags.NO_AUTO_START, 2000, None, shown)
+
+
+class Item:
+    """An icon and its menu. Whoever has one says what is in it."""
+
+    def __init__(self, bus, name, opens_menu=False):
         self.bus = bus
         self.watcher = None
-        self.busy = None
-        self.message = ""
-        self.clear_timer = None
         self.revision = 0
         self.rows = {}
         self.actions = {}
         self.ids = {}
-        self.state = None
         self.item = {
             "Category": V("s", "Communications"),
-            "Id": V("s", "omaportal"),
+            "Id": V("s", name),
             "Title": V("s", "Omaportal"),
             "Status": V("s", "Active"),
             "WindowId": V("u", 0),
@@ -102,7 +125,7 @@ class Tray:
             "AttentionIconPixmap": V("a(iiay)", []),
             "AttentionMovieName": V("s", ""),
             "ToolTip": V("(sa(iiay)ss)", ("", [], "Omaportal", "")),
-            "ItemIsMenu": V("b", False),
+            "ItemIsMenu": V("b", opens_menu),
             "Menu": V("o", MENU_PATH),
         }
         self.menu = {
@@ -111,7 +134,7 @@ class Tray:
             "Status": V("s", "normal"),
             "IconThemePath": V("as", []),
         }
-        self.received(line, emit=False)
+        self.refresh(emit=False)
         item = interface(ITEM, self.item, {
             "Activate": ("i i", ""), "SecondaryActivate": ("i i", ""),
             "ContextMenu": ("i i", ""), "Scroll": ("i s", ""),
@@ -148,113 +171,51 @@ class Tray:
         self.bus.call(owner, "/StatusNotifierWatcher", WATCHER, "RegisterStatusNotifierItem",
                       V("(s)", (ITEM_PATH,)), None, Gio.DBusCallFlags.NONE, 3000, None, registered)
 
-    def received(self, line, emit=True):
-        self.status = json.loads(line)
-        self.refresh(emit)
+    def add(self, key, label=None, action=None, checked=None):
+        # Never recycle an old menu ID for a different machine or action.
+        i = self.ids.setdefault(key, len(self.ids) + 1)
+        if label is None:
+            self.rows[i] = {"type": V("s", "separator")}
+            return
+        enabled = action is not None and self.allows(action)
+        self.rows[i] = {"label": V("s", label.replace("_", "__")), "enabled": V("b", enabled)}
+        if checked is not None:
+            self.rows[i] |= {"toggle-type": V("s", "checkmark"), "toggle-state": V("i", checked)}
+        if enabled:
+            self.actions[i] = action
 
     def refresh(self, emit=True):
-        rows = {0: {"children-display": V("s", "submenu")}}
-        actions = {}
-
-        def add(key, label=None, action=None, checked=None):
-            # Never recycle an old menu ID for a different machine or action.
-            i = self.ids.setdefault(key, len(self.ids) + 1)
-            if label is None:
-                rows[i] = {"type": V("s", "separator")}
-                return
-            enabled = action is not None and (action == OPEN or not self.busy)
-            rows[i] = {"label": V("s", label.replace("_", "__")), "enabled": V("b", enabled)}
-            if checked is not None:
-                rows[i] |= {"toggle-type": V("s", "checkmark"), "toggle-state": V("i", checked)}
-            if enabled:
-                actions[i] = action
-
-        add("open", "Open Omaportal", OPEN)
-        add("divider")
-        lines = []
-        states = {}
-        for m in self.status["machines"]:
-            host, state = m["host"], m["state"]
-            lines.append(m.get("reason") or f"{host} · {STATES[state]}")
-            states.setdefault(state, lines[-1])
-            add(("state", m["id"]), lines[-1])
-            add(("reconnect", m["id"]), f"Reconnect {host}",
-                ("manager", "reconnect", "--machine", m["id"]))
-        if not lines:
-            lines.append("No computers yet")
-            add("empty", lines[-1])
-        if self.message:
-            lines.append(self.message)
-            add("message", self.message)
-        if shutil.which("systemctl"):
-            autostart = self.status["autostart"]
-            add("second divider")
-            add("autostart", "Start at login",
-                ("manager", "autostart", "off" if autostart else "on"), autostart)
-
-        state = next((s for s in STATES if s in states), "idle")
-        title = f"Omaportal: {states.get(state, lines[0])}"
-        if self.state != state:
-            self.state = state
-            self.item["IconName"] = V("s", ICONS[state])
-            if emit:
-                self.bus.emit_signal(None, ITEM_PATH, ITEM, "NewIcon", None)
-        # Some panels only show the first part.
-        rest = "\n".join(lines) if len(lines) > 1 else ""
-        self.item["ToolTip"] = V("(sa(iiay)ss)", ("", [], title, rest))
-        self.rows, self.actions = rows, actions
+        self.rows = {0: {"children-display": V("s", "submenu")}}
+        self.actions = {}
+        icon, title, lines = self.content()
+        changed = self.item["IconName"].unpack() != icon
+        self.item["IconName"] = V("s", icon)
+        self.item["ToolTip"] = V("(sa(iiay)ss)", ("", [], title, "\n".join(lines)))
         self.revision += 1
         if emit:
+            if changed:
+                self.bus.emit_signal(None, ITEM_PATH, ITEM, "NewIcon", None)
             self.bus.emit_signal(None, ITEM_PATH, ITEM, "NewToolTip", None)
             self.bus.emit_signal(None, MENU_PATH, MENU, "LayoutUpdated", V("(ui)", (self.revision, 0)))
 
+    def content(self):
+        """Adds the rows of the menu. Its icon, a title and what else there is to say."""
+        raise NotImplementedError
+
+    def allows(self, action):
+        return True
+
     def activate(self, action):
-        if action == OPEN:
-            args = [CLI, *OPEN]
-            # A viewer must outlive both the tray process group (killed by
-            # manager shutdown) and the manager's systemd control group.
-            if os.getenv("INVOCATION_ID") and shutil.which("systemd-run"):
-                args = ["systemd-run", "--user", "--scope", "--quiet", "--", *args]
-            command(args, self.opened)
-        elif action and not self.busy:
-            self.busy = action
-            self.message = "Reconnecting…" if "reconnect" in action else ""
-            self.refresh()
-            command([CLI, *action], self.finished, timeout=20)
+        raise NotImplementedError
 
-    def opened(self, done):
-        if not done:
-            self.report("Could not open Omaportal")
-
-    def finished(self, done):
-        failed = "Reconnect failed" if "reconnect" in self.busy else "Could not change that"
-        self.busy = None
-        self.report("" if done else failed)
-
-    def report(self, message):
-        if self.clear_timer:
-            GLib.source_remove(self.clear_timer)
-            self.clear_timer = None
-        self.message = message
-        self.refresh()
-        if message:
-            self.bus.call("org.freedesktop.Notifications", "/org/freedesktop/Notifications",
-                          "org.freedesktop.Notifications", "Notify",
-                          V("(susssasa{sv}i)", ("Omaportal", 0, "", "Omaportal", message, [], {}, -1)),
-                          None, Gio.DBusCallFlags.NO_AUTO_START, 2000, None, None)
-            self.clear_timer = GLib.timeout_add_seconds(12, self.clear)
-
-    def clear(self):
-        self.clear_timer = None
-        if not self.busy:
-            self.message = ""
-            self.refresh()
+    def clicked(self):
+        """Panels show the menu themselves."""
 
     def call(self, bus, sender, path, iface, method, params, invocation):
         try:
             if iface == ITEM:
                 if method in ("Activate", "SecondaryActivate"):
-                    self.activate(OPEN)
+                    self.clicked()
                 result = None
             else:
                 result = self.menu_call(method, params.unpack())
@@ -291,17 +252,299 @@ class Tray:
         return V("(b)", (False,))
 
 
-def main():
+class Tray(Item):
+    """The computers that the manager looks after."""
+
+    def __init__(self, bus, line):
+        self.busy = None
+        self.message = ""
+        self.clear_timer = None
+        self.status = json.loads(line)
+        super().__init__(bus, "omaportal")
+
+    def received(self, line):
+        self.status = json.loads(line)
+        self.refresh()
+
+    def allows(self, action):
+        return action == OPEN or not self.busy
+
+    def content(self):
+        self.add("open", "Open Omaportal", OPEN)
+        self.add("divider")
+        lines = []
+        states = {}
+        for m in self.status["machines"]:
+            host, state = m["host"], m["state"]
+            lines.append(m.get("reason") or f"{host} · {STATES[state]}")
+            states.setdefault(state, lines[-1])
+            self.add(("state", m["id"]), lines[-1])
+            self.add(("reconnect", m["id"]), f"Reconnect {host}",
+                ("manager", "reconnect", "--machine", m["id"]))
+        if not lines:
+            lines.append("No computers yet")
+            self.add("empty", lines[-1])
+        if self.message:
+            lines.append(self.message)
+            self.add("message", self.message)
+        if shutil.which("systemctl"):
+            autostart = self.status["autostart"]
+            self.add("second divider")
+            self.add("autostart", "Start at login",
+                ("manager", "autostart", "off" if autostart else "on"), autostart)
+
+        state = next((s for s in STATES if s in states), "idle")
+        # Some panels only show the first part.
+        title = f"Omaportal: {states.get(state, lines[0])}"
+        return ICONS[state], title, lines if len(lines) > 1 else []
+
+    def clicked(self):
+        self.activate(OPEN)
+
+    def activate(self, action):
+        if action == OPEN:
+            args = [CLI, *OPEN]
+            # A viewer must outlive both the tray process group (killed by
+            # manager shutdown) and the manager's systemd control group.
+            if os.getenv("INVOCATION_ID") and shutil.which("systemd-run"):
+                args = ["systemd-run", "--user", "--scope", "--quiet", "--", *args]
+            command(args, self.opened)
+        elif action and not self.busy:
+            self.busy = action
+            self.message = "Reconnecting…" if "reconnect" in action else ""
+            self.refresh()
+            command([CLI, *action], self.finished, timeout=20)
+
+    def opened(self, done):
+        if not done:
+            self.report("Could not open Omaportal")
+
+    def finished(self, done):
+        failed = "Reconnect failed" if "reconnect" in self.busy else "Could not change that"
+        self.busy = None
+        self.report("" if done else failed)
+
+    def report(self, message):
+        if self.clear_timer:
+            GLib.source_remove(self.clear_timer)
+            self.clear_timer = None
+        self.message = message
+        self.refresh()
+        if message:
+            notify(self.bus, "Omaportal", message)
+            self.clear_timer = GLib.timeout_add_seconds(12, self.clear)
+
+    def clear(self):
+        self.clear_timer = None
+        if not self.busy:
+            self.message = ""
+            self.refresh()
+
+
+# How long it stays after everybody has left, and nobody is new who comes back.
+KNOWN = 600
+
+
+class Guest:
+    """Another computer, by the windows and screens of this one that it has open."""
+
+    def __init__(self, name, address):
+        self.name = name or address or "Another computer"
+        self.address = address if name else ""
+        self.open = {}
+        self.notice = None
+
+    def controls(self):
+        return any(seen.get("control") for seen in self.open.values())
+
+    def does(self):
+        return f"{self.name} {'uses' if self.controls() else 'watches'} this computer"
+
+
+def named(seen):
+    """What someone has open, for a list."""
+    what = {"desktop": "Whole desktop", "screen": "Screen of its own"}.get(seen.get("what"), seen.get("app", ""))
+    return what if seen.get("control") else f"{what} (view only)"
+
+
+def told(seen):
+    """The same in a sentence."""
+    if seen.get("what") == "desktop":
+        return "It has the whole desktop open."
+    if seen.get("what") == "screen":
+        return "It has a screen of its own here."
+    return f"It has {seen.get('app', '')} open."
+
+
+class Guests(Item):
+    """Who uses this computer, and a way to end that."""
+
+    def __init__(self, bus, sharing):
+        self.sharing = sharing
+        super().__init__(bus, "omaportal-sharing", opens_menu=True)
+
+    def content(self):
+        guests = [guest for guest in self.sharing.guests.values() if guest.open]
+        lines = []
+        for number, guest in enumerate(guests):
+            key = guest.name, guest.address
+            if number:
+                self.add(("divider", key))
+            self.add(("guest", key), f"{guest.name} · {guest.address}" if guest.address else guest.name)
+            seen = [named(seen) for seen in guest.open.values()]
+            for row, text in enumerate(seen):
+                self.add(("open", key, row), text)
+            self.add(("end", key), f"Disconnect {guest.name}", guest)
+            lines.append(f"{guest.name}: {', '.join(seen)}")
+        title = guests[0].does() if len(guests) == 1 else f"{len(guests)} computers use this one"
+        return "omaportal-shared-symbolic", title, lines
+
+    def activate(self, action):
+        if action:
+            self.sharing.end(action)
+
+
+class Sharing:
+    """Hears from every window and screen that is open elsewhere, for as long as it is."""
+
+    def __init__(self, bus, path, loop):
+        self.bus = bus
+        self.loop = loop
+        self.guests = {}
+        self.item = None
+        self.leaving = None
+        self.server = socket.socket(socket.AF_UNIX)
+        # Another one had it, and it is gone. The name on the bus says so.
+        Path(path).unlink(missing_ok=True)
+        self.server.bind(path)
+        self.server.listen()
+        GLib.io_add_watch(self.server.fileno(), GLib.PRIORITY_DEFAULT, GLib.IO_IN, self.connected)
+        bus.signal_subscribe(NOTIFICATIONS, NOTIFICATIONS, "ActionInvoked", None, None,
+                             Gio.DBusSignalFlags.NONE, self.answered)
+        self.wait()
+
+    def connected(self, *_):
+        connection, _ = self.server.accept()
+        said = bytearray()
+        guest = None
+
+        def read(*_):
+            nonlocal guest
+            try:
+                more = connection.recv(4096)
+            except OSError:
+                more = b""
+            if not more:
+                connection.close()
+                if guest:
+                    self.left(guest, connection)
+                return False
+            said.extend(more)
+            if guest is None and b"\n" in said:
+                guest = self.came(json.loads(said.partition(b"\n")[0]), connection)
+            return True
+
+        GLib.io_add_watch(connection.fileno(), GLib.PRIORITY_DEFAULT, GLib.IO_IN | GLib.IO_HUP, read)
+        return True
+
+    def came(self, seen, connection):
+        if self.leaving:
+            GLib.source_remove(self.leaving)
+            self.leaving = None
+        key = seen.get("name", ""), seen.get("address", "")
+        guest = self.guests.setdefault(key, Guest(*key))
+        new = not guest.open and time.monotonic() - getattr(guest, "last", -KNOWN) >= KNOWN
+        guest.open[connection] = seen
+        self.show()
+        if new:
+            notify(self.bus, guest.does(), told(seen), ["end", "Disconnect"], 15,
+                   lambda number: setattr(guest, "notice", number))
+        return guest
+
+    def left(self, guest, connection):
+        del guest.open[connection]
+        if not guest.open:
+            guest.last = time.monotonic()
+            if guest.notice:
+                self.bus.call(NOTIFICATIONS, "/org/freedesktop/Notifications", NOTIFICATIONS, "CloseNotification",
+                              V("(u)", (guest.notice,)), None, Gio.DBusCallFlags.NO_AUTO_START, 2000, None, None)
+                guest.notice = None
+        self.show()
+
+    def show(self):
+        """The icon is there while somebody is. Its own connection to the bus makes it
+        disappear at once."""
+        if not any(guest.open for guest in self.guests.values()):
+            if self.item:
+                self.item.bus.close(None, None)
+                self.item = None
+            self.wait()
+        elif self.item:
+            self.item.refresh()
+        else:
+            flags = Gio.DBusConnectionFlags
+            bus = Gio.DBusConnection.new_for_address_sync(
+                Gio.dbus_address_get_for_bus_sync(Gio.BusType.SESSION),
+                flags.AUTHENTICATION_CLIENT | flags.MESSAGE_BUS_CONNECTION)
+            self.item = Guests(bus, self)
+
+    def wait(self):
+        if not self.leaving:
+            self.leaving = GLib.timeout_add_seconds(KNOWN, self.loop.quit)
+
+    def answered(self, bus, sender, path, iface, signal, params):
+        number, action = params.unpack()
+        for guest in self.guests.values():
+            if number == guest.notice and action == "end":
+                self.end(guest)
+
+    def end(self, guest):
+        for connection in guest.open:
+            try:
+                connection.send(b"end\n")
+            except OSError:
+                pass  # It is just leaving.
+
+
+def session_bus():
     if not os.getenv("DBUS_SESSION_BUS_ADDRESS"):
         runtime = Path(os.getenv("XDG_RUNTIME_DIR", ""))
         if not runtime.is_absolute() or not (runtime / "bus").is_socket():
-            return
+            return None
     bus = Gio.bus_get_sync(Gio.BusType.SESSION)
     bus.set_exit_on_close(False)
+    return bus
+
+
+def alone(bus, name):
+    """Only one of each. It says so before it does anything else."""
     reply = bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus",
-                          "org.freedesktop.DBus", "RequestName", V("(su)", (NAME, 4)),
+                          "org.freedesktop.DBus", "RequestName", V("(su)", (name, 4)),
                           None, Gio.DBusCallFlags.NONE, 3000, None)
-    if reply.unpack()[0] != 1:  # DO_NOT_QUEUE, only the primary owner registers
+    return reply.unpack()[0] == 1  # DO_NOT_QUEUE, only the primary owner goes on
+
+
+def share(path):
+    bus = session_bus()
+    if not bus:
+        raise SystemExit(1)
+    if not alone(bus, "org.omaportal.Sharing"):
+        return
+    loop = GLib.MainLoop()
+    bus.connect("closed", lambda *_: loop.quit())
+    Sharing(bus, path, loop)
+    # Whoever started it waits for this. From now on, it can be reached.
+    os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+    loop.run()
+    Path(path).unlink(missing_ok=True)
+
+
+def main():
+    if sys.argv[1:2] == ["--sharing"]:
+        share(sys.argv[2])
+        return
+    bus = session_bus()
+    if not bus or not alone(bus, "org.omaportal.Tray"):
         return
     loop = GLib.MainLoop()
     bus.connect("closed", lambda *_: loop.quit())
