@@ -56,6 +56,7 @@ pub fn show(wanted: Desktop) -> Result<()> {
     );
     // Nothing gets lost between this and the first look.
     let events = hyprland::events().context("Hyprland doesn't answer")?;
+    screens::settle();
     let all = screens::all();
     // Without any display, there has to be one more in any case.
     let there = stage::front(&all).filter(|_| wanted.main).cloned();
@@ -118,6 +119,7 @@ impl Session {
         for (event, of) in windows::events(events) {
             match event.as_str() {
                 "configreloaded" => self.again(),
+                "monitoradded" | "monitorremoved" => self.check(),
                 "focusedmon" => self.look(of.split(',').next().unwrap_or_default()),
                 _ => {}
             }
@@ -132,6 +134,14 @@ impl Session {
         }
         if let Some(hands) = &self.hands {
             hands.rule();
+        }
+    }
+
+    /// A display came or went. The viewer may need another screen.
+    fn check(&self) {
+        let stage = self.stage.as_ref().map(|stage| stage.lock().unwrap());
+        if stage.is_some_and(|stage| !stage.fits()) {
+            reconnect();
         }
     }
 

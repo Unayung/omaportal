@@ -90,8 +90,13 @@ tray](tray.md), and Omarchy puts its icon behind the arrow in the bar.
   is switched on, it composes what you type as it does for someone in front of it.
 - An app only plays its sound here if the mirror shows that app. The whole desktop
   brings the sound of everything along. It also keeps playing over there.
-- Omarchy takes a hidden screen for an external display. With the lid closed, the
-  built-in display goes off as it does at a desk.
+- The lid of a laptop can stay closed. Without an external display, hidden screens count
+  as built in, or programs such as hyprmoncfg would turn off the built-in one for them. So
+  when someone plugs in a display over there, or unplugs the last one, mirrors connect
+  again. That takes a second or two.
+- When the last display of the other computer goes off, Hyprland moves all windows to the
+  hidden screen. A mirror still shows only the window that you opened, and nothing else gets
+  what you type. The others go back as soon as there is a display.
 - Omarchy remembers which workspaces belong to which screen. Mirrors add one line for
   each hidden screen to its list in `~/.local/state/omarchy/monitors/workspaces`. They
   have no effect on your own screens.

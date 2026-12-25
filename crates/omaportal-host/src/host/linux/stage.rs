@@ -14,6 +14,7 @@ use anyhow::{Context, Result};
 use omaportal_session::hyprland;
 use serde_json::Value;
 use std::{
+    collections::BTreeSet,
     fs::{self, File},
     io::{Read, Seek, Write},
     path::{Path, PathBuf},
@@ -22,6 +23,11 @@ use std::{
 };
 
 const NAME: &str = "omaportal-";
+/// How the screen of a laptop is called. While the lid is closed, hyprmoncfg turns it off
+/// for any other one, and all windows of whoever sits here would come to ours. So ours
+/// counts as a part of the laptop, too, unless there is a display next to it. Then
+/// hyprmoncfg would turn off both.
+const INSIDE: &str = "eDP-";
 /// One more screen for the desktop has the same name every time. Omarchy brings its
 /// workspaces back to it.
 const DESKTOP: &str = "omaportal-desktop";
@@ -35,6 +41,8 @@ const FAR: i64 = 5000;
 const PLACES: i64 = 6;
 /// Until a screen has its new size, or doesn't get it.
 const RESIZING: Duration = Duration::from_millis(200);
+/// Until a screen that was off is on.
+const TURNING_ON: Duration = Duration::from_millis(500);
 /// Until Hyprland knows that a program has ended.
 const NOTICED: Duration = Duration::from_millis(200);
 
@@ -47,6 +55,10 @@ pub struct Stage {
     /// What it is now. Some dialogs need more.
     now: (Size, Scale),
     place: Place,
+    /// The address of the window that fills it.
+    window: String,
+    /// Where that is. None if the viewer sees every workspace.
+    workspace: Option<String>,
     /// What a window here has covered.
     bars: Vec<String>,
     before: Before,
@@ -104,7 +116,7 @@ struct Before {
 impl Before {
     fn now(screens: &[Screen], folder: &Path) -> Self {
         // Another viewer is at it. That one knows how it was before.
-        let other = |s: &&Screen| s.focused && s.name.starts_with(NAME);
+        let other = |s: &&Screen| s.focused && !own(s);
         for screen in screens.iter().filter(other) {
             let notes = fs::read_to_string(folder.join(&screen.name));
             if let Some(before) = notes.ok().and_then(|n| Self::read(n.lines().next()?)) {
@@ -193,23 +205,9 @@ impl Home {
             size: pair(7)?,
         })
     }
-    /// Lua that brings a window to this place. Its workspace may be gone, since
-    /// Hyprland only keeps those with a window. A new one would stay on the stage.
+    /// Lua that brings a window to this place.
     fn bring(&self, address: &str) -> String {
-        let (workspace, screen) = (lua(&self.workspace), lua(&self.screen));
-        let mut all = action(
-            "window.move",
-            address,
-            &format!("workspace={workspace},follow=false,"),
-        );
-        if !self.screen.is_empty() {
-            all += &format!(
-                "local w,m=hl.get_workspace({workspace}),hl.get_monitor({screen}) \
-                 if w and m and w.monitor and w.monitor.name~=m.name then \
-                 hl.dispatch(hl.dsp.workspace.move({{workspace={workspace},monitor={screen}}})) end "
-            );
-        }
-        all
+        bring(address, &self.workspace, &self.screen)
     }
     /// Lua that puts the window back as it was.
     fn restore(&self) -> String {
@@ -255,10 +253,73 @@ pub fn lua(text: &str) -> String {
     quoted + "\""
 }
 
+/// What makes this screen different from others of ours. None if it isn't ours.
+fn ours(name: &str) -> Option<&str> {
+    let name = name.strip_prefix(INSIDE).unwrap_or(name);
+    name.strip_prefix(NAME)
+}
+
 /// The number of a stage for a single window. None for all other screens.
 fn number(name: &str) -> Option<&str> {
-    let number = name.strip_prefix(NAME)?;
-    number.parse::<u32>().is_ok().then_some(number)
+    ours(name).filter(|number| number.parse::<u32>().is_ok())
+}
+
+/// Whether this one is built into a laptop. Everybody tells by the connector.
+fn inside(name: &str) -> bool {
+    let connectors = [INSIDE, "LVDS-", "DSI-"];
+    connectors.iter().any(|c| name.starts_with(c))
+}
+
+/// Whether a screen of ours has to count as a part of a laptop, next to these. Some of
+/// them may be off.
+fn within(known: &[(String, bool)]) -> bool {
+    let mut own = known.iter().filter(|(name, _)| ours(name).is_none());
+    let laptop = own.clone().any(|(name, _)| inside(name));
+    laptop && own.all(|(name, on)| inside(name) || !on)
+}
+
+/// Whether this is a laptop that shows nothing.
+pub fn dark(known: &[(String, bool)]) -> bool {
+    let shows = |(name, on): &(String, bool)| *on && ours(name).is_none();
+    within(known) && !known.iter().any(shows)
+}
+
+/// The workspace of a stage needs a number, or Omarchy can't cope with it. A large one is
+/// out of the way, but Omarchy may still choose another.
+fn workspace(name: &str) -> Option<String> {
+    Some(format!("9{:0>3}", number(name)?))
+}
+
+/// The workspaces on this screen that came from another one. Special ones only visit.
+fn strangers<'a>(screen: i64, ours: Option<&str>, all: &'a [Window]) -> BTreeSet<&'a str> {
+    let here = all.iter().filter(|w| w.screen == screen);
+    let others = here.map(|w| w.workspace.as_str());
+    others
+        .filter(|name| ours.is_some_and(|ours| ours != *name) && !name.starts_with("special"))
+        .collect()
+}
+
+/// Lua that moves a workspace to a screen.
+fn send(workspace: &str, screen: &str) -> String {
+    let (workspace, screen) = (lua(workspace), lua(screen));
+    format!("hl.dispatch(hl.dsp.workspace.move({{workspace={workspace},monitor={screen}}})) ")
+}
+
+/// Lua that brings a window to this workspace. Hyprland only keeps those with a window,
+/// and a new one may be on any screen. Without a name, it stays there.
+fn bring(address: &str, workspace: &str, screen: &str) -> String {
+    let there = format!("workspace={},follow=false,", lua(workspace));
+    let all = action("window.move", address, &there);
+    if screen.is_empty() {
+        return all;
+    }
+    all + &format!(
+        "do local w,m=hl.get_workspace({}),hl.get_monitor({}) \
+         if w and m and w.monitor and w.monitor.name~=m.name then {}end end ",
+        lua(workspace),
+        lua(screen),
+        send(workspace, screen)
+    )
 }
 
 /// Where the picture for the viewer comes from.
@@ -287,9 +348,8 @@ fn visible(name: &str, screen: &str, yes: bool) -> String {
 /// Everything about this screen that Hyprland has to know before it is there, and
 /// again whenever it reads its configuration.
 ///
-/// The workspace of a window needs a number, or Omarchy can't cope with it. A large
-/// one is out of the way, but Omarchy may still choose another. New windows open
-/// behind the first, so that they get a mirror of their own. Dialogs stay in front.
+/// New windows open behind the first, so that they get a mirror of their own. Dialogs
+/// stay in front.
 fn rules(name: &str, (Size(w, h), scale): (Size, Scale), place: &Place) -> String {
     let position = match place {
         Place::Far(x, y) => format!("{x}x{y}"),
@@ -298,15 +358,16 @@ fn rules(name: &str, (Size(w, h), scale): (Size, Scale), place: &Place) -> Strin
     };
     let scale = scale.pixels();
     let screen = format!(
-        "hl.monitor({{output=\"{name}\",mode=\"{w}x{h}@60\",position=\"{position}\",scale={scale}}}) {}",
+        "hl.monitor({{output=\"{name}\",mode=\"{w}x{h}@60\",position=\"{position}\",\
+         scale={scale},cm=\"srgb\",disabled=false}}) {}",
         visible(name, name, true)
     );
-    let Some(number) = number(name) else {
+    let Some(workspace) = workspace(name) else {
         return screen;
     };
     let here = format!("workspace=\"m[{name}]\"");
     format!(
-        "hl.workspace_rule({{workspace=\"9{number:0>3}\",monitor=\"{name}\",default=true}}) \
+        "hl.workspace_rule({{workspace=\"{workspace}\",monitor=\"{name}\",default=true}}) \
          {screen} \
          hl.window_rule({{name=\"{name}\",match={{{here}}},\
          no_anim=true,idle_inhibit=\"always\",sync_fullscreen=false}}) \
@@ -336,7 +397,7 @@ fn alone(folder: &Path) -> Result<File> {
 
 /// Whether this one belongs to whoever sits here.
 pub fn own(screen: &Screen) -> bool {
-    !screen.name.starts_with(NAME)
+    ours(&screen.name).is_none()
 }
 
 /// The screen that whoever sits here looks at.
@@ -383,16 +444,21 @@ impl Stage {
         place: impl Fn(&[Screen]) -> Place,
     ) -> Result<Self> {
         let folder = service::folder()?;
+        screens::settle();
         let _alone = alone(&folder)?;
         clear(&folder);
         let others = screens::all();
         let before = Before::now(&others, &folder);
         let place = place(&others);
         let known = |name: &str| others.iter().any(|s| s.name == name);
-        let name = (1..)
+        let free = |name: &str| !known(name) && !folder.join(name).exists();
+        let mut name = (1..)
             .map(name)
-            .find(|name| !known(name) && !folder.join(name).exists())
+            .find(|name| free(name) && free(&format!("{INSIDE}{name}")))
             .context("Too many mirrors")?;
+        if !matches!(place, Place::Of(_)) && within(&screens::known()) {
+            name.insert_str(0, INSIDE);
+        }
         let path = folder.join(&name);
         let mut options = File::options();
         let mut note = options
@@ -404,6 +470,8 @@ impl Stage {
         writeln!(note, "{}", before.write())?;
         desktop::launch(&["--after", &name])?;
         let mut stage = Self {
+            workspace: workspace(&name),
+            window: String::new(),
             name,
             screen: -1,
             asked: (size, Scale::TWO),
@@ -432,6 +500,14 @@ impl Stage {
         screens::all().into_iter().find(|s| s.name == self.name)
     }
 
+    /// Whether it still has the right name. That can't change, so there has to be another
+    /// one when a display comes or goes.
+    pub fn fits(&self) -> bool {
+        let known = screens::known();
+        let any = matches!(self.place, Place::Of(_)) || known.is_empty();
+        any || inside(&self.name) == within(&known)
+    }
+
     /// Tells Hyprland about it. After a new configuration, it has forgotten.
     pub fn rule(&self) -> Result<()> {
         windows::run(&rules(&self.name, self.now, &self.place))
@@ -450,8 +526,9 @@ impl Stage {
 
     /// Makes room for all dialogs, and puts this one in the middle.
     fn settle(&mut self, new: Option<&Window>) -> Result<()> {
-        let mut dialogs = windows::all()?;
-        dialogs.retain(|w| w.floating && w.fullscreen.0 == 0 && self.shows(w));
+        let all = windows::all()?;
+        let mut dialogs = all.clone();
+        dialogs.retain(|w| w.floating && w.fullscreen.0 == 0 && self.shows(w, &all));
         let wanted = match self.place {
             Place::Far(..) => room(self.asked, &dialogs),
             _ => possible(self.asked),
@@ -487,6 +564,8 @@ impl Stage {
 
     /// Brings a window and its dialogs here, and lets it fill the screen.
     pub fn take(&mut self, address: &str) -> Result<()> {
+        // Hyprland may have read its configuration while an app took its time.
+        self.rule()?;
         // It is somewhere else if this has just cleared away another stage.
         let windows = windows::all()?;
         let window = windows.iter().find(|w| w.address == address);
@@ -499,13 +578,19 @@ impl Stage {
         if window.fullscreen != (0, 0) {
             all += &action("window.fullscreen_state", address, NORMAL);
         }
+        self.window = address.to_owned();
         all += &self.fetch(address);
+        all += &self.present();
         all += &action("window.fullscreen_state", address, WHOLE);
-        for dialog in &windows {
-            if windows::parent(dialog, &windows) == Some(window) {
-                self.remember(dialog)?;
-                all += &self.fetch(&dialog.address);
-                all += &action("window.center", &dialog.address, "");
+        for other in windows.iter().filter(|w| *w != window) {
+            let dialog = windows::parent(other, &windows) == Some(window);
+            // An app may have opened more than one here.
+            if dialog || self.has(other) && other.pid == window.pid {
+                self.remember(other)?;
+                all += &self.fetch(&other.address);
+            }
+            if dialog {
+                all += &action("window.center", &other.address, "");
             }
         }
         windows::run(&all)?;
@@ -537,13 +622,52 @@ impl Stage {
 
     /// Lua that brings a window here.
     fn fetch(&self, address: &str) -> String {
-        let there = format!("monitor={},follow=false,", lua(&self.name));
-        action("window.move", address, &there)
+        let workspace = self.workspace.as_deref().unwrap_or_default();
+        bring(address, workspace, &self.name)
+    }
+
+    /// Lua that has the workspace of the window in front, wherever the focus is.
+    fn present(&self) -> String {
+        let (name, workspace) = (lua(&self.name), self.workspace.as_deref().map(lua));
+        workspace.map_or(String::new(), |workspace| {
+            format!("hl.get_monitor({name}):set_workspace({workspace}) ")
+        })
+    }
+
+    /// When the last screen of whoever sits here goes away, everything that was on it comes
+    /// to this one, and maybe to its front. The viewer still only sees the window that it
+    /// asked for. As soon as there is another screen, and `calm`, the rest goes there.
+    pub fn hold(&mut self, calm: bool) -> Result<()> {
+        let screens = screens::all();
+        let all = windows::all()?;
+        let Some(here) = screens.iter().find(|s| s.name == self.name) else {
+            return Ok(());
+        };
+        if let Some(window) = all.iter().find(|w| self.filled_by(w)) {
+            self.workspace = Some(window.workspace.clone());
+        }
+        let mut lua = String::new();
+        if here.workspace != self.workspace {
+            lua += &self.present();
+        }
+        if let Some(front) = front(&screens).filter(|_| calm) {
+            for workspace in strangers(here.id, self.workspace.as_deref(), &all) {
+                lua += &send(workspace, &front.name);
+            }
+        }
+        if lua.is_empty() {
+            return Ok(());
+        }
+        windows::run(&lua)
+    }
+
+    fn filled_by(&self, window: &Window) -> bool {
+        window.address == self.window && self.has(window)
     }
 
     /// A dialog has just opened, here or somewhere else.
-    pub fn join(&mut self, dialog: &Window) -> Result<()> {
-        if !self.shows(dialog) {
+    pub fn join(&mut self, dialog: &Window, all: &[Window]) -> Result<()> {
+        if !self.shows(dialog, all) {
             windows::run(&self.fetch(&dialog.address))?;
         } else if room(self.now, std::slice::from_ref(dialog)) == self.now {
             // The app may have a reason for its place.
@@ -553,13 +677,20 @@ impl Stage {
     }
 
     /// Another window takes the place of one that closed.
-    pub fn fill(&self, address: &str) -> Result<()> {
-        windows::run(&action("window.fullscreen_state", address, WHOLE))
+    pub fn follow(&mut self, next: &Window) -> Result<()> {
+        self.remember(next)?;
+        self.window = next.address.clone();
+        self.fill()
+    }
+
+    /// The window has the whole screen again.
+    pub fn fill(&self) -> Result<()> {
+        windows::run(&action("window.fullscreen_state", &self.window, WHOLE))
     }
 
     /// Every screen gets a bar, but often a moment after its window. Then it stays in
     /// front, until the window fills the screen once more.
-    pub fn cover(&mut self, address: &str) -> Result<()> {
+    pub fn cover(&mut self) -> Result<()> {
         let layers = hyprland::ask("j/layers").context("Hyprland doesn't answer")?;
         let all = layers[&self.name]["levels"][TOP].as_array();
         let bars = all
@@ -572,13 +703,26 @@ impl Stage {
         if known {
             return Ok(());
         }
-        let less = action("window.fullscreen_state", address, NORMAL);
-        windows::run(&(less + &action("window.fullscreen_state", address, WHOLE)))
+        let less = action("window.fullscreen_state", &self.window, NORMAL);
+        windows::run(&(less + &action("window.fullscreen_state", &self.window, WHOLE)))
     }
 
-    /// Whether this window is here.
-    pub fn shows(&self, window: &Window) -> bool {
+    /// Whether this window is on this screen.
+    pub fn has(&self, window: &Window) -> bool {
         window.screen == self.screen
+    }
+
+    /// Whether somebody took this window away. In the end, this gives it back by itself.
+    pub fn lost(&self, window: &Window) -> bool {
+        !self.over && !self.has(window)
+    }
+
+    /// Whether the viewer sees this one of all windows.
+    pub fn shows(&self, window: &Window, all: &[Window]) -> bool {
+        // Its workspace may have got another number since the last look.
+        let now = all.iter().find(|w| self.filled_by(w));
+        let workspace = now.map(|w| &w.workspace).or(self.workspace.as_ref());
+        self.has(window) && workspace.is_none_or(|here| window.workspace == *here)
     }
 
     /// In pixels, and in points.
@@ -626,27 +770,51 @@ fn point(place: Option<(i64, i64)>) {
     }
 }
 
+/// The windows that a stage has to give back, and where each of them was. The others there
+/// belong to whoever sits here, and Hyprland moves them with their workspaces.
+fn guests<'a>(
+    stage: Option<&Screen>,
+    screens: &[Screen],
+    windows: &'a [Window],
+    homes: &'a [Home],
+) -> Vec<(&'a Window, Option<&'a Home>)> {
+    let home = |window: &Window| homes.iter().find(|home| home.address == window.address);
+    let here = |window: &Window| match stage {
+        Some(stage) => stage.id == window.screen,
+        // Something has turned it off, and Hyprland had to put them somewhere.
+        None => {
+            let now = screens.iter().find(|s| s.id == window.screen);
+            now.is_none_or(own) && home(window).is_some()
+        }
+    };
+    let here = windows.iter().filter(|w| here(w)).map(|w| (w, home(w)));
+    let known = here.clone().filter(|(_, home)| home.is_some());
+    let places: BTreeSet<_> = known.map(|(w, _)| &w.workspace).collect();
+    here.filter(|(w, _)| places.contains(&w.workspace))
+        .collect()
+}
+
 /// Everything goes back to where it was. Windows that opened here meanwhile follow
 /// the one that they belong to. If there is none, they stay together, and Hyprland
 /// finds another place for them.
 fn remove(name: &str, notes: &str) {
     let _ = windows::run(&visible(name, name, false));
+    if name.starts_with(GUEST) {
+        return;
+    }
     let (before, homes) = read(notes);
     let screens = screens::all();
-    let Some(screen) = screens.iter().find(|s| s.name == name) else {
-        return;
-    };
     let windows = windows::all().unwrap_or_default();
-    let here = || windows.iter().filter(|window| window.screen == screen.id);
+    let screen = screens.iter().find(|s| s.name == name);
+    let here = |window: &Window| screen.is_some_and(|s| s.id == window.screen);
     // Whoever sits here may use something else in the meantime.
     let (focus, place) = (active(), pointer());
-    let borrowed = place.is_none_or(|place| screen.covers(place));
+    let borrowed = place.is_none_or(|place| screen.is_some_and(|s| s.covers(place)));
     let away = match &focus {
-        Some(focus) => here().any(|window| window.address == *focus),
+        Some(focus) => windows.iter().any(|w| w.address == *focus && here(w)),
         None => borrowed,
     };
-    for window in here() {
-        let home = homes.iter().find(|home| home.address == window.address);
+    for (window, home) in guests(screen, &screens, &windows, &homes) {
         let lua = match (home, homes.first()) {
             (Some(home), _) => home.restore(),
             (None, Some(first)) => first.bring(&window.address),
@@ -654,7 +822,20 @@ fn remove(name: &str, notes: &str) {
         };
         let _ = windows::run(&lua);
     }
-    let _ = hyprland::request(&format!("/output remove {name}"));
+    let gone = || {
+        let answer = hyprland::request(&format!("/output remove {name}"));
+        answer.is_some_and(|answer| answer.trim_ascii() == b"ok")
+    };
+    let off = screens::known().contains(&(name.to_owned(), false));
+    if off {
+        // Hyprland only removes those that are on. This one would come back some day.
+        let (size, place) = (Size(800, 600), Place::Far(-FAR, -FAR));
+        let _ = windows::run(&rules(name, (size, Scale::TWO), &place));
+    }
+    let begin = Instant::now();
+    while !gone() && off && begin.elapsed() < TURNING_ON {
+        thread::sleep(Duration::from_millis(10));
+    }
     if let Some(focus) = if away { before.focus } else { focus } {
         let _ = windows::focus(&focus);
     }
@@ -665,7 +846,7 @@ fn remove(name: &str, notes: &str) {
 fn clear(folder: &Path) {
     for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
         let name = entry.file_name();
-        let Some(name) = name.to_str().filter(|name| name.starts_with(NAME)) else {
+        let Some(name) = name.to_str().filter(|name| ours(name).is_some()) else {
             continue;
         };
         let Ok(mut note) = File::open(entry.path()) else {
@@ -746,6 +927,7 @@ mod tests {
         let lua = home.restore();
         for part in [
             "workspace=\"name:it's \\\"mine\\\"\",follow=false,window=\"address:0x1\"",
+            "hl.dsp.workspace.move({workspace=\"name:it's \\\"mine\\\"\",monitor=\"eDP-1\"})",
             "hl.get_monitor(\"eDP-1\")",
             "x=300,y=200,relative=false",
             "x=-5,y=60,relative=false",
@@ -870,7 +1052,7 @@ mod tests {
         let lua = rules("omaportal-12", (Size(2400, 1600), Scale(150)), &place);
         for part in [
             "workspace=\"9012\",monitor=\"omaportal-12\"",
-            "mode=\"2400x1600@60\",position=\"-5000x-10000\",scale=1.25",
+            "mode=\"2400x1600@60\",position=\"-5000x-10000\",scale=1.25,cm=\"srgb\",disabled=false}",
             "match={workspace=\"m[omaportal-12]\",float=false}",
             "match={workspace=\"m[omaportal-12]\"},no_screen_share=false,enabled=true",
         ] {
@@ -892,9 +1074,152 @@ mod tests {
              no_screen_share=false,enabled=true})"
         );
         assert_eq!(number("omaportal-12"), Some("12"));
-        for name in ["omaportal-", DESKTOP, "omaportal-guest-1", "DP-1"] {
+        assert_eq!(workspace("eDP-omaportal-3").as_deref(), Some("9003"));
+        for name in ["omaportal-", DESKTOP, "omaportal-guest-1", "DP-1", "eDP-1"] {
             assert_eq!(number(name), None);
+            assert_eq!(workspace(name), None);
         }
+    }
+
+    #[test]
+    fn whose_a_screen_is() {
+        for name in [
+            "omaportal-1",
+            "eDP-omaportal-1",
+            "eDP-omaportal-desktop",
+            "omaportal-guest-2",
+        ] {
+            assert!(!own(&screen(name)), "{name}");
+        }
+        for (name, is) in [
+            ("eDP-1", true),
+            ("DSI-1", true),
+            ("DP-1", false),
+            ("HEADLESS-2", false),
+        ] {
+            assert!(own(&screen(name)), "{name}");
+            assert_eq!(inside(name), is, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_part_of_the_laptop() {
+        for (on, off, is, nothing) in [
+            // Its own screen, with the lid open or closed.
+            (&["eDP-1"] as &[_], &[] as &[_], true, false),
+            // At a desk, or with a display next to it.
+            (&["DP-1"], &["eDP-1"], false, false),
+            (&["eDP-1", "DP-1"], &[], false, false),
+            // The display is gone, and its own screen isn't back yet.
+            (&[], &["eDP-1"], true, true),
+            // Those of other viewers don't matter.
+            (&["eDP-1", "eDP-omaportal-1"], &[], true, false),
+            (&["omaportal-1"], &["eDP-1", "DP-1"], true, true),
+            // This isn't a laptop.
+            (&["DP-1"], &[], false, false),
+            (&["eDP-omaportal-1"], &["DP-1"], false, false),
+            (&[], &[], false, false),
+        ] {
+            let of = |names: &[&str], on| -> Vec<_> {
+                names.iter().map(|name| (name.to_string(), on)).collect()
+            };
+            let all = [of(on, true), of(off, false)].concat();
+            assert_eq!(within(&all), is, "{all:?}");
+            assert_eq!(dark(&all), nothing, "{all:?}");
+        }
+    }
+
+    fn window(address: &str, screen: i64, workspace: &str) -> Window {
+        Window {
+            address: address.into(),
+            screen,
+            workspace: workspace.into(),
+            ..Window::default()
+        }
+    }
+
+    /// A stage with window 0x1, the number 7 and a file that nobody needs.
+    fn stage() -> Stage {
+        Stage {
+            name: "omaportal-1".into(),
+            screen: 7,
+            asked: (Size(2, 2), Scale::TWO),
+            now: (Size(2, 2), Scale::TWO),
+            place: Place::Beside,
+            window: "0x1".into(),
+            workspace: workspace("omaportal-1"),
+            bars: vec![],
+            before: Before::default(),
+            note: tempfile::tempfile().unwrap(),
+            path: PathBuf::new(),
+            over: true,
+        }
+    }
+
+    #[test]
+    fn others_may_come_to_the_same_screen() {
+        let mut stage = stage();
+        let shown = |stage: &Stage, all: &[Window]| -> Vec<String> {
+            let mut shown = all.to_vec();
+            shown.retain(|w| stage.shows(w, all));
+            shown.into_iter().map(|w| w.address).collect()
+        };
+        // Omarchy has given everything another number.
+        let all = [
+            window("0x4", 7, "32"),
+            window("0x1", 7, "31"),
+            window("0x2", 7, "31"),
+            window("0x3", 0, "31"),
+        ];
+        assert_eq!(shown(&stage, &all), ["0x1", "0x2"]);
+        assert!(stage.has(&all[0]) && !stage.has(&all[3]));
+        // The window has closed. Those next to it are still the ones that count.
+        stage.workspace = Some("31".into());
+        assert_eq!(shown(&stage, &[all[0].clone(), all[2].clone()]), ["0x2"]);
+        // A whole desktop has more than one workspace.
+        (stage.window, stage.workspace) = (String::new(), None);
+        assert_eq!(shown(&stage, &all), ["0x4", "0x1", "0x2"]);
+        let there = |ours| strangers(7, ours, &all).into_iter().collect::<Vec<_>>();
+        assert_eq!(there(Some("31")), ["32"]);
+        assert_eq!(there(None), [""; 0]);
+        let visits = [window("0x5", 7, "special:magic")];
+        assert!(strangers(7, Some("31"), &visits).is_empty());
+    }
+
+    #[test]
+    fn only_guests_leave() {
+        let homes = ["0x1", "0x2"].map(|address| Home {
+            address: address.into(),
+            ..home()
+        });
+        let all = [
+            window("0x1", 7, "31"),
+            window("0x2", 0, "5"),
+            window("0x3", 7, "31"),
+            window("0x4", 7, "32"),
+        ];
+        let screens = [(0, "eDP-1"), (7, "omaportal-1"), (8, "omaportal-2")];
+        let screens = screens.map(|(id, name)| Screen { id, ..screen(name) });
+        let left = |stage: Option<&Screen>, screens: &[Screen], all: &[Window]| {
+            let left = guests(stage, screens, all, &homes).into_iter();
+            left.map(|(w, home)| (w.address.clone(), home.is_some()))
+                .collect::<Vec<_>>()
+        };
+        let is = |address: &str, known| (address.to_owned(), known);
+        // One that somebody took away stays there, and so does one that came by itself.
+        let gone = [is("0x1", true), is("0x3", false)];
+        assert_eq!(left(Some(&screens[1]), &screens, &all), gone);
+        // Without the screen, they are where Hyprland put them. Another viewer has one.
+        let all = [
+            window("0x1", 0, "31"),
+            window("0x2", 8, "9002"),
+            window("0x3", 0, "31"),
+        ];
+        assert_eq!(left(None, &screens[..1], &all[..1]), [is("0x1", true)]);
+        assert_eq!(
+            left(None, &[screens[0].clone(), screens[2].clone()], &all),
+            [is("0x1", true)]
+        );
     }
 
     #[test]

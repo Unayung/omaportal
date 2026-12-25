@@ -1,7 +1,11 @@
 //! The screens of this computer, as Hyprland describes them.
-use super::windows;
+use super::{stage, windows};
 use omaportal_session::hyprland;
 use serde_json::Value;
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Screen {
@@ -56,6 +60,8 @@ impl Screen {
 
 /// What Hyprland says that it has while there is no screen.
 const NOTHING: &str = "FALLBACK";
+/// Until a laptop shows something again after its display was unplugged.
+const TURNING_ON: Duration = Duration::from_secs(3);
 
 /// Those that show something.
 pub fn all() -> Vec<Screen> {
@@ -65,13 +71,30 @@ pub fn all() -> Vec<Screen> {
     all.filter(|screen| screen.name != NOTHING).collect()
 }
 
+/// The names of all that Hyprland knows, and whether they are on.
+pub fn known() -> Vec<(String, bool)> {
+    let list = hyprland::ask("j/monitors all").unwrap_or_default();
+    let all = list.as_array().into_iter().flatten();
+    let all = all.filter_map(|s| Some((s["name"].as_str()?.to_owned(), s["disabled"] != true)));
+    all.filter(|(name, _)| name != NOTHING).collect()
+}
+
+/// While the lid is closed, a laptop only turns its own screen on once there is no other.
+/// One of ours would keep it from that.
+pub fn settle() {
+    let begin = Instant::now();
+    while stage::dark(&known()) && begin.elapsed() < TURNING_ON {
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
 pub fn locked() -> bool {
     all().iter().any(|screen| screen.locked)
 }
 
 /// Some displays only show something after this.
 pub fn wake(name: &str) {
-    let name = super::stage::lua(name);
+    let name = stage::lua(name);
     let lua = format!("hl.dispatch(hl.dsp.dpms({{action=\"on\",monitor={name}}}))");
     let _ = windows::run(&lua);
 }

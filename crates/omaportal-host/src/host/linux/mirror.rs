@@ -1,7 +1,7 @@
 //! One window of this computer on a stage of its own, for a viewer that sees it and
 //! types there.
 use super::{
-    super::{record, send},
+    super::{reconnect, record, send},
     apps::{Apps, clean},
     audio,
     capture::{Camera, GONE, Subject},
@@ -24,6 +24,7 @@ use std::{
     sync::{
         Mutex, MutexGuard, OnceLock,
         atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, Sender},
     },
     thread,
     time::{Duration, Instant},
@@ -51,6 +52,8 @@ const ANY: Duration = Duration::from_secs(2);
 pub const PASTE: i32 = 9;
 /// A window has the focus after this time, or it doesn't get it.
 const FOCUSING: Duration = Duration::from_millis(150);
+/// Whatever cares for screens is done with them after this time.
+const SORTING: Duration = Duration::from_millis(700);
 
 /// What is too small is a helper that nobody wants to see.
 pub fn worthwhile(window: &Window) -> bool {
@@ -118,7 +121,7 @@ fn open(apps: &Apps, bundle: &str, stage: &Stage) -> Result<Window> {
         thread::sleep(Duration::from_millis(50));
         let mut new = windows::all()?;
         new.retain(|w| !before.contains(&w.id) && worthwhile(w));
-        let own = |w: &Window| apps.owner(w).as_deref() == Some(bundle) || stage.shows(w);
+        let own = |w: &Window| apps.owner(w).as_deref() == Some(bundle) || stage.has(w);
         let any = |_: &Window| begin.elapsed() > ANY;
         if let Some(i) = new.iter().position(own).or(new.iter().position(any)) {
             return Ok(new.swap_remove(i));
@@ -147,8 +150,22 @@ fn show(mut stage: Stage, window: Window, name: String, rate: i32, allowed: bool
     greet(size, points, 0, allowed);
     video::start(rate, |error| fail(&error));
     audio::start(app);
-    thread::spawn(|| session.follow(events));
-    camera.film().inspect_err(|error| fail(error))
+    let (tell, moves) = mpsc::channel();
+    thread::spawn(|| session.hold(moves));
+    thread::spawn(|| session.follow(events, tell));
+    let filmed = camera.film();
+    if session.stage().screen().is_none() {
+        start_over();
+    }
+    filmed.inspect_err(|error| fail(error))
+}
+
+/// The viewer asks again, and gets another screen.
+fn start_over() -> ! {
+    reconnect();
+    loop {
+        thread::park();
+    }
 }
 
 /// Nothing went wrong, so the viewer doesn't try again.
@@ -166,8 +183,12 @@ impl Session {
     }
 
     /// Everything that Hyprland does concerns the stage as well.
-    fn follow(&self, events: UnixStream) -> ! {
+    fn follow(&self, events: UnixStream, tell: Sender<()>) -> ! {
         for (event, of) in windows::events(events) {
+            // Screens come and go, or workspaces do.
+            if event.contains("mon") || event.contains("workspace") || event == "configreloaded" {
+                let _ = tell.send(());
+            }
             // An address, and then what else there is to say.
             let address = format!("0x{}", of.split(',').next().unwrap_or_default());
             match event.as_str() {
@@ -177,22 +198,38 @@ impl Session {
                 "movewindowv2" => self.moved(&address),
                 "openlayer" => self.cover(),
                 "configreloaded" => self.again(),
+                // Something turned it off, and it may have a reason.
+                "monitorremoved" if of == self.stage().name => start_over(),
                 _ => {}
             }
         }
         fail(&anyhow!("Hyprland ended"))
     }
 
-    fn find(&self, address: &str) -> Option<Window> {
-        let windows = windows::all().ok()?;
-        windows.into_iter().find(|w| w.address == address)
+    /// Keeps the window in front after each of these. Others may still sort their
+    /// workspaces for a moment, and Hyprland doesn't tell about everything.
+    fn hold(&self, moves: Receiver<()>) {
+        loop {
+            if !self.stage().fits() {
+                start_over();
+            }
+            let _ = self.stage().hold(false);
+            if moves.recv_timeout(SORTING).is_ok() {
+                continue;
+            }
+            let _ = self.stage().hold(true);
+            if moves.recv().is_err() {
+                return;
+            }
+        }
     }
 
     /// Whether the window with the focus is here. There is none while this computer
     /// is locked.
     fn look(&self, address: &str) {
-        let here = match self.find(address) {
-            Some(window) => self.stage().shows(&window),
+        let windows = windows::all().unwrap_or_default();
+        let here = match windows.iter().find(|w| w.address == address) {
+            Some(window) => self.stage().shows(window, &windows),
             None => screens::locked(),
         };
         self.focused.store(here, Ordering::Release);
@@ -210,11 +247,11 @@ impl Session {
             // Hyprland opens everything on the screen with the focus. That isn't the
             // stage while someone uses this computer.
             let mut stage = self.stage();
-            let ours = windows::parent(window, &windows).is_some_and(|w| stage.shows(w));
-            if !ours && !stage.shows(window) {
+            let ours = |w: &Window| stage.shows(w, &windows);
+            if !windows::parent(window, &windows).is_some_and(ours) && !ours(window) {
                 return;
             }
-            let _ = stage.join(window);
+            let _ = stage.join(window, &windows);
             drop(stage);
             // If it only floats because of a rule, it was taken for one of the windows
             // behind. Those for X11 know better when they want the focus.
@@ -223,7 +260,7 @@ impl Session {
             }
             return;
         }
-        if self.hands.is_none() || !self.stage().shows(window) {
+        if self.hands.is_none() || !self.stage().shows(window, &windows) {
             return;
         }
         let apps = Apps::installed();
@@ -245,13 +282,13 @@ impl Session {
             let _ = stage.less();
             return;
         }
-        let mut windows = windows::all().unwrap_or_default();
-        windows.retain(|w| stage.shows(w) && worthwhile(w));
-        if let Some(next) = windows.into_iter().next() {
-            let _ = stage.fill(&next.address);
+        let windows = windows::all().unwrap_or_default();
+        let mut others = windows.iter().filter(|w| worthwhile(w));
+        if let Some(next) = others.find(|w| stage.shows(w, &windows)) {
+            let _ = stage.follow(next);
             let _ = stage.less();
             audio::follow(next.pid);
-            *window = next;
+            *window = next.clone();
             return;
         }
         drop((window, stage));
@@ -260,16 +297,19 @@ impl Session {
 
     /// The end, if another mirror takes the window, or whoever sits here does.
     fn moved(&self, address: &str) {
-        let ours = self.window().address == address;
-        if ours && self.find(address).is_some_and(|w| !self.stage().shows(&w)) {
+        if self.window().address != address {
+            return;
+        }
+        let windows = windows::all().unwrap_or_default();
+        let window = windows.iter().find(|w| w.address == address);
+        if window.is_some_and(|w| self.stage().lost(w)) {
             over()
         }
     }
 
     /// Only the window is for the viewer, and not the bar of this computer.
     fn cover(&self) {
-        let address = self.window().address.clone();
-        let _ = self.stage().cover(&address);
+        let _ = self.stage().cover();
     }
 
     /// Hyprland has read its configuration, and forgotten everything else.
@@ -278,17 +318,18 @@ impl Session {
         if let Some(hands) = &self.hands {
             hands.rule();
         }
-        let address = self.window().address.clone();
-        let _ = self.stage().fill(&address);
+        let _ = self.stage().fill();
     }
 
     /// Which window gets the keys. It may be a dialog.
     fn front(&self) -> String {
         let first = self.window().address.clone();
-        let mut windows = windows::all().unwrap_or_default();
+        let windows = windows::all().unwrap_or_default();
         let stage = self.stage();
-        windows.retain(|w| w.address == first || w.floating && !w.pinned && stage.shows(w));
-        windows.into_iter().next().map_or(first, |w| w.address)
+        let dialog = |w: &Window| w.floating && !w.pinned && stage.shows(w, &windows);
+        let mut all = windows.iter();
+        let front = all.find(|w| w.address == first || dialog(w));
+        front.map_or(first, |w| w.address.clone())
     }
 
     /// Makes sure that keys get to the stage, and not to whoever sits here.
