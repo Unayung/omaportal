@@ -20,7 +20,6 @@ Start with a [verified export](docs/source.md) and the
 
 ```sh
 python3 -B -m unittest discover -s tests
-tests/doctor
 tests/check-bridge
 ```
 
@@ -43,6 +42,7 @@ cargo test --locked -p omaportal-proto -p omaportal-session -p omaportal-client
 cargo clippy --locked --all-targets -p omaportal-proto -p omaportal-session -p omaportal-client -- -D warnings
 cargo build --release --locked -p omaportal-client
 OMAPORTAL_TEST_WESTON=1 python3 -B tests/manager.py
+tests/doctor
 ```
 
 On a non-root Linux account with Sway and Xwayland installed, also set

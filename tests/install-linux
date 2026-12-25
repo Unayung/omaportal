@@ -99,21 +99,21 @@ cp "$root/backup" "$package/linux/omaportal-saved"
 if "$installer" --package "$root/again" 2>"$root/error"; then exit 1; fi
 grep -F 'requires the source tree' "$root/error"
 
-# Upgrade from the core package. An earlier version had one more program.
-echo old > "$lib/omaportal-drop"
+# Upgrade from the core package. Earlier versions had more programs.
+tee "$lib/omaportal-drop" "$lib/doctor" <<< old
 python3 - "$lib" <<'PYTEST'
 import hashlib, json, sys
 from pathlib import Path
 lib = Path(sys.argv[1])
 receipt = lib / ".install.json"
 data = json.loads(receipt.read_text())
-data[str(lib.resolve() / "omaportal-drop")] = "sha256:" + hashlib.sha256(b"old\n").hexdigest()
+for name in ("omaportal-drop", "doctor"):
+    data[str(lib.resolve() / name)] = "sha256:" + hashlib.sha256(b"old\n").hexdigest()
 receipt.write_text(json.dumps(data))
 PYTEST
 "$installer"
-test ! -e "$lib/omaportal-drop"
+test ! -e "$lib/omaportal-drop" && test ! -e "$lib/doctor"
 test -x "$lib/omaportal-saved"
-test -x "$lib/doctor"
 cmp "$root/source.tar.gz" "$lib/source.tar.gz"
 grep -Fx '' "$lib/checkout"
 grep -Fx https://example.org/releases "$lib/releases"
@@ -200,7 +200,7 @@ receipt.write_text(json.dumps(data))
 PYTEST
 "$installer" --uninstall
 for path in "$unit" "$lib/.install.json" "$lib/omaportal" "$lib/omaportal-launcher" \
-            "$lib/omaportal-unlock" "$lib/omaportal-host" "$lib/omaportal-saved" "$lib/doctor" \
+            "$lib/omaportal-unlock" "$lib/omaportal-host" "$lib/omaportal-saved" \
             "$lib/omaportal-symbolic.svg" \
             "$lib/source.tar.gz" "$lib/version" "$lib/checkout" \
             "$lib/releases" "$lib/omaportal-macos-arm64.tar.gz" "$lib/THIRD_PARTY_LICENSES.txt" \
@@ -226,7 +226,7 @@ import json, sys
 from pathlib import Path
 receipt = Path(sys.argv[1])
 data = json.loads(receipt.read_text())
-del data[str(receipt.parent.resolve() / "doctor")]
+del data[str(receipt.parent.resolve() / "omaportal-saved")]
 receipt.write_text(json.dumps(data))
 PYTEST
 "$installer"
@@ -286,7 +286,7 @@ PATH="$tools" "$cli" --test
 PATH="$tools" "$cli" launcher --add-machine studio
 grep -q studio "$XDG_CONFIG_HOME/omaportal/machines.json"
 if PATH="$tools" "$cli" doctor studio 2>"$root/no-ssh"; then exit 1; fi
-grep -F 'Cannot start ssh' "$root/no-ssh"
+grep -F 'no SSH client' "$root/no-ssh"
 if XDG_DATA_HOME=relative "$installer" --uninstall; then exit 1; fi
 test -f "$app"
 PATH="$tools" "$installer" --uninstall

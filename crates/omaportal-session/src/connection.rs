@@ -58,7 +58,7 @@ pub fn transport(host: &str, path: Option<&Path>, master: bool) -> Command {
 }
 
 /// Runs Omaportal over there, whatever system and login shell that computer has. On
-/// Linux, either its installer or a package put it there. packaging/doctor has a copy.
+/// Linux, either its installer or a package put it there.
 pub const BRIDGE: &str = r#"exec /bin/sh -c 'for p in ~/Applications/Omaportal.app/Contents/MacOS/omaportal ~/.local/lib/omaportal/omaportal-host /usr/lib/omaportal/omaportal-host; do [ -x "$p" ] && exec "$p" --bridge "$@"; done; exit 127' omaportal"#;
 
 fn query_reply(host: &str, bytes: Vec<u8>) -> Result<Vec<u8>> {
@@ -191,7 +191,6 @@ fn note_silence(note: &Path) -> std::io::Result<()> {
 }
 
 impl Machine {
-    // omaportal doctor looks there, too.
     fn silence(&self) -> PathBuf {
         settings::cache().join("omaportal/no-udp").join(&self.host)
     }
@@ -215,9 +214,11 @@ impl Machine {
             client::metadata(request) || request.starts_with("preview "),
             "Invalid omaportal query"
         );
-        if let Some(reply) = self.managed_query(request) {
-            return reply;
-        }
+        self.managed_query(request).unwrap_or_else(|| self.ask(request))
+    }
+
+    /// The same over a connection of its own.
+    pub fn ask(&self, request: &str) -> Result<Vec<u8>> {
         let trouble = |kind| Trouble::new(kind, &self.host, "");
         let out = match output_within(self.ssh(request)?, Duration::from_secs(15)) {
             Ok(Some(out)) => out,

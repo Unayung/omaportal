@@ -6,6 +6,7 @@ set -euo pipefail
 mkdir -p "$1"
 out=$(cd "$1" && pwd -P)
 cd "$(dirname "$0")/.."
+source=$PWD
 stage=$(mktemp -d "$out/.omaportal.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 export OMAPORTAL_APP_DIR="$stage/apps" OMAPORTAL_SIGN=-
@@ -33,6 +34,7 @@ codesign --verify --deep --strict check/Omaportal.app
 cmp "$app/Contents/Resources/LICENSE" check/Omaportal.app/Contents/Resources/LICENSE
 cmp "$app/Contents/Resources/THIRD_PARTY_NOTICES.md" check/Omaportal.app/Contents/Resources/THIRD_PARTY_NOTICES.md
 diff -r "$app/Contents/MacOS" check/Omaportal.app/Contents/MacOS
+OMAPORTAL_TEST_PROGRAMS=check/Omaportal.app/Contents/MacOS "$source/tests/doctor"
 shasum -a 256 "$zip" > "$zip.sha256"
 shasum -a 256 -c "$zip.sha256"
 # Without names, numbers and marks of this computer.

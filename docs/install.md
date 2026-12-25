@@ -476,13 +476,14 @@ Load the key in the agent available to your graphical session. Now run
 omaportal doctor studio
 ```
 
-The diagnostic accepts an SSH alias, hostname or `user@host`. First it runs
-the local viewer's [H.264 self-test](decoder.md). If that succeeds it opens
-a fresh, strict, noninteractive SSH connection and requests only host status.
-This can start the Mac's background query host. It saves no machine, issues
-no input and changes no keys. Exit 0 means capture is permitted, including
-view-only access. Exit 1 means a local, connection or capture check failed. Exit 2
-means invalid arguments. A successful check doesn't test streaming or Vulkan.
+The diagnostic accepts an SSH alias, hostname or `user@host`, and also runs on
+a Mac. First it runs the local viewer's [H.264 self-test](decoder.md). If that
+succeeds it opens a fresh, strict, noninteractive SSH connection and requests
+only host status. This can start the background query host over there. It saves
+no machine, issues no input and changes no keys. Exit 0 means capture is
+permitted, including view-only access. Exit 1 means a local, connection or
+capture check failed. Exit 2 means invalid arguments. A successful check
+doesn't test streaming or Vulkan.
 
 - For a name or network failure, check the VPN, address, Remote Login and
   whether the Mac is awake. For authentication errors, check the user, key
@@ -565,7 +566,7 @@ when desktop-file-utils is available.
 
 `./install-linux --package OUTPUT_DIRECTORY` makes a smaller package without a
 container. It uses the FFmpeg of the distribution that it was built on, and only
-runs there. `tests/doctor` and `tests/install-linux` check the installer.
+runs there. `tests/install-linux` checks the installer.
 
 For developers, `./scripts/dev/deploy SSH_DESTINATION` stages the reviewed
 source export on a trusted Linux machine and installs there, caching builds

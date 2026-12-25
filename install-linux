@@ -27,8 +27,8 @@ SCRIPTS = ("omaportal-tray", "omaportal-notifications", "omaportal-saved")
 ICON = Path("icons/hicolor/scalable/apps/omaportal.svg")
 TRAY_ICONS = tuple(f"omaportal{state}-symbolic.svg" for state in ("", "-idle", "-connecting", "-offline"))
 # Earlier versions had these.
-RETIRED = ("omaportal-drop",)
-EXECUTABLES = (*PROGRAMS, "install-linux", *("linux/" + name for name in SCRIPTS), "packaging/doctor")
+RETIRED = ("omaportal-drop", "doctor")
+EXECUTABLES = (*PROGRAMS, "install-linux", *("linux/" + name for name in SCRIPTS))
 NOTICES = ("LICENSE", "THIRD_PARTY_NOTICES.md")
 PAYLOAD = (*EXECUTABLES, "linux/omaportal.desktop", "linux/omaportal.svg", "linux/omaportal-manager.service",
            *("linux/" + name for name in TRAY_ICONS),
@@ -40,7 +40,7 @@ LICENSES = "THIRD_PARTY_LICENSES.txt"
 RELEASES = "releases"
 EXTRA = re.compile(r"libav(codec|util)\.so\.\d+|omaportal-macos-(arm64|x86_64)\.tar\.gz|"
                    + re.escape(LICENSES) + "|" + RELEASES)
-COMMANDS = (*PROGRAMS, "doctor", "install-linux", *SCRIPTS)
+COMMANDS = (*PROGRAMS, "install-linux", *SCRIPTS)
 # What the programs load, and the packages that have it.
 LIBRARIES = {
     "libSDL3.so.0": dict(arch="sdl3", debian="libsdl3-0", fedora="SDL3"),
@@ -236,7 +236,7 @@ def uninstall(layout, owned):
 def contents(programs):
     """What belongs beside the viewer."""
     files = {name: Path("linux", name) for name in (*SCRIPTS, *TRAY_ICONS)}
-    files.update({"doctor": Path("packaging/doctor"), "install-linux": Path("install-linux")})
+    files["install-linux"] = Path("install-linux")
     files.update({name: Path(name) for name in NOTICES if Path(name).exists()})
     files.update({name: Path(path) for name, path in programs.items()})
     return files
@@ -503,7 +503,7 @@ def needs(building):
 
 
 def validate(programs, stage):
-    for script in ("packaging/doctor", *("linux/" + name for name in SCRIPTS)):
+    for script in ("linux/" + name for name in SCRIPTS):
         compile(Path(script).read_bytes(), script, "exec")
     # Loading the real binaries catches ABI and loader errors without parsing
     # ldd output. Keep local SDL library paths, but no live session or bus.

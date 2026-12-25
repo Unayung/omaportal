@@ -76,7 +76,6 @@ jobs:
           python3 scripts/release-preflight --release --tree "$RUNNER_TEMP/source"
           cd "$RUNNER_TEMP/source"
           python3 -m unittest discover -s tests
-          tests/doctor
 
       - name: Test the Mac app and verify its ad hoc archive
         if: runner.os == 'macOS'
@@ -111,6 +110,7 @@ jobs:
           cargo build --release --locked -p omaportal-host -p omaportal-client -p omaportal-unlock
           # Includes the --test first-frame probe with no display or user session.
           python3 tests/manager.py
+          tests/doctor
 
       - name: Test the tray, launcher, packaging and upgrades
         if: matrix.installer

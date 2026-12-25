@@ -1,4 +1,5 @@
 mod clock;
+mod doctor;
 mod helper;
 mod manager;
 mod setup;
@@ -39,12 +40,15 @@ fn main() -> anyhow::Result<()> {
     settings::move_in();
     let args = viewer::arguments();
     match args.first().and_then(|a| a.to_str()) {
-        Some("doctor") => return exec_sibling("doctor", &args[1..]),
         Some("manager") => return manager::run(),
         Some(viewer::PROMPT) => viewer::ask_password(&args[1..]),
         Some("unlock") => return exec_sibling("omaportal-unlock", &args[1..]),
-        Some("setup" | "update" | "share") => {
-            if let Err(problem) = setup::run(&args) {
+        Some(tool @ ("doctor" | "setup" | "update" | "share")) => {
+            let done = match tool {
+                "doctor" => doctor::run(&args[1..]),
+                _ => setup::run(&args),
+            };
+            if let Err(problem) = done {
                 eprintln!("{problem:#}");
                 std::process::exit(1);
             }
