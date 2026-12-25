@@ -249,8 +249,8 @@ pub fn allow(mac: &Computer) -> Result<bool> {
     if !attended() {
         return Ok(false);
     }
-    println!("Waiting for that. Ctrl+C stops waiting. You can allow it any time later.");
-    wait_until(|| {
+    let words = "Waiting for that. Ctrl+C stops waiting. You can allow it any time later.";
+    wait_until(words, || {
         let now = permissions(mac)?;
         for (word, name) in PERMISSIONS {
             if is_given(&now, word) && !is_given(&given, word) {
@@ -318,8 +318,7 @@ fn offer(
         return Ok(());
     }
     mac.run(step)?;
-    println!("{then}");
-    if wait_until(on)? {
+    if wait_until(then, on)? {
         println!("{done}");
     }
     Ok(())

@@ -62,12 +62,13 @@ extern "C" fn stop(_: libc::c_int) {
 }
 
 /// Looks again and again until it is so. Ctrl+C ends only the waiting, so that the
-/// rest can still be done.
-pub fn wait_until(mut so: impl FnMut() -> Result<bool>) -> Result<bool> {
+/// rest can still be done. The words that say so appear once that is true.
+pub fn wait_until(words: &str, mut so: impl FnMut() -> Result<bool>) -> Result<bool> {
     STOPPED.store(false, Ordering::Relaxed);
     let handler: extern "C" fn(libc::c_int) = stop;
     // SAFETY: The handler only sets a flag.
     let before = unsafe { libc::signal(libc::SIGINT, handler as libc::sighandler_t) };
+    println!("{words}");
     let result = loop {
         for _ in 0..3 {
             if !STOPPED.load(Ordering::Relaxed) {
