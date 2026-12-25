@@ -74,8 +74,14 @@ pub fn window(id: u32, pid: i32, rate: i32, allowed: bool) -> Result<()> {
 pub fn mirror(bundle: &str, rate: i32, allowed: bool, front: bool) -> Result<()> {
     desktop::check()?;
     let apps = Apps::installed();
-    let mut windows = windows::all()?;
+    let all = windows::all()?;
+    let mut windows = all.clone();
     windows.retain(|w| worthwhile(w) && apps.owner(w).as_deref() == Some(bundle));
+    let alone = |w: &Window| windows::parent(w, &all).is_none();
+    if windows.iter().any(alone) {
+        // Dialogs come along.
+        windows.retain(alone);
+    }
     if windows.len() > 1 && !front {
         send(b"CHOOSE\n");
         exit(0);
@@ -163,6 +169,7 @@ impl Session {
                 "openwindow" => self.opened(&address),
                 "closewindow" => self.closed(&address),
                 "movewindowv2" => self.moved(&address),
+                "openlayer" => self.cover(),
                 "configreloaded" => self.again(),
                 _ => {}
             }
@@ -187,18 +194,31 @@ impl Session {
 
     /// Another window of the app gets its own mirror. A dialog stays where it is.
     fn opened(&self, address: &str) {
-        let Some(window) = self.find(address) else {
+        let Ok(windows) = windows::all() else {
             return;
         };
-        if self.hands.is_none() || window.floating || !self.stage().shows(&window) {
+        let Some(window) = windows.iter().find(|w| w.address == address) else {
+            return;
+        };
+        if window.floating {
+            // Hyprland opens everything on the screen with the focus. That isn't the
+            // stage while someone uses this computer.
+            let stage = self.stage();
+            let ours = windows::parent(window, &windows).is_some_and(|w| stage.shows(w));
+            if ours && !stage.shows(window) {
+                let _ = stage.join(window);
+            }
+            return;
+        }
+        if self.hands.is_none() || !self.stage().shows(window) {
             return;
         }
         let apps = Apps::installed();
-        let Some(id) = apps.owner(&window) else {
+        let Some(id) = apps.owner(window) else {
             return;
         };
         let short = |text: String| text.chars().take(160).collect::<String>();
-        let name = short(apps.name(&id, &window));
+        let name = short(apps.name(&id, window));
         let title = short(clean(window.title_or_class()));
         let row = format!("{}\t{}\ttile\t{name}\t{title}", window.id, window.pid);
         record(CHILD_WINDOW, row.as_bytes());
@@ -229,6 +249,12 @@ impl Session {
         if ours && self.find(address).is_some_and(|w| !self.stage().shows(&w)) {
             over()
         }
+    }
+
+    /// Only the window is for the viewer, and not the bar of this computer.
+    fn cover(&self) {
+        let address = self.window().address.clone();
+        let _ = self.stage().cover(&address);
     }
 
     /// Hyprland has read its configuration, and forgotten everything else.

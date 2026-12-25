@@ -456,7 +456,7 @@ fn session(args: &[String]) -> Result<()> {
             ensure!(status & 4 != 0, "Enable Accessibility for omaportal");
             notifications(!out.view)
         }
-        _ if status & 1 == 0 => bail!("Enable Screen Recording for omaportal"),
+        _ if status & 1 == 0 => bail!(system::BLIND),
         ["mirror", bid, rate, which @ ..] if matches!(which, [] | ["front"]) => {
             system::mirror(bid, bitrate(rate)?, allowed, !which.is_empty())
         }

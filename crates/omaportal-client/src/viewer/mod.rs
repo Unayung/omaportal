@@ -204,9 +204,9 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
         if started.elapsed().as_secs() > 15 {
             tries = 0;
         }
-        // Locked and asleep are valid replies from a reachable Mac. A dropped
-        // transport is a hint to recheck the manager, never to repeat a launch.
-        if tries == 0 && !matches!(problem.kind, Kind::Locked | Kind::Asleep) {
+        // These are valid replies from a reachable computer. A dropped transport is
+        // a hint to recheck the manager, never to repeat a launch.
+        if tries == 0 && !matches!(problem.kind, Kind::Locked | Kind::Asleep | Kind::Empty) {
             o.machine.connection_lost();
         }
         if problem.kind == Kind::Locked && !seen && may_unlock {

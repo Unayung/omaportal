@@ -95,6 +95,13 @@ pub fn all() -> Result<Vec<Window>> {
     Ok(parse(&list))
 }
 
+/// The window that this dialog belongs to. Hyprland doesn't tell. But it only lets
+/// windows float by itself if they have one, and that had the focus before.
+pub fn parent<'a>(dialog: &Window, all: &'a [Window]) -> Option<&'a Window> {
+    let mut related = all.iter().filter(|w| w.pid == dialog.pid && !w.floating);
+    related.next().filter(|_| dialog.floating && !dialog.pinned)
+}
+
 /// Lua that does this to a window.
 pub fn action(name: &str, address: &str, settings: &str) -> String {
     let window = format!("window=\"address:{address}\"");
@@ -118,6 +125,31 @@ pub fn events(socket: UnixStream) -> impl Iterator<Item = (String, String)> {
 /// Gives the keyboard to this window.
 pub fn focus(address: &str) -> Result<()> {
     run(&action("focus", address, ""))
+}
+
+#[test]
+fn dialogs_have_a_window() {
+    let window = |address: &str, pid, floating| Window {
+        address: address.into(),
+        pid,
+        floating,
+        ..Window::default()
+    };
+    // The last one with the focus comes first.
+    let all = [
+        window("ask", 7, true),
+        window("other", 8, false),
+        window("front", 7, false),
+        window("behind", 7, false),
+        window("alone", 9, true),
+    ];
+    let parent = |i: usize| parent(&all[i], &all).map(|w| w.address.as_str());
+    assert_eq!([0, 2, 4].map(parent), [Some("front"), None, None]);
+    let pinned = Window {
+        pinned: true,
+        ..all[0].clone()
+    };
+    assert_eq!(self::parent(&pinned, &all), None);
 }
 
 #[test]

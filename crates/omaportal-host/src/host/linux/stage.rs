@@ -18,7 +18,7 @@ use std::{
     io::{Read, Seek, Write},
     path::{Path, PathBuf},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const NAME: &str = "omaportal-";
@@ -33,6 +33,8 @@ pub const SCALE: i32 = 2;
 /// next. Hyprland puts new ones of the user's at zero and above.
 const FAR: i64 = 5000;
 const PLACES: i64 = 6;
+/// Until a screen has its new size, or doesn't get it.
+const RESIZING: Duration = Duration::from_millis(200);
 /// Until Hyprland knows that a program has ended.
 const NOTICED: Duration = Duration::from_millis(200);
 
@@ -42,6 +44,8 @@ pub struct Stage {
     screen: i64,
     size: Size,
     place: Place,
+    /// What a window here has covered.
+    bars: Vec<String>,
     before: Before,
     /// Says what to put back, should this process not be able to. The lock ends
     /// with the process.
@@ -194,6 +198,8 @@ impl Home {
     }
 }
 
+/// Where bars are, by the number of the layer. What is above that covers every window.
+const TOP: &str = "2";
 const NORMAL: &str = "internal=0,client=0,action=\"set\",";
 /// It fills its screen, but doesn't know.
 const WHOLE: &str = "internal=2,client=0,action=\"set\",";
@@ -363,6 +369,7 @@ impl Stage {
             screen: -1,
             size,
             place,
+            bars: vec![],
             before,
             note,
             path,
@@ -398,15 +405,49 @@ impl Stage {
 
     pub fn resize(&mut self, size: Size) -> Result<()> {
         self.size = size;
-        self.rule()
+        self.rule()?;
+        let mut dialogs = windows::all()?;
+        dialogs.retain(|window| window.floating && self.shows(window));
+        if dialogs.is_empty() {
+            return Ok(());
+        }
+        // They stay where they are, and that may be nowhere now.
+        let begin = Instant::now();
+        let other = |s: Screen| s.pixels != (size.0.into(), size.1.into());
+        while self.screen().is_some_and(other) && begin.elapsed() < RESIZING {
+            thread::sleep(Duration::from_millis(4));
+        }
+        let center = |dialog: &Window| action("window.center", &dialog.address, "");
+        windows::run(&dialogs.iter().map(center).collect::<String>())
     }
 
-    /// Brings a window here, and lets it fill the screen.
+    /// Brings a window and its dialogs here, and lets it fill the screen.
     pub fn take(&mut self, address: &str) -> Result<()> {
         // It is somewhere else if this has just cleared away another stage.
         let windows = windows::all()?;
         let window = windows.iter().find(|w| w.address == address);
         let window = window.context(GONE)?;
+        self.remember(window)?;
+        let mut all = String::new();
+        if window.pinned {
+            all += &action("window.pin", address, "action=\"off\",");
+        }
+        if window.fullscreen != (0, 0) {
+            all += &action("window.fullscreen_state", address, NORMAL);
+        }
+        all += &self.fetch(address);
+        all += &action("window.fullscreen_state", address, WHOLE);
+        for dialog in &windows {
+            if windows::parent(dialog, &windows) == Some(window) {
+                self.remember(dialog)?;
+                all += &self.center(dialog);
+            }
+        }
+        windows::run(&all)
+    }
+
+    /// Notes where a window was.
+    fn remember(&mut self, window: &Window) -> Result<()> {
         let mut home = Home::of(window, &screens::all());
         // Another mirror may have it, such as the one before a connection broke.
         // Only that one knows where it was. If it opened there or here, it never
@@ -425,22 +466,48 @@ impl Stage {
             }
         }
         writeln!(self.note, "{}", home.write())?;
-        let mut all = String::new();
-        if window.pinned {
-            all += &action("window.pin", address, "action=\"off\",");
-        }
-        if window.fullscreen != (0, 0) {
-            all += &action("window.fullscreen_state", address, NORMAL);
-        }
+        Ok(())
+    }
+
+    /// Lua that brings a window here.
+    fn fetch(&self, address: &str) -> String {
         let there = format!("monitor={},follow=false,", lua(&self.name));
-        all += &action("window.move", address, &there);
-        all += &action("window.fullscreen_state", address, WHOLE);
-        windows::run(&all)
+        action("window.move", address, &there)
+    }
+
+    /// The same for a dialog, which gets to the middle.
+    fn center(&self, dialog: &Window) -> String {
+        let address = &dialog.address;
+        self.fetch(address) + &action("window.center", address, "")
+    }
+
+    /// A dialog of a window on this stage has just opened somewhere else.
+    pub fn join(&self, dialog: &Window) -> Result<()> {
+        windows::run(&self.center(dialog))
     }
 
     /// Another window takes the place of one that closed.
     pub fn fill(&self, address: &str) -> Result<()> {
         windows::run(&action("window.fullscreen_state", address, WHOLE))
+    }
+
+    /// Every screen gets a bar, but often a moment after its window. Then it stays in
+    /// front, until the window fills the screen once more.
+    pub fn cover(&mut self, address: &str) -> Result<()> {
+        let layers = hyprland::ask("j/layers").context("Hyprland doesn't answer")?;
+        let all = layers[&self.name]["levels"][TOP].as_array();
+        let bars = all
+            .into_iter()
+            .flatten()
+            .map(|bar| bar["address"].to_string());
+        let bars: Vec<_> = bars.collect();
+        let known = bars.iter().all(|bar| self.bars.contains(bar));
+        self.bars = bars;
+        if known {
+            return Ok(());
+        }
+        let less = action("window.fullscreen_state", address, NORMAL);
+        windows::run(&(less + &action("window.fullscreen_state", address, WHOLE)))
     }
 
     /// Whether this window is here.

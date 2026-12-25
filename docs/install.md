@@ -217,6 +217,7 @@ the tray use the same words.
 | Omaportal can’t see the screen of studio | Allow **Screen & System Audio Recording** on the Mac. **Set up…** opens the right window there |
 | studio is locked | Unlock it there, or [from here](#remote-unlock-optional) |
 | The display of studio is asleep | Wake the Mac |
+| Nobody is logged in to studio | Log in there. A computer with Linux has no desktop to show before that |
 | This window is gone | **Open again** opens the app's window anew |
 
 A lost connection only freezes the picture for the first moments. After that,

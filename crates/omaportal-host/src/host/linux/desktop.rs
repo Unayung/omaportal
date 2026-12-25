@@ -6,7 +6,7 @@ use std::{
     env,
     ffi::{OsStr, OsString},
     fs,
-    os::unix::{net::UnixStream, process::CommandExt},
+    os::unix::{ffi::OsStrExt, net::UnixStream, process::CommandExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -22,6 +22,7 @@ pub fn runtime() -> PathBuf {
 /// A Hyprland that answers.
 struct Instance {
     signature: OsString,
+    process: String,
     display: String,
 }
 
@@ -33,8 +34,13 @@ fn instance(runtime: &Path, ours: Option<OsString>) -> Option<Instance> {
         UnixStream::connect(folder.join(".socket.sock")).ok()?;
         // Its process, and then the name of its Wayland socket.
         let lock = fs::read_to_string(folder.join("hyprland.lock")).ok()?;
-        let display = lock.lines().nth(1)?.trim().to_owned();
-        (!display.is_empty()).then_some(Instance { signature, display })
+        let mut lines = lock.lines().map(|line| line.trim().to_owned());
+        let (process, display) = (lines.next()?, lines.next()?);
+        (!display.is_empty()).then_some(Instance {
+            signature,
+            process,
+            display,
+        })
     };
     ours.and_then(answers).or_else(|| {
         let mut found: Vec<_> = fs::read_dir(&all)
@@ -50,6 +56,23 @@ fn instance(runtime: &Path, ours: Option<OsString>) -> Option<Instance> {
     })
 }
 
+/// What tells programs of this desktop where everything is and which language to use.
+/// A login over SSH only has a part of it.
+fn habits(process: &str) -> Vec<(OsString, OsString)> {
+    let all = fs::read(format!("/proc/{process}/environ")).unwrap_or_default();
+    let wanted = |name: &[u8]| {
+        let starts = |start: &str| name.starts_with(start.as_bytes());
+        starts("XDG_") || starts("LC_") || matches!(name, b"LANG" | b"LANGUAGE" | b"PATH")
+    };
+    let read = |entry: &[u8]| {
+        let mut parts = entry.splitn(2, |byte| *byte == b'=');
+        let (name, value) = (parts.next()?, parts.next()?);
+        let own = |text: &[u8]| OsStr::from_bytes(text).to_owned();
+        wanted(name).then(|| (own(name), own(value)))
+    };
+    all.split(|byte| *byte == 0).filter_map(read).collect()
+}
+
 const SIGNATURE: &str = "HYPRLAND_INSTANCE_SIGNATURE";
 const DISPLAY: &str = "WAYLAND_DISPLAY";
 
@@ -60,6 +83,7 @@ pub fn launch(args: &[impl AsRef<OsStr>]) -> Result<()> {
     let mut command = Command::new(env::current_exe()?);
     match instance(&runtime, env::var_os(SIGNATURE)) {
         Some(found) => command
+            .envs(habits(&found.process))
             .env(SIGNATURE, found.signature)
             .env(DISPLAY, found.display),
         None => command.env_remove(SIGNATURE).env_remove(DISPLAY),
@@ -82,11 +106,23 @@ pub fn launch(args: &[impl AsRef<OsStr>]) -> Result<()> {
     Ok(())
 }
 
+/// Why there is nothing to see.
+pub const BLIND: &str = "Nobody is logged in to Hyprland on that computer";
+
 /// Whether `launch` found a desktop.
 pub fn check() -> Result<()> {
-    let found = env::var_os(SIGNATURE).is_some();
-    ensure!(found, "Nobody is logged in to Hyprland on that computer");
+    ensure!(env::var_os(SIGNATURE).is_some(), BLIND);
     Ok(())
+}
+
+#[test]
+fn takes_over_the_habits_of_a_desktop() {
+    let habits = habits("self");
+    let path = env::var_os("PATH").unwrap();
+    assert!(habits.contains(&("PATH".into(), path)));
+    let named = |name: &str| habits.iter().any(|(known, _)| known == name);
+    assert!(!named("HOME") && !named("CARGO_PKG_NAME"));
+    assert!(self::habits("none").is_empty());
 }
 
 #[test]

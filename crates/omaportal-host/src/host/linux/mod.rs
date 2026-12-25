@@ -23,10 +23,11 @@ mod windows;
 use super::output::Feedback;
 use crate::protocol::{LINUX, Size};
 use anyhow::{Result, bail};
+use omaportal_session::hyprland;
 use std::{path::PathBuf, process, sync::Mutex, thread, time::Duration};
 
 pub use catalog::answer as query;
-pub use desktop::launch;
+pub use desktop::{BLIND, launch};
 pub use mirror::{mirror, window};
 pub use whole::show as desktop;
 
@@ -94,11 +95,15 @@ pub fn notifications() -> Result<()> {
 }
 pub fn open_notification(_: u32) {}
 
+/// Another process answers until this desktop ends. Whoever logs in next gets a new
+/// one, and that may be soon if there is nobody.
 pub fn run_queries() -> Result<()> {
     let _ = desktop::check().and_then(|()| stage::clean());
-    loop {
-        thread::sleep(Duration::from_secs(60));
+    match hyprland::events() {
+        Some(events) => windows::events(events).for_each(drop),
+        None => thread::sleep(Duration::from_secs(2)),
     }
+    Ok(())
 }
 pub fn status() -> u32 {
     if desktop::check().is_ok() { 7 } else { 0 }

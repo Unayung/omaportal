@@ -29,6 +29,8 @@ pub enum Kind {
     Capture,
     Locked,
     Asleep,
+    /// There is no desktop to show, since nobody is logged in.
+    Empty,
     /// The window or its app is gone.
     Closed,
     /// The connection broke, for whatever reason.
@@ -102,6 +104,7 @@ impl Trouble {
             "locked" => Locked,
             "asleep" => Asleep,
             _ if starts(&["Enable Screen Recording"]) => Capture,
+            _ if starts(&["Nobody is logged in"]) => Empty,
             _ if starts(&["Window no longer", "Window closed", "Application closed"]) => Closed,
             _ if starts(&["Expected a PORTAL", "Invalid omaportal query"]) => Mismatch,
             _ => Other,
@@ -130,6 +133,7 @@ impl Trouble {
             Capture => format!("Omaportal can’t see the screen of {mac}"),
             Locked => format!("{mac} is locked"),
             Asleep => format!("The display of {mac} is asleep"),
+            Empty => format!("Nobody is logged in to {mac}"),
             Closed => "This window is gone".into(),
             Dropped => format!("Lost the connection to {mac}"),
             Unlock => format!("Couldn’t unlock {mac}"),
@@ -144,6 +148,7 @@ impl Trouble {
             Offline | Unknown | Silent | Dropped => "offline",
             Locked => "locked",
             Asleep => "asleep",
+            Empty => "logged out",
             Missing => "not installed",
             Mismatch => "other version",
             _ => "needs attention",
@@ -168,6 +173,7 @@ impl Trouble {
             Capture => format!("Allow Screen Recording for Omaportal on {}.", self.name()),
             Locked => format!("Unlock {} to continue.", self.name()),
             Asleep => format!("Wake {} to continue.", self.name()),
+            Empty => "Log in there to continue.".into(),
             Closed => format!("It was closed on {}.", self.name()),
             Dropped => String::new(),
             Settings | Unlock | Other | Failed => self.detail.clone(),
@@ -194,7 +200,7 @@ impl Trouble {
         match self.kind {
             Closed | Unlock | Other | Failed => None,
             Dropped if tries == 0 => Some(Duration::ZERO),
-            Offline | Unknown | Silent | Refused | Dropped | Locked | Asleep => {
+            Offline | Unknown | Silent | Refused | Dropped | Locked | Asleep | Empty => {
                 Some(Duration::from_millis(400 << tries.min(4)))
             }
             // Somebody has to change something first.
@@ -350,6 +356,11 @@ mod tests {
                 Asleep,
             ),
             ("failed", "Enable Screen Recording for omaportal", Capture),
+            (
+                "failed",
+                "Nobody is logged in to Hyprland on that computer",
+                Empty,
+            ),
             (
                 "failed",
                 "Window no longer available. Reopen the picker.",

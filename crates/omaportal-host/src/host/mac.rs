@@ -62,6 +62,8 @@ unsafe extern "C" {
 }
 
 pub const ABILITIES: &str = MAC;
+/// Why there is nothing to see.
+pub const BLIND: &str = "Enable Screen Recording for omaportal";
 /// The key that pastes, and what is held with it.
 pub fn paste() -> (i32, i32) {
     (9, COMMAND)

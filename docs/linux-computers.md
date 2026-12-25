@@ -14,7 +14,8 @@ Mac.
 | `omaportal desktop --virtual` | There is one more screen in the size of your window. |
 
 Hidden screens are real ones for Hyprland, only without a display. Each mirror has
-its own. In the end, or when the connection breaks, the window goes back to its
+its own. Dialogs of the app come along, and other windows that it opens get a mirror
+of their own. In the end, or when the connection breaks, the window goes back to its
 workspace, its size and its place, even if Omaportal was killed.
 
 ## The whole desktop
@@ -35,11 +36,14 @@ there. Meanwhile, they are with the other screens.
 The screen of the other computer comes on when you open its desktop. After that, it
 goes dark and locks itself as if you were sitting there.
 
-## A locked computer
+## A locked computer, or one without a desktop
 
 You see the lock screen in the mirror, and can type your password there. That also
 unlocks the computer for whoever is in front of it. Nothing else is needed for it,
 unlike [with a Mac](sessions.md#the-apple-screen-sharing-control-channel).
+
+After a restart, there is no desktop until someone logs in over there. The mirror
+says so and begins as soon as that has happened.
 
 ## Things to know
 
