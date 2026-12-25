@@ -66,7 +66,7 @@ MAC_TOOLS = {
     ''',
     "sandbox-exec": '''
         [[ $1 == -p && $2 == *'deny process-exec'*codesign_allocate* ]] || exit 1
-        echo "quietly ${*:3:1}" >> "$HOME/events"
+        echo "quietly ${*:3:1}" >> "${0%/.cargo/*}/events"
         shift 2
         exec "$@"
     ''',
@@ -98,18 +98,22 @@ CODESIGN = f"""
 import os, sys
 from pathlib import Path
 args = sys.argv[1:]
+mac = Path(__file__).parents[2]
 folder = Path(args[-1]) / "Contents/_CodeSignature"
 signer = (folder / "signer").read_text() if folder.exists() else None
 rule = {{None: None, "-": 'cdhash H"1234"', "{APPLE}": 'identifier "com.bgub.beam" and anchor apple generic'}}.get(
     signer, f'identifier "com.bgub.beam" and certificate leaf = H"{{signer}}"')
 if "--sign" in args:
     identity = args[args.index("--sign") + 1]
-    if (Path.home() / "unable").exists() and identity != "-":
+    if (mac / "unable").exists() and identity != "-":
         sys.exit("replacing existing signature\\nthe codesign_allocate helper tool cannot be found or used")
-    if identity == "{APPLE}" and (Path.home() / "locked").exists():
+    if identity == "{APPLE}" and (mac / "locked").exists():
         sys.exit("errSecInternalComponent")
     if identity not in ("-", "{APPLE}"):
-        assert Path(args[args.index("--keychain") + 1]).is_file()
+        keychain = Path(args[args.index("--keychain") + 1])
+        listed = Path.home() / "Library/Preferences/com.apple.security.plist"
+        if not (keychain.is_file() and listed.exists() and listed.read_text() == str(keychain)):
+            sys.exit("error: The specified item could not be found in the keychain.")
     folder.mkdir(exist_ok=True)
     (folder / "signer").write_text(identity)
 elif "-dr-" in args:
@@ -132,6 +136,9 @@ elif action in ("unlock-keychain", "set-key-partition-list"):
     assert Path(args[-1]).read_text() == password
 elif action == "import":
     assert args[0].endswith(".p12") and "-x" in args  # It goes by the file name.
+elif action == "list-keychains":
+    assert args[0] == "-s"
+    (Path.home() / "Library/Preferences/com.apple.security.plist").write_text(args[1])
 elif action == "find-identity" and "-v" in args:
     if (Path.home() / "developer").exists():
         print('  1) {APPLE} "Apple Development: Sam (TEAM)"')
@@ -319,8 +326,11 @@ class Lab(unittest.TestCase):
         self.assertEqual((source, signer), (self.tool.Source().id, CERTIFICATE))
         # The key that signs stays private.
         private = self.studio / "Library/Application Support/Frostlight"
-        self.assertEqual(sorted(p.name for p in private.iterdir()), ["signing.keychain-db", "signing.password"])
-        for path in (private, *private.iterdir()):
+        keys = sorted(private.glob("signing.*"))
+        self.assertEqual([p.name for p in keys], ["signing.keychain-db", "signing.password"])
+        # It isn't on the user's list of keychains.
+        self.assertFalse((self.studio / "Library/Preferences").exists())
+        for path in (private, *keys):
             self.assertEqual(path.stat().st_mode & 0o077, 0, path)
         # Tests belong to those who change the source. Updates only build.
         self.assertEqual(len((self.studio / "cargo").read_text().splitlines()), 1)

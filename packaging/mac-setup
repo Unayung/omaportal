@@ -105,9 +105,17 @@ signer() {
 
 # Signs an app, so that macOS knows it again after the next update.
 sign() {
-    local chosen identity keychain bundle quietly=()
+    local chosen identity keychain bundle home=$HOME quietly=()
     chosen=$(set -e; signer)
     { read -r identity; read -r keychain || true; } <<<"$chosen"
+    # At least up to macOS 15, codesign only finds a keychain that is on the
+    # user's list, even if it gets the path. The list belongs to the home folder.
+    # So codesign gets another home with its own list, and the user's stays as it is.
+    if [[ -n $keychain ]]; then
+        home=${keychain%/*}
+        mkdir -p "$home/Library/Preferences"
+        HOME=$home security list-keychains -s "$keychain"
+    fi
     # Older versions of codesign use one of Apple's developer tools. Where those
     # are missing, macOS would offer on its screen to install them.
     if [[ ! -d $(xcode-select -p 2>/dev/null) ]]; then
@@ -115,7 +123,7 @@ sign() {
             (deny process-exec (literal "/usr/bin/codesign_allocate"))')
     fi
     for bundle in "$1/Contents/Helpers/Frostlight Links.app" "$1"; do
-        ${quietly[@]+"${quietly[@]}"} codesign --force --sign "$identity" \
+        HOME=$home ${quietly[@]+"${quietly[@]}"} codesign --force --sign "$identity" \
             ${keychain:+--keychain "$keychain"} "$bundle"
     done
 }
