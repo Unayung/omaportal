@@ -3,11 +3,13 @@
 use super::{
     controls::{closes, wait_event},
     display::Display,
+    keys::mods,
     options::Options,
     overlay::Card,
     style,
 };
 use crate::clock::Tick;
+use crate::protocol::COMMAND;
 use crate::trouble::{self, Kind, Trouble};
 use anyhow::Result;
 use sdl3_sys::everything::*;
@@ -163,6 +165,14 @@ impl Offline {
                     let first = *self.choices.first()?;
                     return matches!(first, Retry | Unlock | Reopen).then_some(first);
                 }
+                // There is no app that could take these now.
+                SDL_EVENT_KEY_DOWN
+                    if settled
+                        && matches!(e.key.key, SDLK_Q | SDLK_W)
+                        && mods(e.key.r#mod) == COMMAND =>
+                {
+                    return Some(Close);
+                }
                 _ => {}
             }
         }
@@ -267,6 +277,16 @@ pub(super) mod tests {
         assert_eq!(offline.wait(d, None)?, Unlock);
         push(SDL_EVENT_QUIT, |_| {});
         assert_eq!(offline.wait_unless(d, None, || true)?, Close);
+        let press = |key| {
+            push(SDL_EVENT_KEY_DOWN, |e| {
+                e.key.key = key;
+                e.key.r#mod = SDL_KMOD_LGUI;
+            })
+        };
+        for key in [SDLK_W, SDLK_Q] {
+            press(key);
+            assert_eq!(offline.wait(d, None)?, Close);
+        }
 
         o.sharing_off = true;
         offline.explain(&locked, &o);
@@ -293,6 +313,8 @@ pub(super) mod tests {
         // So does the next one, and then it says the same again.
         for _ in 0..2 {
             offline.explain(&Trouble::new(Kind::Dropped, "m5", ""), &o);
+            // This was for the app, which still seems to be there.
+            press(SDLK_W);
             assert_eq!(offline.wait(d, wait)?, Retry);
             assert!(offline.drawn.is_none());
             offline.from -= QUIET;

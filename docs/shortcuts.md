@@ -15,8 +15,8 @@ Super with apps** turns this off.
 | Super + drag, Super + scroll | Linux if your desktop uses it, otherwise the Mac app |
 | Media keys, hold-to-talk and everything without Super | As in any other window |
 
-**Super+Q** disconnects and leaves the app open. **Shift+Insert** pastes and
-**Ctrl+Insert** copies.
+**Super+Q** disconnects and leaves the app open. So does Super+W while the other
+computer doesn't answer. **Shift+Insert** pastes and **Ctrl+Insert** copies.
 
 ### If the other computer runs Linux
 
