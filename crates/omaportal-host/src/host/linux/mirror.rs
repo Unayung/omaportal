@@ -3,6 +3,7 @@
 use super::{
     super::{record, send},
     apps::{Apps, clean},
+    audio,
     capture::{Camera, GONE, Subject},
     clipboard, desktop, exit, fail, greet,
     hands::Hands,
@@ -124,6 +125,7 @@ fn show(mut stage: Stage, window: Window, rate: i32, allowed: bool) -> Result<()
     let hands = allowed.then(|| Hands::new(&stage.name, false));
     let hands = hands.transpose()?;
     let size = stage.size();
+    let app = window.pid;
     let session = SESSION.get_or_init(|| Session {
         stage: Mutex::new(stage),
         hands,
@@ -132,6 +134,7 @@ fn show(mut stage: Stage, window: Window, rate: i32, allowed: bool) -> Result<()
     });
     greet(size, Size(size.0 / SCALE, size.1 / SCALE), 0, allowed);
     video::start(rate, |error| fail(&error));
+    audio::start(app);
     thread::spawn(|| session.follow(events));
     let Err(error) = camera.film();
     fail(&error)
@@ -213,6 +216,7 @@ impl Session {
         windows.retain(|w| stage.shows(w) && worthwhile(w));
         if let Some(next) = windows.into_iter().next() {
             let _ = stage.fill(&next.address);
+            audio::follow(next.pid);
             *window = next;
             return;
         }

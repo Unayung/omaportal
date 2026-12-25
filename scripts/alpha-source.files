@@ -119,6 +119,7 @@ crates/omaportal-host/src/host.rs
 crates/omaportal-host/src/host/incoming.rs
 crates/omaportal-host/src/host/links.rs
 crates/omaportal-host/src/host/linux/apps.rs
+crates/omaportal-host/src/host/linux/audio.rs
 crates/omaportal-host/src/host/linux/capture.rs
 crates/omaportal-host/src/host/linux/catalog.rs
 crates/omaportal-host/src/host/linux/clipboard.rs

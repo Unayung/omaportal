@@ -1,6 +1,7 @@
 //! What is different on Linux. A desktop only shows windows to its own programs,
 //! and only Hyprland lets them do everything that this needs.
 mod apps;
+mod audio;
 mod capture;
 mod catalog;
 mod clipboard;
@@ -152,7 +153,9 @@ pub fn provide(change: u32, packet: &[u8]) {
 pub fn acknowledge(f: Feedback) {
     video::acknowledge(f);
 }
-pub fn mute(_: bool) {}
+pub fn mute(muted: bool) {
+    audio::mute(muted);
+}
 /// There is only H.264.
 pub fn picture(_: i32) {}
 

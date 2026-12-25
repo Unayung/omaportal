@@ -3582,6 +3582,7 @@ dependencies = [
  "omaportal-proto",
  "omaportal-session",
  "openh264-sys2",
+ "opusic-sys",
  "resvg",
  "serde_json",
  "tempfile",
