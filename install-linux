@@ -19,7 +19,7 @@ import sys
 import tarfile
 import tempfile
 
-VIEWER, LAUNCHER, UNLOCK = "omaportal", "omaportal-launcher", "omaportal-unlock"
+VIEWER, LAUNCHER, UNLOCK, HOST = PROGRAMS = "omaportal", "omaportal-launcher", "omaportal-unlock", "omaportal-host"
 ARCH = os.uname().machine
 # The Mac's half is built from the very same source, so it comes along.
 SOURCE = "source.tar.gz"
@@ -28,8 +28,7 @@ ICON = Path("icons/hicolor/scalable/apps/omaportal.svg")
 TRAY_ICONS = tuple(f"omaportal{state}-symbolic.svg" for state in ("", "-idle", "-connecting", "-offline"))
 # Earlier versions had these.
 RETIRED = ("omaportal-drop",)
-EXECUTABLES = (VIEWER, LAUNCHER, UNLOCK, "install-linux", *("linux/" + name for name in SCRIPTS),
-               "packaging/doctor")
+EXECUTABLES = (*PROGRAMS, "install-linux", *("linux/" + name for name in SCRIPTS), "packaging/doctor")
 NOTICES = ("LICENSE", "THIRD_PARTY_NOTICES.md")
 PAYLOAD = (*EXECUTABLES, "linux/omaportal.desktop", "linux/omaportal.svg", "linux/omaportal-manager.service",
            *("linux/" + name for name in TRAY_ICONS),
@@ -41,7 +40,7 @@ LICENSES = "THIRD_PARTY_LICENSES.txt"
 RELEASES = "releases"
 EXTRA = re.compile(r"libav(codec|util)\.so\.\d+|omaportal-macos-(arm64|x86_64)\.tar\.gz|"
                    + re.escape(LICENSES) + "|" + RELEASES)
-COMMANDS = (VIEWER, LAUNCHER, UNLOCK, "doctor", "install-linux", *SCRIPTS)
+COMMANDS = (*PROGRAMS, "doctor", "install-linux", *SCRIPTS)
 # What the programs load, and the packages that have it.
 LIBRARIES = {
     "libSDL3.so.0": dict(arch="sdl3", debian="libsdl3-0", fedora="SDL3"),
@@ -313,9 +312,10 @@ def build(package, ffmpeg=None):
     groups = (
         (
             target,
-            ["-p", "omaportal-proto", "-p", "omaportal-session", "-p", "omaportal-client", "-p", "omaportal-unlock"],
-            ["-p", "omaportal-client", "-p", "omaportal-unlock"],
-            (VIEWER, UNLOCK),
+            ["-p", "omaportal-proto", "-p", "omaportal-session", "-p", "omaportal-client", "-p", "omaportal-unlock",
+             "-p", "omaportal-host"],
+            ["-p", "omaportal-client", "-p", "omaportal-unlock", "-p", "omaportal-host"],
+            (VIEWER, UNLOCK, HOST),
         ),
         (
             Path(os.getenv("OMAPORTAL_LAUNCHER_TARGET_DIR", target)).resolve(),
@@ -402,7 +402,7 @@ def prebuilt():
         sys.exit("Package checksum mismatch. Extract a fresh copy of the verified archive.")
     if data["ARCH"].strip() != ARCH.encode():
         sys.exit(f"Package architecture does not match {ARCH}. Build from source on this machine.")
-    return {name: Path.cwd() / name for name in (VIEWER, LAUNCHER, UNLOCK, SOURCE, *extras)}
+    return {name: Path.cwd() / name for name in (*PROGRAMS, SOURCE, *extras)}
 
 
 def missing():
@@ -440,9 +440,10 @@ def validate(programs, stage):
     paths = [*own, *filter(None, [os.getenv("LD_LIBRARY_PATH")])]
     if paths:
         env["LD_LIBRARY_PATH"] = ":".join(paths)
-    for name, option in ((LAUNCHER, "--help"), (UNLOCK, "--help"), (VIEWER, "--test")):
+    for name, *options in ((LAUNCHER, "--help"), (UNLOCK, "--help"), (VIEWER, "--test"),
+                           (HOST, "--bridge", "capabilities")):
         try:
-            result = subprocess.run([programs[name], option], env=env, timeout=10, text=True, errors="replace",
+            result = subprocess.run([programs[name], *options], env=env, timeout=10, text=True, errors="replace",
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             if not result.returncode:
                 continue
@@ -461,8 +462,7 @@ def main():
     modes.add_argument("--package", metavar="OUTPUT_DIRECTORY")
     modes.add_argument("--stage", metavar="DIRECTORY", help="lay out the files of a system package that goes to /usr")
     modes.add_argument("--uninstall", action="store_true")
-    modes.add_argument("--commit", nargs=3, metavar=("VIEWER", "LAUNCHER", "UNLOCK"),
-                       help=argparse.SUPPRESS)
+    modes.add_argument("--commit", nargs=len(PROGRAMS), metavar="PROGRAM", help=argparse.SUPPRESS)
     parser.add_argument("--ffmpeg", metavar="PREFIX", help="include this FFmpeg in the package")
     args = parser.parse_args()
     if "" in (args.package, args.stage, args.ffmpeg):
@@ -483,7 +483,7 @@ def main():
         uninstall(layout, read_receipt(layout))
         return
     if commit_paths:
-        install_files(layout, read_receipt(layout), dict(zip((VIEWER, LAUNCHER, UNLOCK), commit_paths)))
+        install_files(layout, read_receipt(layout), dict(zip(PROGRAMS, commit_paths)))
         return
     source = Path("Cargo.toml").is_file()
     if output and not source:

@@ -49,6 +49,7 @@ had it. Your settings, Macs and pinned apps stay.
 | [Tray](tray.md) and [Mac notifications](#mac-notifications-on-linux) | `python3-gi` | `python3-gobject` | `python-gobject` |
 | A word when files have arrived | `libnotify-bin` | `libnotify` | `libnotify` |
 | The launcher | `mesa-vulkan-drivers` | `mesa-vulkan-drivers` | `vulkan-driver` |
+| Sound of what this computer [shares](linux-computers.md) | `pulseaudio-utils` | `pulseaudio-utils` | `libpulse` |
 
 Without Vulkan, a simpler window picker takes the place of the launcher. Video
 decoding uses your graphics chip if its VAAPI driver is there, else your
@@ -63,7 +64,7 @@ distribution has an older one), a C and C++ compiler and the libraries’ header
 **Debian 13 and Ubuntu 26.04**
 
 ```sh
-sudo apt install build-essential cmake pkg-config python3 openssh-client \
+sudo apt install build-essential cmake nasm pkg-config python3 openssh-client \
     desktop-file-utils libsdl3-dev libcairo2-dev libavcodec-dev libavutil-dev \
     libopus-dev libssl-dev libwayland-dev libfontconfig-dev libxkbcommon-dev \
     libxkbcommon-x11-dev libvulkan-dev
@@ -72,7 +73,7 @@ sudo apt install build-essential cmake pkg-config python3 openssh-client \
 **Fedora 44**
 
 ```sh
-sudo dnf install gcc gcc-c++ make cmake pkgconf-pkg-config python3 openssh-clients \
+sudo dnf install gcc gcc-c++ make cmake nasm pkgconf-pkg-config python3 openssh-clients \
     desktop-file-utils SDL3-devel cairo-devel libavcodec-free-devel libavutil-free-devel \
     opus-devel openssl-devel wayland-devel fontconfig-devel libxkbcommon-devel \
     libxkbcommon-x11-devel vulkan-devel
@@ -83,7 +84,7 @@ Its FFmpeg may lack the [decoders](decoder.md) that Omaportal needs.
 **Arch Linux**
 
 ```sh
-sudo pacman -S --needed base-devel cmake python openssh openssl desktop-file-utils \
+sudo pacman -S --needed base-devel cmake nasm python openssh openssl desktop-file-utils \
     sdl3 cairo ffmpeg opus wayland fontconfig libxkbcommon libxkbcommon-x11 vulkan-icd-loader
 ```
 

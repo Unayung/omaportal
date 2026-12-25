@@ -244,6 +244,7 @@ tests/clipboard.m
 tests/corners.c
 tests/display.c
 tests/doctor
+tests/firewall
 tests/install-linux
 tests/links.m
 tests/manager.py

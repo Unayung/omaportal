@@ -122,7 +122,7 @@ def ssh():
         log("control", args=ARGS, path=path)
         return 0 if path and Path(path).is_socket() else 1
     host, command = ARGS[ARGS.index("--") + 1:]
-    request = command.split(" --bridge ", 1)[1]
+    request = command.split("' omaportal ", 1)[1]
     log("ssh", host=host, request=request, path=path, args=ARGS)
     if flag("unreachable"):
         code, _, said = (ROOT / "unreachable").read_text().partition(" ")
@@ -137,9 +137,9 @@ def ssh():
         with socket.socket(socket.AF_UNIX) as check:
             check.settimeout(1)
             check.connect(path)
-    if request.startswith("quic wire2 "):
+    if request.startswith("quic "):
         send(b"QUIC_UNAVAILABLE\n")
-        stream(request.removeprefix("quic "))
+        stream(request.split(" ", 2)[2])
     elif request.startswith("wire2 "):
         stream(request)
     elif request == "capabilities":

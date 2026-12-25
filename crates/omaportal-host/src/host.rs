@@ -45,8 +45,11 @@ fn bridge(args: &[String]) -> Result<()> {
     if service::handles(args) {
         return service::bridge(args);
     }
-    let use_quic = args.first().is_some_and(|a| a == "quic");
-    let stream_args = if use_quic { &args[1..] } else { args };
+    // The port that the viewer would come from.
+    let (port, stream_args) = match args {
+        [quic, port, rest @ ..] if quic == "quic" => (Some(port.parse()?), rest),
+        _ => (None, args),
+    };
     ensure!(
         matches!(stream_args,[version, access, _, ..] if version == "wire2" && matches!(access.as_str(),"control"|"view")),
         "Update the viewer to use PORTAL2"
@@ -82,8 +85,8 @@ fn bridge(args: &[String]) -> Result<()> {
     drop(server);
     drop(directory);
     socket.set_nonblocking(false)?;
-    if use_quic {
-        match crate::quic::serve(socket)? {
+    if let Some(port) = port {
+        match crate::quic::serve(socket, port)? {
             crate::quic::ServeOutcome::Done => return Ok(()),
             crate::quic::ServeOutcome::Fallback(s) => socket = s,
         }

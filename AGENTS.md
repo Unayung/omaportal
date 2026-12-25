@@ -1,12 +1,12 @@
 # Omaportal — Agent Guide
 
-Omaportal streams a macOS desktop or individual macOS windows to Linux (Wayland/Hyprland/SDL) over SSH-bootstrapped QUIC (`PORTAL2`) with optional clean-room remote unlock via Apple Screen Sharing.
+Omaportal opens the apps, windows or the whole desktop of another computer in windows here. Both sides run on macOS and on Linux (as a host with Hyprland, such as Omarchy). They talk over SSH-bootstrapped QUIC (`PORTAL2`), with optional clean-room remote unlock of Macs via Apple Screen Sharing.
 
 ## Workspace layout
 
 - `crates/omaportal-proto` — Shared `PORTAL2` wire framing, `protocol.h`, and SSH-bootstrapped QUIC transport (`quinn`/`rustls`).
 - `crates/omaportal-session` — What the viewer, launcher and manager share: settings (`machines.json`), SSH transport helpers, the look, and the `omaportal-manager` IPC client. `system/` and `look/` have a file for each system.
-- `crates/omaportal-host` — macOS host binary & Objective-C bridge (`mac/`): ScreenCaptureKit capture, VideoToolbox HEVC/H.264 encode, CoreAudio/Opus, Accessibility/CGEvent input, query service, and unlock console/probe helpers. `mac/Links.m` is a separate app inside the bundle (`io.github.unayung.omaportal.links`).
+- `crates/omaportal-host` — What shares a computer: the bridge that SSH starts, the query service and the worker of each mirror. `src/host/mac.rs` with the Objective-C bridge in `mac/` has ScreenCaptureKit capture, VideoToolbox HEVC/H.264 encode, CoreAudio/Opus, Accessibility/CGEvent input, and unlock console/probe helpers. `src/host/linux/` has the same for Hyprland, all in Rust: hidden screens, Wayland capture and input, OpenH264, and PulseAudio's tools for sound. `mac/Links.m` is a separate app inside the bundle (`io.github.unayung.omaportal.links`).
 - `crates/omaportal-client` — Viewer (SDL), CLI entrypoint (`omaportal`), and persistent SSH connection manager (`omaportal-manager`). What differs between systems is in one folder for each, which `viewer/mod.rs` includes as `system`: `viewer/linux/` has FFmpeg VA-API/software decode, Cairo, and Wayland, and `viewer/mac/` with `native/mac/` has VideoToolbox, Core Graphics/Core Text, and AppKit.
 - `crates/omaportal-sdl` — SDL for the viewer on macOS, built from its source without what we don't use. Linux has its own SDL.
 - `crates/omaportal-launcher` — GPUI application/window launcher (`omaportal-launcher`).
@@ -17,8 +17,8 @@ Omaportal streams a macOS desktop or individual macOS windows to Linux (Wayland/
 
 - **macOS host:** `./build.sh` (runs bridge check, Objective-C tests, Rust unit tests, builds release `~/Applications/Omaportal.app`, signs it).
   - Verify also: `./tests/check-bridge`, `./tests/run-mac`, `python3 -B tests/manager.py` after a release build, `cargo clippy --locked --all-targets -p omaportal-proto -p omaportal-session -p omaportal-host -p omaportal-client -p omaportal-launcher -p omaportal-unlock -- -D warnings`. Without `OPUS_LIB_DIR` and `OPUS_LIB_STATIC=true`, as in `build.sh`, the viewer needs cmake.
-- **Linux client (remote deploy to a Linux box over SSH):** `./scripts/dev/deploy <host>` (rsyncs source, builds release binaries, runs tests, installs into `~/.local/{bin,lib/omaportal}`).
-  - Full Linux verification: `cargo test --locked -p omaportal-proto -p omaportal-session -p omaportal-client -p omaportal-launcher -p omaportal-unlock`, `cargo clippy --locked --all-targets -p omaportal-proto -p omaportal-session -p omaportal-client -p omaportal-launcher -p omaportal-unlock -- -D warnings`, `python3 -m unittest discover -s tests`, `./tests/tray`, `./tests/notifications`, `./tests/install-linux`.
+- **Linux (remote deploy to a Linux box over SSH):** `./scripts/dev/deploy <host>` (rsyncs source, builds release binaries, runs tests, installs into `~/.local/{bin,lib/omaportal}`).
+  - Full Linux verification: `cargo test --locked -p omaportal-proto -p omaportal-session -p omaportal-host -p omaportal-client -p omaportal-launcher -p omaportal-unlock`, `cargo clippy --locked --all-targets -p omaportal-proto -p omaportal-session -p omaportal-host -p omaportal-client -p omaportal-launcher -p omaportal-unlock -- -D warnings`, `python3 -m unittest discover -s tests`, `./tests/tray`, `./tests/notifications`, `./tests/setup`, `./tests/firewall`, `./tests/install-linux`.
 - **Release manifest & preflight:** Every tracked file in git must match `scripts/alpha-source.files` (sorted with `LC_ALL=C`). Run `python3 scripts/release-preflight --release` after adding, renaming, or removing any tracked file.
 
 ## Hard invariants

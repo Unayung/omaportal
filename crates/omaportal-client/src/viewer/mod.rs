@@ -313,8 +313,11 @@ fn connect_stream(request: &str, o: &Options, reconnect: bool, line: &Line) -> R
     if !o.quic() || !o.machine.try_udp() {
         return ssh_direct();
     }
-    let ssh_sock = ssh(format!("quic wire2 {access} {request}"))?;
-    match crate::quic::connect(ssh_sock)? {
+    let Ok(caller) = crate::quic::Caller::new() else {
+        return ssh_direct();
+    };
+    let ssh_sock = ssh(format!("{} wire2 {access} {request}", caller.prefix()?))?;
+    match crate::quic::connect(caller, ssh_sock)? {
         crate::quic::ConnectOutcome::Quic(s) => {
             o.machine.note_udp(true);
             Ok(s)

@@ -2,11 +2,14 @@
 """Run the real diagnostic against a private fake ssh, with no network or user config."""
 from pathlib import Path
 import os
+import re
 import shutil
 import subprocess
 import tempfile
 
 source = Path(__file__).resolve().parents[1]
+connection = (source / "crates/omaportal-session/src/connection.rs").read_text()
+bridge = re.search(r'BRIDGE: &str = r#"(.*)"#;', connection)[1]
 with tempfile.TemporaryDirectory() as directory:
     root = Path(directory)
     doctor = root / "doctor"
@@ -42,7 +45,7 @@ exit "$CODE"
             assert not args.exists()
             return
         argv = args.read_text().splitlines()
-        assert argv[-3:] == ["--", host, "exec ~/Applications/Omaportal.app/Contents/MacOS/omaportal --bridge status"]
+        assert argv[-3:] == ["--", host, bridge + " status"]
         assert argv[:3] == ["-S", "none", "-T"]
         for option in ("BatchMode=yes", "StrictHostKeyChecking=yes", "UpdateHostKeys=no",
                        "ClearAllForwardings=yes", "ForwardAgent=no", "ForwardX11=no"):
@@ -58,21 +61,43 @@ exit "$CODE"
     check("authentication failed", code=255, error="Permission denied (publickey)")
     check("Cannot resolve", code=255, error="Could not resolve hostname")
     check("Remote Login", code=255, error="Connection refused")
-    check("~/Applications", code=127)
+    check("omaportal setup", code=127)
     check("logged-in account", code=1)
-    check("Unexpected", output="private banner\ncapture=1 input=1 AX=1\n")
-    check("Screen & System Audio", output="capture=0 input=1 AX=1\n")
-    check("View only", output="capture=1 input=1 AX=0\n", rc=0)
-    check("View only", output="capture=1 input=0 AX=1\n", rc=0)
-    check("permissions granted", "studio", output="capture=1 input=1 AX=1\n", rc=0)
+    check("Unexpected", output="private banner\ncapture=1 input=1 AX=1 system=mac\n")
+    check("Screen & System Audio", output="capture=0 input=1 AX=1 system=mac\n")
+    check("View only", output="capture=1 input=1 AX=0 system=mac\n", rc=0)
+    check("View only", output="capture=1 input=0 AX=1 system=mac\n", rc=0)
+    check("permissions granted", "studio", output="capture=1 input=1 AX=1 system=mac\n", rc=0)
+    check("Nobody is logged in", output="capture=0 input=0 AX=0 system=linux\n")
+    check("can be shown and controlled", "omarchy", output="capture=1 input=1 AX=1 system=linux\n", rc=0)
     assert set(root.iterdir()) == {ssh, args, doctor, viewer}
+
+    # Whatever shell gets that line, it finds what is installed there.
+    def found(*places):
+        home = Path(tempfile.mkdtemp(dir=root))
+        for place in places:
+            (home / place).parent.mkdir(parents=True)
+            (home / place).write_text(f'#!/bin/sh\necho {place.rpartition("/")[2]} "$@"\nexit 3\n')
+            (home / place).chmod(0o755)
+        result = subprocess.run(["sh", "-c", bridge + " window 5 7 60"], env=dict(os.environ, HOME=str(home)),
+                                capture_output=True, text=True, timeout=5)
+        shutil.rmtree(home)
+        return result.returncode, result.stdout
+
+    mac, linux = "Applications/Omaportal.app/Contents/MacOS/omaportal", ".local/lib/omaportal/omaportal-host"
+    if not Path("/usr/lib/omaportal/omaportal-host").exists():
+        assert found() == (127, "")
+    assert found(mac) == (3, "omaportal --bridge window 5 7 60\n")
+    assert found(linux) == (3, "omaportal-host --bridge window 5 7 60\n")
 
     # Mirrors failed to use UDP once, then twice in a row. Afterwards they try again.
     note = root / ".cache/omaportal/no-udp/studio"
     note.parent.mkdir(parents=True)
     note.write_text("x")
-    check("permissions granted.\nNo Wayland", "studio", output="capture=1 input=1 AX=1\n", rc=0)
+    check("permissions granted.\nNo Wayland", "studio", output="capture=1 input=1 AX=1 system=mac\n", rc=0)
     note.write_text("xx")
-    check("Mac's firewall", "studio", output="capture=1 input=1 AX=1\n", rc=0)
+    check("Mac's firewall", "studio", output="capture=1 input=1 AX=1 system=mac\n", rc=0)
     assert not note.exists()
+    note.write_text("xx")
+    check("firewall between", "studio", output="capture=1 input=1 AX=1 system=linux\n", rc=0)
 print("Doctor SSH and permission checks passed")

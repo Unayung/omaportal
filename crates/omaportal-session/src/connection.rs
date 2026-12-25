@@ -57,7 +57,9 @@ pub fn transport(host: &str, path: Option<&Path>, master: bool) -> Command {
     ssh
 }
 
-pub const BRIDGE: &str = "exec ~/Applications/Omaportal.app/Contents/MacOS/omaportal --bridge";
+/// Runs Omaportal over there, whatever system and login shell that computer has. On
+/// Linux, either its installer or a package put it there. packaging/doctor has a copy.
+pub const BRIDGE: &str = r#"exec /bin/sh -c 'for p in ~/Applications/Omaportal.app/Contents/MacOS/omaportal ~/.local/lib/omaportal/omaportal-host /usr/lib/omaportal/omaportal-host; do [ -x "$p" ] && exec "$p" --bridge "$@"; done; exit 127' omaportal"#;
 
 fn query_reply(host: &str, bytes: Vec<u8>) -> Result<Vec<u8>> {
     if let Some(error) = bytes.strip_prefix(b"ERROR ") {

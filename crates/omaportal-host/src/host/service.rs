@@ -271,9 +271,10 @@ fn query(request: &str) -> Result<Vec<u8>> {
         ["ping"] => return Ok(b"PONG\n".to_vec()),
         ["status"] => {
             let s = system::status();
-            return Ok(
-                format!("capture={} input={} AX={}\n", s & 1, s >> 1 & 1, s >> 2 & 1).into_bytes(),
-            );
+            let (capture, input, ax) = (s & 1, s >> 1 & 1, s >> 2 & 1);
+            let system = system::NAME;
+            let status = format!("capture={capture} input={input} AX={ax} system={system}\n");
+            return Ok(status.into_bytes());
         }
         ["test"] => {
             ensure!(system::test_input(), "Input test failed");

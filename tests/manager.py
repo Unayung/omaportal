@@ -28,7 +28,7 @@ class Connections(unittest.TestCase):
 
     def streams(self):
         return [e for e in self.lab.events("ssh")
-                if e["request"].startswith(("quic wire2 ", "wire2 "))]
+                if e["request"].startswith(("quic ", "wire2 "))]
 
     def test_decoder_probe_without_session(self):
         result = subprocess.run([self.lab.exe, "--test"], env={}, capture_output=True,
@@ -66,9 +66,9 @@ class Connections(unittest.TestCase):
         lab.launch()
         first, retry = self.streams()
         self.assertEqual(first["path"], master["path"])
-        self.assertEqual(first["request"], f"quic wire2 view mirror {BUNDLE} 20")
+        self.assertRegex(first["request"], rf"^quic \d+ wire2 view mirror {BUNDLE} 20$")
         self.assertEqual(retry["path"], "none")
-        self.assertEqual(retry["request"], "quic wire2 view window 42 7 20")
+        self.assertRegex(retry["request"], r"^quic \d+ wire2 view window 42 7 20$")
         for call in lab.events("ssh"):
             for option in ("BatchMode=yes", "StrictHostKeyChecking=yes",
                            "ForwardAgent=no", "ClearAllForwardings=yes"):
@@ -141,7 +141,7 @@ class Connections(unittest.TestCase):
         self.assertIn(" mirror ", initial["request"])
         self.assertEqual(len(retries), 3)
         for retry in retries:
-            self.assertEqual(retry["request"], "quic wire2 control window 42 7 20")
+            self.assertRegex(retry["request"], r"^quic \d+ wire2 control window 42 7 20$")
             self.assertEqual(retry["path"], "none")
 
     def test_per_machine_routing(self):
@@ -184,7 +184,7 @@ class Connections(unittest.TestCase):
         row, = json.loads(told.read_text().splitlines()[-1])
         self.assertEqual((row["id"], row["host"], row["all"]), (ID, lab.host, False))
         self.assertEqual(command()[:3], ["ssh", "-S", self.masters()[0]["path"]])
-        self.assertTrue(command()[-1].endswith(" --bridge wire2 view notifications"))
+        self.assertTrue(command()[-1].endswith("' omaportal wire2 view notifications"))
         pid = (lab.root / "helper").read_text()
         lab.cli("manager", "reconnect")
         until(lambda: len(self.masters()) == 2)
@@ -403,7 +403,7 @@ class Connections(unittest.TestCase):
             self.assertEqual(result.stderr.count("First frame presented"), 2)
             initial, retry = self.streams()
             self.assertIn(" mirror ", initial["request"])
-            self.assertEqual(retry["request"], "quic wire2 view window 42 7 20")
+            self.assertRegex(retry["request"], r"^quic \d+ wire2 view window 42 7 20$")
 
     @unittest.skipUnless(os.environ.get("OMAPORTAL_TEST_WESTON") == "1", "requires Weston")
     def test_headless_wayland(self):

@@ -44,11 +44,13 @@ app, just as they can run anything else in your Mac account.
   protocol through an unauthenticated listener. The peer supplies media,
   clipboard data, icons and other input to local parsers and native codecs.
 - **QUIC.** Mirrors stream over UDP where they can, encrypted with TLS 1.3. The
-  Mac opens a port for each of them on the address that SSH came to. Both sides
-  recognize each other by what they exchanged over SSH: the viewer by the Mac's
-  certificate, the Mac by a secret, which are new for each session. Nobody else
-  gets an answer beyond that certificate. Mirrors use SSH alone if a side has a
-  version before 0.3.0, or with `OMAPORTAL_TRANSPORT=ssh` on Linux.
+  other computer opens a port for each of them on the address that SSH came to.
+  Both sides recognize each other by what they exchanged over SSH: the viewer by
+  the host's certificate, the host by a secret, which are new for each session.
+  Nobody else gets an answer beyond that certificate. The host first sends a
+  byte to the viewer's port, so a firewall that only lets answers in lets this
+  viewer in, and nobody else. Mirrors use SSH alone where UDP doesn't get
+  through, or with `OMAPORTAL_TRANSPORT=ssh`.
 - **Local processes.** The Linux manager, Mac query and stream bridges, and
   optional remote-unlock pointer relay (`$XDG_RUNTIME_DIR/omaportal/unlock-<id>.sock`)
   use Unix sockets with private directories and same-user peer checks. The Linux

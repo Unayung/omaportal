@@ -16,13 +16,13 @@ PORTAL2 width height inputAllowed pointsWide pointsHigh reserved
 
 ## QUIC
 
-A request that begins with `quic` can stream over QUIC, with SSH open beside it. The host listens on a UDP port of the address that SSH came to, and answers with one line.
+A request that begins with `quic PORT` can stream over QUIC, with SSH open beside it. PORT is the viewer's own UDP port. The host opens another one on the address that SSH came to, sends a single byte from there to the viewer's port, and answers with one line. The viewer ignores that byte, and it may as well get lost. But a firewall on the host that only lets answers in now takes the viewer's packets for such, so nobody has to open a port. [`tests/firewall`](../tests/firewall) tries that.
 
 ```text
 QUIC2 address port fingerprint secret
 ```
 
-The viewer connects with TLS 1.3 and accepts only the certificate with that SHA-256 fingerprint. It opens a bidirectional stream with `Q` and the 32 bytes of the secret, both of which the line has in hexadecimal digits. Before that the host sends nothing and takes in no more than a kilobyte. After that it answers to nobody else. Certificate and secret are new for each session. A viewer that isn't connected within 800 ms writes `FALLBACK` to SSH, and both go on there. After two such attempts in a row it asks for SSH right away, for an hour. `QUIC_UNAVAILABLE` means that the host can't listen. Hosts before 0.3.0 answer with `QUIC1` and have no secret, so viewers fall back, and older viewers ask for SSH themselves.
+The viewer connects with TLS 1.3 and accepts only the certificate with that SHA-256 fingerprint. It opens a bidirectional stream with `Q` and the 32 bytes of the secret, both of which the line has in hexadecimal digits. Before that the host sends nothing and takes in no more than a kilobyte. After that it answers to nobody else. Certificate and secret are new for each session. A viewer that isn't connected within 800 ms writes `FALLBACK` to SSH, and both go on there. After two such attempts in a row it asks for SSH right away, for an hour. `QUIC_UNAVAILABLE` means that the host can't listen.
 
 | Stream | From the Mac | From the viewer |
 |---|---|---|

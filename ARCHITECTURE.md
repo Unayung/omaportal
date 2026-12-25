@@ -19,7 +19,7 @@ machine choices through handoffs. See [Linux integration](crates/omaportal-launc
 
 The [Linux manager](docs/manager.md) can reuse verified SSH connections
 and briefly cache catalogs. It also runs the helper for
-[Mac notifications](docs/install.md#mac-notifications-on-linux). Direct SSH also works. The [Mac bridge](crates/omaportal-host/src/host.rs)
+[Mac notifications](docs/install.md#mac-notifications-on-linux). Direct SSH also works. The other computer's [bridge](crates/omaportal-host/src/host.rs)
 routes repeated [resident requests](docs/resident-host.md) to a
 [query service](crates/omaportal-host/src/host/service.rs) over a same-user socket. A lost reply
 must never trigger another app launch.

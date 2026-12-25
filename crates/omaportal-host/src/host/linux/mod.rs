@@ -32,6 +32,7 @@ pub use mirror::{mirror, window};
 pub use whole::show as desktop;
 
 pub const ABILITIES: &str = LINUX;
+pub const NAME: &str = "linux";
 
 pub fn folder() -> PathBuf {
     let runtime = desktop::runtime();

@@ -12,11 +12,9 @@ import re
 import subprocess
 import sys
 
-PROGRAMS = ["omaportal-client", "omaportal-launcher", "omaportal-unlock"]
-if sys.platform == "darwin":
-    PROGRAMS.append("omaportal-host")
-# Only the build needs these, but what they bring ends up in the programs, too. Where its licenses are.
-SOURCES = {"sdl3-src": ["SDL", "SDL/src/video/yuv2rgb"]}
+PROGRAMS = ["omaportal-client", "omaportal-launcher", "omaportal-unlock", "omaportal-host"]
+# Crates with the source of others in them, and where its licenses are.
+SOURCES = {"sdl3-src": ["SDL", "SDL/src/video/yuv2rgb"], "openh264-sys2": ["upstream"]}
 TEXTS = re.compile(r"(licen[cs]e|copying|notice|copyright|unlicense)([-_.].*)?", re.I)
 
 

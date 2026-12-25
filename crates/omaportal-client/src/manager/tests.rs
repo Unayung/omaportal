@@ -95,7 +95,7 @@ fn direct_and_resident_ssh_have_explicit_ownership() {
 
 #[test]
 fn notifications_come_from_connected_macs_that_should() {
-    use crate::settings::Notifications;
+    use crate::{connection::BRIDGE, settings::Notifications};
     let mut m = Machine {
         id: "0123456789abcdef".into(),
         host: "studio".into(),
@@ -109,7 +109,7 @@ fn notifications_come_from_connected_macs_that_should() {
         assert_eq!(argv[..3], ["ssh", "-S", "/private/socket"]);
         (
             source["all"] == true,
-            last.split(" --bridge ").last().unwrap().to_owned(),
+            last.strip_prefix(BRIDGE).unwrap().trim_start().to_owned(),
         )
     };
     assert_eq!(ssh(&m), (false, "wire2 control notifications".into()));

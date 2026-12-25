@@ -8,6 +8,11 @@ import subprocess
 import sys
 
 USAGE = "Usage: omaportal doctor SSH_ALIAS_OR_USER@HOST"
+# Runs Omaportal over there, whatever system that computer has. The same as in connection.rs.
+BRIDGE = (
+    "exec /bin/sh -c 'for p in ~/Applications/Omaportal.app/Contents/MacOS/omaportal "
+    "~/.local/lib/omaportal/omaportal-host /usr/lib/omaportal/omaportal-host; "
+    """do [ -x "$p" ] && exec "$p" --bridge "$@"; done; exit 127' omaportal""")
 
 
 def destination(value):
@@ -23,24 +28,24 @@ def destination(value):
 
 def diagnose(code, error):
     if "identification has changed" in error or "offending " in error:
-        return ("Host key changed. Stop and check the Mac and SSH destination in person. "
+        return ("Host key changed. Stop and check that computer and the SSH destination in person. "
                 "Do not bypass this warning or remove a trusted key without verifying the change.")
     if "host key verification failed" in error or "strict checking" in error:
-        return ("Host key unverified. On the Mac run ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub. "
-                "Compare the ED25519 fingerprint with the first SSH prompt on Linux before accepting.")
+        return ("Host key unverified. On that computer run ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub. "
+                "Compare the ED25519 fingerprint with the first SSH prompt here before accepting.")
     if "permission denied" in error and code == 255:
-        return ("SSH authentication failed. Check the Mac account, Remote Login access, public key "
+        return ("SSH authentication failed. Check the account there, whether it may use SSH, public key "
                 "and IdentityFile. Run ssh-add -l in this session to check loaded keys.")
     if "could not resolve" in error:
         return "Cannot resolve this name. Check the SSH alias or try a reachable LAN or VPN address."
     if code in (126, 127):
-        return ("SSH connected. Check ~/Applications/Omaportal.app on the Mac. "
-                "Install the app for the SSH account and open it once.")
+        return ("SSH connected, but this account has no Omaportal over there. "
+                "Run omaportal setup with the same name to install it.")
     if code == 255:
-        return ("SSH connection failed. Check that the Mac is awake, Remote Login is enabled, "
-                "and the SSH host, port and network are correct.")
-    return ("SSH connected but the Mac host failed. Check the logged-in account, reopen "
-            "Omaportal.app and verify that both computers use the same release.")
+        return ("SSH connection failed. Check that the computer is awake and accepts SSH (on a Mac, that is "
+                "Remote Login), and that the SSH host, port and network are correct.")
+    return ("SSH connected but Omaportal failed there. Check the logged-in account and verify that both "
+            "computers use the same release. On a Mac, reopen Omaportal.app.")
 
 
 def main():
@@ -52,7 +57,7 @@ def main():
         print(USAGE, file=sys.stderr)
         sys.exit(2)
     host = sys.argv[1]
-    # Run the viewer's offline startup check before contacting the Mac. It
+    # Run the viewer's offline startup check before contacting that computer. It
     # exercises the actual linked decoder, unlike an external ffmpeg command.
     viewer = Path(__file__).resolve().with_name("omaportal")
     try:
@@ -66,27 +71,30 @@ def main():
         "StrictHostKeyChecking=yes", "UpdateHostKeys=no", "ConnectTimeout=6",
         "PermitLocalCommand=no",
     ]
-    command = ["ssh", "-S", "none", "-T", *("-o" + o for o in options), "--", host,
-               "exec ~/Applications/Omaportal.app/Contents/MacOS/omaportal --bridge status"]
+    command = ["ssh", "-S", "none", "-T", *("-o" + o for o in options), "--", host, f"{BRIDGE} status"]
     print(f"Checking {host} with a fresh SSH connection…", flush=True)
     try:
         result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True,
                                 timeout=18, env=dict(os.environ, LC_ALL="C"))
     except subprocess.TimeoutExpired:
-        sys.exit("Timed out. Check the network, Remote Login and the Mac's logged-in desktop.")
+        sys.exit("Timed out. Check the network, SSH and the logged-in desktop over there.")
     except OSError:
         sys.exit("Cannot start ssh. Install the OpenSSH client and check PATH.")
     if result.returncode:
         sys.exit(diagnose(result.returncode, result.stderr.decode(errors="replace").lower()))
-    status = re.fullmatch(rb"capture=([01]) input=([01]) AX=([01])\n?", result.stdout)
+    status = re.fullmatch(rb"capture=([01]) input=([01]) AX=([01]) system=(\w+)\n?", result.stdout)
     if not status:
-        sys.exit("Unexpected Mac status. Check matching versions and remove shell startup output "
+        sys.exit("Unexpected status. Check matching versions and remove shell startup output "
                  "from noninteractive SSH connections.")
     print("SSH and host status OK.")
-    if status[1] != b"1":
+    if status[4] == b"linux":
+        if status[1] != b"1":
+            sys.exit("Nobody is logged in to Hyprland there. Log in, then run this check again.")
+        print("Its desktop can be shown and controlled.")
+    elif status[1] != b"1":
         sys.exit("Allow Screen & System Audio Recording for omaportal on the Mac, then reopen "
                  "Omaportal.app and run this check again.")
-    if status[2] == status[3] == b"1":
+    elif status[2] == status[3] == b"1":
         print("Screen capture and input permissions granted.")
     else:
         print("View only. For control, allow Accessibility on the Mac and reopen Omaportal.app.")
@@ -94,8 +102,10 @@ def main():
     cache = Path(os.getenv("XDG_CACHE_HOME") or Path.home() / ".cache")
     note = cache / "omaportal/no-udp" / host
     if note.is_file() and note.stat().st_size > 1:
-        print("Mirrors use SSH alone, because nothing came back by UDP. If the Mac's firewall is on, "
-              "allow incoming connections for omaportal in System Settings → Network → Firewall → Options.")
+        print("Mirrors use SSH alone, because nothing came back by UDP. " + (
+            "A firewall between both computers may be in the way." if status[4] == b"linux" else
+            "If the Mac's firewall is on, allow incoming connections for omaportal in System Settings → Network "
+            "→ Firewall → Options."))
         note.unlink()
     if not os.getenv("WAYLAND_DISPLAY"):
         print("No Wayland display here. Run the launcher from your Linux desktop.")

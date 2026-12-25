@@ -13,6 +13,8 @@ optdepends=(
     'python-gobject: the tray and Mac notifications'
     'wl-clipboard: copy and paste'
     'libnotify: a word when files have arrived'
+    'hyprland: share this computer with others'
+    'libpulse: the sound of what this computer shares'
     'xdg-terminal-exec: buttons that open a terminal'
 )
 provides=(omaportal)

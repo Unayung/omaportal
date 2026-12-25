@@ -1,0 +1,23 @@
+#!/bin/sh
+# Mirrors by UDP have to get to a host whose firewall only lets answers in, as Omarchy's
+# and Ubuntu's do. This one is in a network of its own, so nobody else notices.
+set -eu
+cd "$(dirname "$0")/.."
+test=$(cargo test --locked -p omaportal-proto --no-run --message-format json |
+    python3 -c '
+import json, sys
+for line in sys.stdin:
+    item = json.loads(line)
+    if item.get("executable") and item["profile"]["test"]:
+        print(item["executable"])
+')
+# Where only root may have one, OMAPORTAL_TEST_ROOT=sudo helps.
+root=${OMAPORTAL_TEST_ROOT:-} private='--user --map-root-user'
+if [ -n "$root" ] || [ "$(id -u)" = 0 ]; then private=; fi
+# shellcheck disable=SC2016,SC2086
+$root unshare $private --net sh -eu -c '
+    ip link set lo up
+    iptables -P INPUT DROP
+    iptables -A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+    exec "$1" --ignored --exact quic::tests::gets_through_a_firewall
+' sh "$test"
