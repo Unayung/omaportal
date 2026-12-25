@@ -26,6 +26,10 @@ NAMES = (
     (r'"beam\.', '"omaportal.'),
     (r"FROST(?=2\b|_TAG\b|\")", "PORTAL"),
     (r"_frost_", "_portal_"),
+    # The crates are named after their half, and not after a system.
+    # A clipboard format has a name like that too.
+    (r"(?<!x-)\bfrostlight-linux\b(?!-)", "omaportal-client"),
+    (r"(?<!x-)\bfrostlight-mac\b(?!-)", "omaportal-host"),
     # macOS shows these two to people.
     (r"frostlight\.app\b", "Omaportal.app"),
     (r"frostlight Stage\b", "Omaportal Stage"),

@@ -1,6 +1,6 @@
 // Runs the real encoder. A window can have any size, and whatever comes out
 // must start with everything that the viewer needs.
-#import "../crates/omaportal-mac/mac/Video.m"
+#import "../crates/omaportal-host/mac/Video.m"
 #include <assert.h>
 
 static NSMutableArray<NSData *> *packets;

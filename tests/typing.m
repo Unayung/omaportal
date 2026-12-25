@@ -1,5 +1,5 @@
-#import "../crates/omaportal-mac/mac/Input.m"
-#import "../crates/omaportal-mac/mac/Scroll.m"
+#import "../crates/omaportal-host/mac/Input.m"
+#import "../crates/omaportal-host/mac/Scroll.m"
 #include <assert.h>
 
 // A text field takes what an input method on Linux composed, all of it and as

@@ -1,5 +1,5 @@
 // The menus of a made-up app become rows of text, and a row chooses its command.
-#import "../crates/omaportal-mac/mac/Host.h"
+#import "../crates/omaportal-host/mac/Host.h"
 #include <assert.h>
 
 @interface Item : NSObject
@@ -59,7 +59,7 @@ pid_t mirroredApp(void) { return 7; }
 #define AXUIElementPerformAction press
 #define AXUIElementGetTypeID() CFGetTypeID((__bridge CFTypeRef)[Item new])
 #define CFAbsoluteTimeGetCurrent() now
-#include "../crates/omaportal-mac/mac/Menu.m"
+#include "../crates/omaportal-host/mac/Menu.m"
 
 static Item *item(NSString *title, NSDictionary *more) {
     Item *item = [Item new];

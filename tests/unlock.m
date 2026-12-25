@@ -1,4 +1,4 @@
-#import "../crates/omaportal-mac/mac/UnlockSession.h"
+#import "../crates/omaportal-host/mac/UnlockSession.h"
 
 #include <assert.h>
 #include <stdio.h>

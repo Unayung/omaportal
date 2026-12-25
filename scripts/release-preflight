@@ -16,8 +16,8 @@ LOCKS = {
     "Cargo.lock": {
         ("omaportal-proto", None),
         ("omaportal-session", None),
-        ("omaportal-mac", None),
-        ("omaportal-linux", None),
+        ("omaportal-host", None),
+        ("omaportal-client", None),
         ("omaportal-launcher", None),
         ("omaportal-unlock", None),
         ("xattr", "0.2.3"),
@@ -26,8 +26,8 @@ LOCKS = {
 CRATES = (
     "crates/omaportal-proto/Cargo.toml",
     "crates/omaportal-session/Cargo.toml",
-    "crates/omaportal-mac/Cargo.toml",
-    "crates/omaportal-linux/Cargo.toml",
+    "crates/omaportal-host/Cargo.toml",
+    "crates/omaportal-client/Cargo.toml",
     "crates/omaportal-launcher/Cargo.toml",
     "crates/omaportal-unlock/Cargo.toml",
 )
@@ -42,7 +42,7 @@ REQUIRED = {
     "tests/run-mac", "tests/tray", "tests/manager.py", "tests/clipboard.m",
     "tests/unlock.m", "linux/omaportal-setup",
     "packaging/mac-setup", "tests/setup",
-    "crates/omaportal-linux/src/viewer/outbound/pacing_tests/ssh.rs",
+    "crates/omaportal-client/src/viewer/outbound/pacing_tests/ssh.rs",
     "tests/doctor", "tests/manager_fake.py", "tests/manager_fixture.py",
     "tests/test_alpha_source.py",
 }

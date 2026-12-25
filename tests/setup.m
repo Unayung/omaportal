@@ -7,7 +7,7 @@
 
 // Lay out the real setup alert without showing it.
 #define runModal checkLayout
-#import "../crates/omaportal-mac/mac/Setup.m"
+#import "../crates/omaportal-host/mac/Setup.m"
 #undef runModal
 
 static int controls;

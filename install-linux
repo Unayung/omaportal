@@ -313,8 +313,8 @@ def build(package, ffmpeg=None):
     groups = (
         (
             target,
-            ["-p", "omaportal-proto", "-p", "omaportal-session", "-p", "omaportal-linux", "-p", "omaportal-unlock"],
-            ["-p", "omaportal-linux", "-p", "omaportal-unlock"],
+            ["-p", "omaportal-proto", "-p", "omaportal-session", "-p", "omaportal-client", "-p", "omaportal-unlock"],
+            ["-p", "omaportal-client", "-p", "omaportal-unlock"],
             (VIEWER, UNLOCK),
         ),
         (

@@ -3537,22 +3537,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "omaportal-launcher"
-version = "0.4.0"
-dependencies = [
- "anyhow",
- "async-channel 2.5.0",
- "base64",
- "gpui",
- "omaportal-session",
- "serde",
- "serde_json",
- "tempfile",
- "unicode-segmentation",
-]
-
-[[package]]
-name = "omaportal-linux"
+name = "omaportal-client"
 version = "0.4.0"
 dependencies = [
  "anyhow",
@@ -3577,13 +3562,28 @@ dependencies = [
 ]
 
 [[package]]
-name = "omaportal-mac"
+name = "omaportal-host"
 version = "0.4.0"
 dependencies = [
  "anyhow",
  "cc",
  "omaportal-proto",
  "tempfile",
+]
+
+[[package]]
+name = "omaportal-launcher"
+version = "0.4.0"
+dependencies = [
+ "anyhow",
+ "async-channel 2.5.0",
+ "base64",
+ "gpui",
+ "omaportal-session",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "unicode-segmentation",
 ]
 
 [[package]]

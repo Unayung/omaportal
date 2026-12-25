@@ -13,7 +13,7 @@ stage=$(mktemp -d "$apps/.omaportal.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 app="$stage/Omaportal.app"
 mkdir -p "$app/Contents/MacOS"
-cp crates/omaportal-mac/mac/Info.plist "$app/Contents/"
+cp crates/omaportal-host/mac/Info.plist "$app/Contents/"
 version=$(sed -n 's/^version = "\([0-9][0-9.]*\)"$/\1/p' Cargo.toml)
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Expected a numeric release version" >&2; exit 1; }
 plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
@@ -22,7 +22,7 @@ cp LICENSE THIRD_PARTY_NOTICES.md ${OMAPORTAL_LICENSES:+"$OMAPORTAL_LICENSES"} "
 # Links need an app of their own, so that a running session isn't asked to open them.
 links="$app/Contents/Helpers/Omaportal Links.app"
 mkdir -p "$links/Contents/MacOS"
-cp crates/omaportal-mac/mac/Links.plist "$links/Contents/Info.plist"
+cp crates/omaportal-host/mac/Links.plist "$links/Contents/Info.plist"
 plutil -replace CFBundleShortVersionString -string "$version" "$links/Contents/Info.plist"
 if [[ -n ${MACOSX_DEPLOYMENT_TARGET:-} ]]; then
     for plist in "$app/Contents/Info.plist" "$links/Contents/Info.plist"; do
@@ -36,11 +36,11 @@ if [[ -n $source ]]; then
 fi
 if [[ ${OMAPORTAL_TESTS:-1} == 1 ]]; then
     tests/run-mac
-    cargo test --locked -p omaportal-proto -p omaportal-mac
+    cargo test --locked -p omaportal-proto -p omaportal-host
 fi
-cargo build --locked --release -p omaportal-mac
-cp "${CARGO_TARGET_DIR:-target}/release/omaportal" "$app/Contents/MacOS/omaportal"
-clang -fobjc-arc -O2 -Wall -Wextra -Werror crates/omaportal-mac/mac/Links.m -framework AppKit \
+cargo build --locked --release -p omaportal-host
+cp "${CARGO_TARGET_DIR:-target}/release/omaportal-host" "$app/Contents/MacOS/omaportal"
+clang -fobjc-arc -O2 -Wall -Wextra -Werror crates/omaportal-host/mac/Links.m -framework AppKit \
     -o "$links/Contents/MacOS/Omaportal Links"
 # Keep a stable signature, so that macOS keeps the permissions. Without a
 # developer account, this Mac gets a signing key of its own.

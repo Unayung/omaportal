@@ -39,9 +39,9 @@ unset CARGO_TARGET_DIR
 export TMPDIR=/tmp CARGO_BUILD_JOBS=2
 export SDL_VIDEO_DRIVER=offscreen SDL_AUDIO_DRIVER=dummy
 export SDL_RENDER_DRIVER=software OMAPORTAL_DECODER=software
-cargo test --locked -p omaportal-proto -p omaportal-session -p omaportal-linux
-cargo clippy --locked --all-targets -p omaportal-proto -p omaportal-session -p omaportal-linux -- -D warnings
-cargo build --release --locked -p omaportal-linux
+cargo test --locked -p omaportal-proto -p omaportal-session -p omaportal-client
+cargo clippy --locked --all-targets -p omaportal-proto -p omaportal-session -p omaportal-client -- -D warnings
+cargo build --release --locked -p omaportal-client
 OMAPORTAL_TEST_WESTON=1 python3 -B tests/manager.py
 ```
 

@@ -1,12 +1,12 @@
 [package]
-name = "omaportal-mac"
+name = "omaportal-host"
 version.workspace = true
 edition.workspace = true
 license = "MPL-2.0"
 publish = false
 
 [[bin]]
-name = "omaportal"
+name = "omaportal-host"
 path = "src/main.rs"
 
 [dependencies]

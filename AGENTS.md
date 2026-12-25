@@ -6,8 +6,8 @@ Omaportal streams a macOS desktop or individual macOS windows to Linux (Wayland/
 
 - `crates/omaportal-proto` — Shared `PORTAL2` wire framing, `protocol.h`, and SSH-bootstrapped QUIC transport (`quinn`/`rustls`).
 - `crates/omaportal-session` — Shared Linux-side settings (`machines.json`), SSH transport helpers, and `omaportal-manager` IPC client.
-- `crates/omaportal-mac` — macOS host binary & Objective-C bridge (`mac/`): ScreenCaptureKit capture, VideoToolbox HEVC/H.264 encode, CoreAudio/Opus, Accessibility/CGEvent input, query service, and unlock console/probe helpers. `mac/Links.m` is a separate app inside the bundle (`io.github.unayung.omaportal.links`).
-- `crates/omaportal-linux` — Linux viewer (SDL + FFmpeg VA-API/software decode + Cairo overlays), CLI entrypoint (`omaportal`), and persistent SSH connection manager (`omaportal-manager`).
+- `crates/omaportal-host` — macOS host binary & Objective-C bridge (`mac/`): ScreenCaptureKit capture, VideoToolbox HEVC/H.264 encode, CoreAudio/Opus, Accessibility/CGEvent input, query service, and unlock console/probe helpers. `mac/Links.m` is a separate app inside the bundle (`io.github.unayung.omaportal.links`).
+- `crates/omaportal-client` — Linux viewer (SDL + FFmpeg VA-API/software decode + Cairo overlays), CLI entrypoint (`omaportal`), and persistent SSH connection manager (`omaportal-manager`).
 - `crates/omaportal-launcher` — GPUI application/window launcher (`omaportal-launcher`).
 - `crates/omaportal-unlock` — Clean-room MPL-2.0 remote Mac unlock (`omaportal-unlock`: RFB/SRP-6a + encrypted Screen Sharing control channel + dynamic HiDPI virtual display).
 - `linux/` — Installed helper scripts and desktop/systemd files (`omaportal-setup`, `omaportal-tray`, `omaportal-notifications`, `omaportal-saved`, `omaportal-manager.service`, `omaportal.desktop`).
@@ -15,21 +15,21 @@ Omaportal streams a macOS desktop or individual macOS windows to Linux (Wayland/
 ## Build, test, and deploy
 
 - **macOS host:** `./build.sh` (runs bridge check, Objective-C tests, Rust unit tests, builds release `~/Applications/Omaportal.app`, signs it).
-  - Verify also: `./tests/check-bridge`, `./tests/run-mac`, `cargo clippy --locked --all-targets -p omaportal-proto -p omaportal-mac -- -D warnings`.
+  - Verify also: `./tests/check-bridge`, `./tests/run-mac`, `cargo clippy --locked --all-targets -p omaportal-proto -p omaportal-host -- -D warnings`.
 - **Linux client (remote deploy to a Linux box over SSH):** `./scripts/dev/deploy <host>` (rsyncs source, builds release binaries, runs tests, installs into `~/.local/{bin,lib/omaportal}`).
-  - Full Linux verification: `cargo test --locked -p omaportal-proto -p omaportal-session -p omaportal-linux -p omaportal-launcher -p omaportal-unlock`, `cargo clippy --locked --all-targets -p omaportal-proto -p omaportal-session -p omaportal-linux -p omaportal-launcher -p omaportal-unlock -- -D warnings`, `python3 -m unittest discover -s tests`, `./tests/tray`, `./tests/notifications`, `./tests/install-linux`.
+  - Full Linux verification: `cargo test --locked -p omaportal-proto -p omaportal-session -p omaportal-client -p omaportal-launcher -p omaportal-unlock`, `cargo clippy --locked --all-targets -p omaportal-proto -p omaportal-session -p omaportal-client -p omaportal-launcher -p omaportal-unlock -- -D warnings`, `python3 -m unittest discover -s tests`, `./tests/tray`, `./tests/notifications`, `./tests/install-linux`.
 - **Release manifest & preflight:** Every tracked file in git must match `scripts/alpha-source.files` (sorted with `LC_ALL=C`). Run `python3 scripts/release-preflight --release` after adding, renaming, or removing any tracked file.
 
 ## Hard invariants
 
 - **Frostlight:** Omaportal began as [Frostlight](https://github.com/bgub/frostlight). `scripts/dev/from-frostlight` gives a checkout of it our names, so that its later changes can be merged.
-- **macOS TCC identity:** Keep `CFBundleIdentifier = io.github.unayung.omaportal` in `crates/omaportal-mac/mac/Info.plist`, `build.sh`, and `crates/omaportal-mac/mac/Catalog.m`, and `/tmp/omaportal-{uid}` in `crates/omaportal-mac/src/host/service.rs`. Changing the bundle ID invalidates users' Screen Recording / Accessibility grants.
-- **Rust ↔ Objective-C bridge:** Every `extern "C"` declaration in `crates/omaportal-mac/src/` must match `crates/omaportal-mac/mac/Bridge.h`. Verified by `./tests/check-bridge`.
+- **macOS TCC identity:** Keep `CFBundleIdentifier = io.github.unayung.omaportal` in `crates/omaportal-host/mac/Info.plist`, `build.sh`, and `crates/omaportal-host/mac/Catalog.m`, and `/tmp/omaportal-{uid}` in `crates/omaportal-host/src/host/service.rs`. Changing the bundle ID invalidates users' Screen Recording / Accessibility grants.
+- **Rust ↔ Objective-C bridge:** Every `extern "C"` declaration in `crates/omaportal-host/src/` must match `crates/omaportal-host/mac/Bridge.h`. Verified by `./tests/check-bridge`.
 - **Licensing / clean-room:** All public code is MPL-2.0. Never copy third-party or copyleft code into the tree; `scripts/release-preflight` enforces SPDX/manifest hygiene.
 
 ## Common pitfalls
 
-### macOS host (`crates/omaportal-mac/mac/`)
+### macOS host (`crates/omaportal-host/mac/`)
 - **Never call `-[NSWorkspace iconForFile:]` or `-[NSImage initWithContentsOfURL:]` on third-party app bundles.** Both invoke `CFURLCopyResourcePropertyForKey` → `__getattrlist`, which triggers macOS Sandbox `kTCCServiceSystemPolicyAppBundles` approval upcalls. If `UserNotificationCenter` has another prompt open, `__getattrlist` stalls for 10s until the kernel watchdog expires and `omaportal --queries`'s `BUSY` watchdog kills the query host (breaking `catalog`, `targets`, and `omaportal-manager`). Load icons directly from `Info.plist` (`CFBundleIconFile`/`CFBundleIconName`) using POSIX `open`/`fstat`/`read` → `-[NSImage initWithData:]`.
 - **Exact `CGSessionCopyCurrentDictionary()` key names:**
   - `kCGSessionLoginDoneKey` has **one** `S` (not `kCGSSessionLoginDoneKey`).
@@ -48,6 +48,6 @@ Omaportal streams a macOS desktop or individual macOS windows to Linux (Wayland/
 - **Hyprland `hyprbars`:** Floating dialogs on Hyprland setups running `hyprbars` need `r["hyprbars:no_bar"] = true` (guarded on `hl.plugin and hl.plugin.hyprbars`) in their Lua window rule to avoid an extra titlebar.
 - **Don't swallow helper stderr:** Never redirect the stderr of `omaportal --ask-password` or `unlock_command` to `/dev/null` — surface the first error line (or `journalctl --user -u <unit>` for systemd-run failures) so crashes and auth errors are visible to the user.
 
-### Linux viewer (`crates/omaportal-linux`)
+### Linux viewer (`crates/omaportal-client`)
 - **Cairo `arc()` inherits the current point:** `c.show_text(...)` leaves Cairo's current point at the end of the rendered string. Always call `c.new_path()` / `c.new_sub_path()` before drawing icons or arcs (e.g. `overlay.rs` `tooltip()` → `icon()`) to avoid stray connecting strokes across the canvas.
 - **Single-process `omaportal --queries` serialization:** Any slow Mac-side query stalls `omaportal --bridge resident` and `omaportal-manager`'s per-Mac worker thread, causing `client::path()` to time out (450ms) and drop back to fresh SSH. Keep query handlers strictly bounded and non-blocking.

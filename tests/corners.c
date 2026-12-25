@@ -1,4 +1,4 @@
-#include "../crates/omaportal-mac/mac/Corners.h"
+#include "../crates/omaportal-host/mac/Corners.h"
 #include <assert.h>
 
 int main(void) {

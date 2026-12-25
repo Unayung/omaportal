@@ -87,7 +87,7 @@ static int questions;
 #define NSUserDefaults Notes
 #define NSWorkspace Workspace
 #define main linksMain
-#include "../crates/omaportal-mac/mac/Links.m"
+#include "../crates/omaportal-host/mac/Links.m"
 #undef main
 
 // Begins with these two apps and returns what is left in the end.

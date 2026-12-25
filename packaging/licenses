@@ -12,8 +12,8 @@ import re
 import subprocess
 import sys
 
-PROGRAMS = {"darwin": ["omaportal-mac"]}.get(
-    sys.platform, ["omaportal-linux", "omaportal-launcher", "omaportal-unlock"])
+PROGRAMS = {"darwin": ["omaportal-host"]}.get(
+    sys.platform, ["omaportal-client", "omaportal-launcher", "omaportal-unlock"])
 TEXTS = re.compile(r"(licen[cs]e|copying|notice|copyright|unlicense)([-_.].*)?", re.I)
 
 

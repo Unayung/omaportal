@@ -1,4 +1,4 @@
-#import "../crates/omaportal-mac/mac/Awake.m"
+#import "../crates/omaportal-host/mac/Awake.m"
 #include <assert.h>
 
 // The viewer hears when the app starts and stops keeping the display on. Music

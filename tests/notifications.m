@@ -1,6 +1,6 @@
 // The windows of a made-up Notification Center become lines of text, one for
 // each notification, and a number leads back to it.
-#import "../crates/omaportal-mac/mac/Host.h"
+#import "../crates/omaportal-host/mac/Host.h"
 #include <assert.h>
 
 @interface Item : NSObject
@@ -88,7 +88,7 @@ NSDictionary<NSString *, NSString *> *appNames(bool installed) {
 #define AXUIElementPerformAction press
 #define CFAbsoluteTimeGetCurrent() uptime
 #define dictionaryWithContentsOfFile textsIn
-#include "../crates/omaportal-mac/mac/Notifications.m"
+#include "../crates/omaportal-host/mac/Notifications.m"
 
 static Item *item(NSDictionary *has) {
     Item *item = [Item new];

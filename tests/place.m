@@ -1,7 +1,7 @@
 // The windows of an app that isn't there, on displays that aren't there: where
 // one goes at the end of a session, and what happens while the app is busy.
-#import "../crates/omaportal-mac/mac/Host.h"
-#import "../crates/omaportal-mac/mac/WindowGeometry.h"
+#import "../crates/omaportal-host/mac/Host.h"
+#import "../crates/omaportal-host/mac/WindowGeometry.h"
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #include <assert.h>
 
@@ -253,7 +253,7 @@ static AXError allowTime(AXUIElementRef element, float seconds) {
 #define AXUIElementSetAttributeValue setValue
 #define AXUIElementSetMessagingTimeout allowTime
 #define dispatch_async hand
-#include "../crates/omaportal-mac/mac/Windows.m"
+#include "../crates/omaportal-host/mac/Windows.m"
 #undef dispatch_async
 
 AXError windowNumber(AXUIElementRef element, CGWindowID *wid) {

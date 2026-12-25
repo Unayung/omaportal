@@ -70,7 +70,7 @@ licenses, including [ring](https://docs.rs/crate/ring/0.17.14) and
 
 The optional remote Mac unlock crate (`crates/omaportal-unlock`), its password
 prompt (`viewer/password.rs` of the Linux viewer), and the Mac console/modifier
-probes (`crates/omaportal-mac/mac/UnlockSession.h`, `Unlock.m`, `tests/unlock.m`)
+probes (`crates/omaportal-host/mac/UnlockSession.h`, `Unlock.m`, `tests/unlock.m`)
 are clean-room MPL-2.0 implementations written from a wire-protocol specification
 using pure-Rust cryptographic crates (`aes`, `hmac`, `pbkdf2`, `rsa`, `sha1`,
 `sha2`, `num-bigint`, `subtle`, `zeroize`) with no OpenSSL or AGPL dependencies.

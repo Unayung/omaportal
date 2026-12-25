@@ -1,5 +1,5 @@
 #define OMAPORTAL_PASTEBOARD_TEST
-#import "../crates/omaportal-mac/mac/Clipboard.m"
+#import "../crates/omaportal-host/mac/Clipboard.m"
 #include <assert.h>
 
 // Drags files like Mail does: it writes them once somebody wants them, and

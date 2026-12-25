@@ -1,4 +1,4 @@
-#include "../crates/omaportal-mac/mac/WindowGeometry.h"
+#include "../crates/omaportal-host/mac/WindowGeometry.h"
 #include <assert.h>
 
 int main(void) {

@@ -13,15 +13,15 @@ pin or launcher ──► SDL viewer ◄──── SSH ─────► sign
 ## Launch and discovery
 
 The [launcher](crates/omaportal-launcher/src/main.rs) can start the GPUI palette or hand
-selection to the [SDL window picker](crates/omaportal-linux/src/viewer/picker.rs). The palette
+selection to the [SDL window picker](crates/omaportal-client/src/viewer/picker.rs). The palette
 can exit while the viewer runs. [LaunchIntent](crates/omaportal-session/src/connection.rs) carries
 machine choices through handoffs. See [Linux integration](crates/omaportal-launcher/LINUX.md).
 
 The [Linux manager](docs/manager.md) can reuse verified SSH connections
 and briefly cache catalogs. It also runs the helper for
-[Mac notifications](docs/install.md#mac-notifications-on-linux). Direct SSH also works. The [Mac bridge](crates/omaportal-mac/src/host.rs)
+[Mac notifications](docs/install.md#mac-notifications-on-linux). Direct SSH also works. The [Mac bridge](crates/omaportal-host/src/host.rs)
 routes repeated [resident requests](docs/resident-host.md) to a
-[query service](crates/omaportal-mac/src/host/service.rs) over a same-user socket. A lost reply
+[query service](crates/omaportal-host/src/host/service.rs) over a same-user socket. A lost reply
 must never trigger another app launch.
 
 ## Streaming and control
@@ -33,14 +33,14 @@ and resizing on view-only streams. See [Sessions, displays, and remote unlock](d
 for how `Omaportal Stage` and the optional Apple Screen Sharing control
 channel work.
 
-[ScreenCaptureKit and VideoToolbox](crates/omaportal-mac/mac/Video.m) produce
+[ScreenCaptureKit and VideoToolbox](crates/omaportal-host/mac/Video.m) produce
 HEVC video, or H.264 for viewers that don't ask for it.
 [Rate control](docs/adaptive.md) uses frame size, queueing and decode
 acknowledgements. The [FFmpeg decoder](docs/decoder.md) preserves reference
-order. [OpenGL](crates/omaportal-linux/native/gpu.c) converts pictures where the decoder
-left them and [SDL](crates/omaportal-linux/src/viewer/display.rs) presents the newest. The viewer
+order. [OpenGL](crates/omaportal-client/native/gpu.c) converts pictures where the decoder
+left them and [SDL](crates/omaportal-client/src/viewer/display.rs) presents the newest. The viewer
 maps input to the presented geometry and the host rejects stale presses.
 Opus carries 48 kHz stereo audio.
 
-[Bridge.h](crates/omaportal-mac/mac/Bridge.h) defines Rust and Objective-C ownership. On Linux,
-[native/codec.c](crates/omaportal-linux/native/codec.c) isolates FFmpeg layout details.
+[Bridge.h](crates/omaportal-host/mac/Bridge.h) defines Rust and Objective-C ownership. On Linux,
+[native/codec.c](crates/omaportal-client/native/codec.c) isolates FFmpeg layout details.

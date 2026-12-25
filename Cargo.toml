@@ -3,8 +3,8 @@ resolver = "3"
 members = [
     "crates/omaportal-proto",
     "crates/omaportal-session",
-    "crates/omaportal-mac",
-    "crates/omaportal-linux",
+    "crates/omaportal-host",
+    "crates/omaportal-client",
     "crates/omaportal-launcher",
     "crates/omaportal-unlock",
 ]
