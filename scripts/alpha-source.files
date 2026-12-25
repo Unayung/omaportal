@@ -257,6 +257,7 @@ tests/corners.c
 tests/display.c
 tests/doctor
 tests/firewall
+tests/front.m
 tests/install-linux
 tests/links.m
 tests/manager.py

@@ -37,6 +37,7 @@ use std::{
 unsafe extern "C" {
     fn omaportal_menu();
     fn omaportal_hide();
+    fn omaportal_front(window: *mut c_void, first: bool);
     fn omaportal_saved(path: *const c_char);
 }
 
@@ -119,6 +120,12 @@ pub fn token() -> String {
 /// SDL knows how.
 pub fn activate(_: *mut SDL_Window, _: String) -> Option<()> {
     None
+}
+/// macOS only does this by itself for apps that show a window right away.
+pub fn arrive(window: *mut SDL_Window, first: bool) {
+    if let Some(window) = cocoa(window) {
+        unsafe { omaportal_front(window, first) };
+    }
 }
 
 const PROGRAM: &str = "Contents/MacOS/omaportal-viewer";

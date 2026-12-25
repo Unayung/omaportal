@@ -37,7 +37,7 @@ use wayland_client::{
     protocol::wl_surface::WlSurface,
 };
 
-pub use front::{activate, token};
+pub use front::{activate, arrive, token};
 
 /// What SDL calls whatever shows its windows to somebody. Tests and scripts have
 /// something else.

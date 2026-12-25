@@ -48,6 +48,9 @@ void omaportal_tray(const char *program);
 // Main thread. Windows are those of AppKit.
 void omaportal_menu(void);
 void omaportal_hide(void);
+// Brings a window to the front that just opened. If it isn't the first of its app, it only
+// goes there if the process that started this one is in front.
+void omaportal_front(void *window, bool first);
 // Bounces the folder with downloads in the Dock.
 void omaportal_saved(const char *path);
 // Calls omaportal_scrolled until it is freed.

@@ -252,6 +252,7 @@ fn early(o: &Options, sdl: &Sdl) -> Result<Display> {
         geometry::Geometry::for_app(o),
     )?;
     display.title(&o.label(), &o.machine.host, true)?;
+    display.arrive(true);
     Ok(display)
 }
 
@@ -531,14 +532,20 @@ fn view(
         let settings = &o.machine.settings;
         let display = match slot {
             Some(d) => d,
-            None => slot.insert(Display::new(
-                size,
-                allowed,
-                settings.windowed,
-                o.bench,
-                o.floating,
-                geometry::Geometry::for_app(o),
-            )?),
+            None => {
+                let display = slot.insert(Display::new(
+                    size,
+                    allowed,
+                    settings.windowed,
+                    o.bench,
+                    o.floating,
+                    geometry::Geometry::for_app(o),
+                )?);
+                if !o.bench {
+                    display.arrive(!o.companion && !o.floating);
+                }
+                display
+            }
         };
         display.expect(size)?;
         let window = o.target.window();

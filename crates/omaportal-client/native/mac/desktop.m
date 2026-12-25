@@ -39,6 +39,27 @@ void omaportal_hide(void) {
     }
 }
 
+// macOS refuses the keyboard while it doesn't know about the window yet. Everybody can see
+// the window in any case.
+static void ask(NSWindow *window, int times) {
+    if (times == 0 || NSApp.active || !window.visible)
+        return;
+    [NSApp activateIgnoringOtherApps:YES];
+    [window makeKeyAndOrderFront:nil];
+    [window orderFrontRegardless];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 10), dispatch_get_main_queue(), ^{
+        ask(window, times - 1);
+    });
+}
+
+void omaportal_front(void *window, bool first) {
+    @autoreleasepool {
+        NSRunningApplication *front = NSWorkspace.sharedWorkspace.frontmostApplication;
+        if (first || front.processIdentifier == getppid())
+            ask((__bridge NSWindow *)window, 10);
+    }
+}
+
 void omaportal_saved(const char *path) {
     @autoreleasepool {
         [NSDistributedNotificationCenter.defaultCenter

@@ -27,6 +27,9 @@ impl Dispatch<WlRegistry, GlobalListContents> for State {
 }
 delegate_noop!(State: XdgActivationV1);
 
+/// The desktop decides where a new window goes.
+pub fn arrive(_: *mut SDL_Window, _: bool) {}
+
 /// SDL only activates with tokens of its own. They prove that this window was
 /// used, but the click was on a notification.
 pub fn activate(window: *mut SDL_Window, token: String) -> Option<()> {

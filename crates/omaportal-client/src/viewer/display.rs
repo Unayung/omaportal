@@ -378,6 +378,11 @@ impl Display {
             Ok(d)
         }
     }
+    /// This window has just opened, and belongs in front. If it isn't the first of its
+    /// app, it only follows that one.
+    pub fn arrive(&self, first: bool) {
+        system::arrive(self.window, first);
+    }
     /// The Mac answered. This is how large its picture will be.
     pub fn expect(&mut self, size: Size) -> Result<()> {
         unsafe {
