@@ -211,6 +211,8 @@ try:
     wait(lambda: "manager autostart on" in events.read_text() and "Could not change that" not in labels())
     status(mini, autostart=True)
     wait(lambda: call(menu, "GetProperty", "is", (login, "toggle-state")) == (1,))
+    # It does one thing at a time, and a busy computer may take a moment to end the first.
+    wait(lambda: call(menu, "GetProperty", "is", (login, "enabled")) == (True,))
     click(login)
     wait(lambda: "manager autostart off" in events.read_text() and "Could not change that" in labels())
     assert Path("omaportal.log").read_text().strip() == "original"
