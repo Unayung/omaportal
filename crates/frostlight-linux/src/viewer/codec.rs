@@ -222,6 +222,12 @@ impl Decoder {
             !ctx.is_null(),
             "FFmpeg native {codec} decoder unavailable. Install matching libavcodec and libavutil with the native h264 decoder enabled. OpenH264 alone cannot provide low-delay playback."
         );
+        if vaapi {
+            // FFmpeg and its driver would leave their devices open in every
+            // program that gets started from here, however long it runs.
+            let flags = libc::CLOSE_RANGE_CLOEXEC as i32;
+            unsafe { libc::close_range(3, u32::MAX, flags) };
+        }
         let decoder = Self {
             ctx,
             codec,
@@ -564,6 +570,11 @@ fn avd_equivalence() -> Result<()> {
     let mut software = Decoder::open(Codec::H264, false)?;
     let mut auto = Decoder::new()?;
     assert!(auto.vaapi, "expected auto to open VAAPI on AVD");
+    let mut child = std::process::Command::new("ls");
+    let child = child.args(["-l", "/proc/self/fd"]).output()?;
+    let open = String::from_utf8(child.stdout)?;
+    let device = |line: &str| line.contains("/dev/video") || line.contains("/dev/dri");
+    assert!(!open.is_empty() && !open.lines().any(device), "{open}");
     let own = "aud=1:repeat-headers=1:bframes=0:open-gop=0:log-level=none";
     let encoders = [
         ("h264", "libx264", "sliced-threads=0:aud=1", 9),
