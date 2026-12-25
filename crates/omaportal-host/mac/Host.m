@@ -1,5 +1,5 @@
-#import "Host.h"
 #import "DisplayPolicy.h"
+#import "Host.h"
 #include <stdatomic.h>
 #include <unistd.h>
 
@@ -165,9 +165,7 @@ bool isWindowStage(CGDirectDisplayID display) {
            CGDisplaySerialNumber(display) >> 16 == STAGE_SERIAL;
 }
 
-static bool isPrimary(CGDirectDisplayID id) {
-    return CGDisplayIsMain(id) && CGDisplayIsOnline(id);
-}
+static bool isPrimary(CGDirectDisplayID id) { return CGDisplayIsMain(id) && CGDisplayIsOnline(id); }
 
 CGDirectDisplayID onlineMainDisplay(void) {
     // Apple Screen Sharing can leave CGMainDisplayID pointing at the
@@ -228,7 +226,7 @@ static bool appleShareOnline(void) {
 
 bool omaportalDesktop(int w, int h) {
     @autoreleasepool {
-        [NSApplication sharedApplication];
+        becomeApp();
         width = w;
         height = h;
         __block DesktopWatch watch = {0};
@@ -250,10 +248,10 @@ bool omaportalDesktop(int w, int h) {
         void (^check)(NSTimer *) = ^(NSTimer *timer __unused) {
             CGDirectDisplayID primary = onlineMainDisplay();
             // Also cover a launch while already asleep, before observing notifications.
-            if (desktopPaused(&watch, sleeping || (primary && CGDisplayIsAsleep(primary)) ||
-                                           appleShareOnline()))
+            if (desktopPaused(&watch,
+                              sleeping || (primary && CGDisplayIsAsleep(primary)) || appleShareOnline()))
                 return;
-            if (!screen && !createDisplay(45, @"omaportal Desktop"))
+            if (!screen && !createDisplay(45, @"Omaportal Desktop"))
                 monitor = nil;
             if (desktopFailed(&watch, screen && makePrimary()))
                 exit(1);
@@ -311,7 +309,7 @@ static MainTarget currentMain(void) {
 
 bool mainMirrorReady(void) {
     return !boundMain.id || (!atomic_load(&switching) && sameMain(boundMain, currentMain()) &&
-                            CGDisplayIsActive(boundMain.id) && !CGDisplayIsAsleep(boundMain.id));
+                             CGDisplayIsActive(boundMain.id) && !CGDisplayIsAsleep(boundMain.id));
 }
 
 // ACKs and input arrive on the same serial reader. Older viewers can
@@ -356,14 +354,15 @@ static void watchMain(void) {
 }
 
 void omaportalStart(bool mainDisplay, bool bench, int w, int h, int bitrate, bool audio,
-                     bool inputAllowed) {
+                    bool inputAllowed) {
     @autoreleasepool {
-        [NSApplication sharedApplication];
+        becomeApp();
         width = w;
         height = h;
         canResize = !mainDisplay && !bench;
         if (!bench && sessionLocked()) {
-            fail(@"macOS could not start display capture. Wake and unlock the Mac to stream the desktop.");
+            fail(@"macOS could not start display capture. Wake and unlock the Mac to stream the "
+                 @"desktop.");
         }
         if (mainDisplay) {
             // A hotplug can briefly leave CoreGraphics with no main display,
@@ -375,18 +374,19 @@ void omaportalStart(bool mainDisplay, bool bench, int w, int h, int bitrate, boo
                 [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
             }
             if (!boundMain.id)
-                fail(@"macOS could not start display capture. Wake the display or wait for reconnection.");
+                fail(@"macOS could not start display capture. Wake the display or wait for "
+                     @"reconnection.");
             screen = boundMain.id;
             // Fit portrait replacements too, without exceeding the decoder limit.
             if (!mainSize(boundMain, MAX_DIMENSION, &width, &height))
                 fail(@"Unsupported main display geometry");
             watchMain();
-        } else if (!createDisplay(bench ? 43 : 44, @"omaportal")) {
+        } else if (!createDisplay(bench ? 43 : 44, @"Omaportal")) {
             fail(@"Virtual display unavailable");
         }
         bool control = inputAllowed && !bench;
-        CGSize points = mainDisplay ? CGSizeMake(boundMain.width, boundMain.height)
-                                    : CGDisplayBounds(screen).size;
+        CGSize points =
+            mainDisplay ? CGSizeMake(boundMain.width, boundMain.height) : CGDisplayBounds(screen).size;
         sendGreeting(width, height, control, points);
         if (inputAllowed || bench)
             watchCursor(bench, screen);

@@ -1,4 +1,4 @@
-"""Private Linux environment shared by the manager tests and connection benchmark."""
+"""Private environment shared by the manager tests and connection benchmark."""
 import base64
 from contextlib import contextmanager
 import json
@@ -9,9 +9,13 @@ import shutil
 import signal
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 
+MAC = sys.platform == "darwin"
+# What SDL calls a screen that nobody sees.
+SCREEN = "dummy" if MAC else "offscreen"
 ID = "0123456789abcdef"
 HOST = "studio"
 BUNDLE = "org.example.Pattern"
@@ -38,6 +42,14 @@ def frame():
     )
 
 
+def gone(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    return False
+
+
 def kill_group(proc):
     try:
         os.killpg(proc.pid, signal.SIGKILL)
@@ -48,29 +60,34 @@ def kill_group(proc):
 
 class Lab:
     def __init__(self, binary=BINARY, host=HOST):
-        self.temp = tempfile.TemporaryDirectory(prefix="fl.")
+        # The names of sockets have little room on macOS, and its own place for this has a long one.
+        self.temp = tempfile.TemporaryDirectory(prefix="fl.", dir="/private/tmp" if MAC else None)
         self.root = root = Path(self.temp.name)
         self.host = host
         self.manager = None
-        self.config = root / "config/omaportal"
+        self.config = root / ("Library/Application Support/omaportal" if MAC else "config/omaportal")
         self.config.mkdir(parents=True)
         self.runtime = root / "r"
         self.runtime.mkdir(mode=0o700)
         self.sock = self.runtime / "omaportal/manager.sock"
-        self.bin = root / ".local/lib/omaportal"
+        self.bin = root / ("Applications/Omaportal.app/Contents/MacOS" if MAC else ".local/lib/omaportal")
         self.bin.mkdir(parents=True)
-        self.exe = self.bin / "omaportal"
+        self.exe = self.bin / ("omaportal-viewer" if MAC else "omaportal")
         shutil.copy2(binary, self.exe)
         for name in ("ssh", "systemctl"):
             (self.bin / name).symlink_to(Path(__file__).resolve().with_name("manager_fake.py"))
-        (self.bin / "timeout").symlink_to("/usr/bin/timeout")
+        if MAC:
+            # It makes the app complete, and is the other half, which nobody needs here.
+            (self.bin / "omaportal").touch()
+        else:
+            (self.bin / "timeout").symlink_to("/usr/bin/timeout")
         self.env = dict(
             HOME=str(root), TMPDIR=str(root), PATH=str(self.bin),
             XDG_CONFIG_HOME=str(root / "config"), XDG_DATA_HOME=str(root / "data"),
             XDG_RUNTIME_DIR=str(self.runtime), XDG_CACHE_HOME=str(root / "cache"),
             XDG_STATE_HOME=str(root / "state"), DBUS_SESSION_BUS_ADDRESS=f"unix:path={root}/no-bus",
-            SDL_VIDEO_DRIVER="offscreen", SDL_AUDIO_DRIVER="dummy",
-            SDL_RENDER_DRIVER="software", OMAPORTAL_DECODER="software",
+            SDL_VIDEO_DRIVER=SCREEN, SDL_AUDIO_DRIVER="dummy",
+            SDL_RENDER_DRIVER="software", OMAPORTAL_DECODER="software", OMAPORTAL_QUIET="1",
         )
         (root / "title").write_text("Synthetic")
         (root / "frame.h264").write_bytes(frame())
@@ -228,7 +245,7 @@ class Lab:
                 kill_group(proc)
         if expect_error and proc.returncode:
             return log
-        if expect_error or proc.returncode or first is None or b"via offscreen /" not in log:
+        if expect_error or proc.returncode or first is None or f"via {SCREEN} /".encode() not in log:
             raise AssertionError(log)
         return first
 
@@ -247,5 +264,8 @@ class Lab:
                 finally:
                     if self.manager is not None:
                         kill_group(self.manager)
+            elif self.sock.exists():
+                # On macOS, whoever needs one starts it.
+                self.cli("manager", "stop", check=False)
         finally:
             self.temp.cleanup()

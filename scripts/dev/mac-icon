@@ -1,0 +1,16 @@
+#!/usr/bin/env python3
+"""Makes the icon of the Mac app from its drawing. Needs rsvg-convert."""
+from pathlib import Path
+import struct
+import subprocess
+
+DRAWING = Path(__file__).resolve().parents[2] / "crates/omaportal-host/mac/Omaportal.svg"
+# What macOS calls each size. Some have a second name for sharp displays.
+SIZES = {b"ic11": 32, b"ic12": 64, b"ic07": 128, b"ic13": 256, b"ic08": 256, b"ic14": 512, b"ic09": 512, b"ic10": 1024}
+
+parts = []
+for kind, size in SIZES.items():
+    png = subprocess.check_output(["rsvg-convert", "-w", str(size), "-h", str(size), str(DRAWING)])
+    parts.append(kind + struct.pack(">I", len(png) + 8) + png)
+icon = b"".join(parts)
+DRAWING.with_suffix(".icns").write_bytes(b"icns" + struct.pack(">I", len(icon) + 8) + icon)

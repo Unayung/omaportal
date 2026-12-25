@@ -1,10 +1,15 @@
 //! The saved computers: where their names come from, and how they are stored.
 use crate::{
-    connection, pins,
+    connection,
     settings::{self, Machine, Machines, Settings},
 };
 use anyhow::Result;
-use std::{collections::BTreeSet, fs};
+use omaportal_session::pins::{Changes, Pins};
+use std::{
+    collections::BTreeSet,
+    fs,
+    hash::{BuildHasher, Hasher, RandomState},
+};
 
 /// The names in the user's SSH configuration.
 pub fn known_hosts() -> Vec<String> {
@@ -61,9 +66,14 @@ fn initial_shortcuts_require_omarchy_and_hyprland() -> Result<()> {
     Ok(())
 }
 
+/// No two computers ever get the same one. The system gives every hasher random keys.
+fn new_id() -> String {
+    format!("{:016x}", RandomState::new().build_hasher().finish())
+}
+
 pub fn add_entry(machines: &mut Machines, host: String) -> Result<usize> {
     let index = machines.machines.len();
-    let id = fs::read_to_string("/proc/sys/kernel/random/uuid")?.replace('-', "")[..16].to_string();
+    let id = new_id();
     let settings = if index == 0 && !Machines::path().exists() && settings::config().exists() {
         serde_json::from_slice(&fs::read(settings::config())?)?
     } else {
@@ -89,7 +99,7 @@ pub fn add_machine(host: String) -> Result<()> {
         "Saved. Run omaportal --machine {} launcher to connect.",
         next.machines[index].host
     );
-    pins::sync(&settings::data(), &next, None, None)
+    Pins::here().sync(&next, Changes::default())
 }
 
 #[test]

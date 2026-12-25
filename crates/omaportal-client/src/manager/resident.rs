@@ -1,4 +1,4 @@
-//! One worker serializes a Mac's resident protocol, heartbeat and cache.
+//! One worker serializes a computer's resident protocol, heartbeat and cache.
 //! Stream bytes always use separate ssh processes and SSH channels.
 use super::{Process, now, reply, ring};
 use crate::connection::{BRIDGE, client, transport};
@@ -145,7 +145,10 @@ impl Master {
             .tempdir_in(root)?;
         let path = dir.path().join("s");
         // OpenSSH publishes ControlPath via a temporary random suffix.
-        ensure!(path.as_os_str().len() + 17 < 108, "ControlPath too long");
+        ensure!(
+            path.as_os_str().len() + 17 < client::ROOM,
+            "ControlPath too long"
+        );
         let (mut socket, remote) = UnixStream::pair()?;
         socket.set_read_timeout(Some(Duration::from_millis(150)))?;
         socket.set_write_timeout(Some(SECOND))?;

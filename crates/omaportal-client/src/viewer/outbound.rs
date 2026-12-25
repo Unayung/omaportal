@@ -400,7 +400,7 @@ impl Sender {
         self.notice(match why {
             KEPT_TOO_LARGE => "Files over 64 MB can't be dragged to this computer yet",
             KEPT_FOLDER => "Folders can't be dragged to this computer yet. Compress it first.",
-            _ => "The Mac app didn't hand over the files",
+            _ => "The app didn't hand over the files",
         });
     }
     pub fn failed(&self) {
@@ -410,7 +410,7 @@ impl Sender {
         {
             delivery.arrived(vec![]);
         }
-        self.notice("Mac could not accept the transfer");
+        self.notice("The other computer could not accept the transfer");
     }
     fn notice(&self, text: &'static str) {
         if let Some(t) = &self.transfers {
@@ -464,7 +464,7 @@ impl Sender {
         }
         t.hear(change);
         if why == KEPT_TOO_LARGE {
-            self.notice("Copied on the Mac only. It is larger than 64 MiB.");
+            self.notice("Copied over there only. It is larger than 64 MiB.");
         }
     }
     /// Before a menu can open on the Mac: let it paste what was last copied on

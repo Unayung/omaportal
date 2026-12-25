@@ -1,6 +1,9 @@
-//! User-scoped control socket. The listener never waits for the Mac.
+//! User-scoped control socket. The listener never waits for another computer.
 mod notifications;
 mod resident;
+#[cfg_attr(target_os = "linux", path = "manager/linux.rs")]
+#[cfg_attr(target_os = "macos", path = "manager/mac.rs")]
+mod system;
 #[cfg(test)]
 mod tests;
 
@@ -17,7 +20,7 @@ use std::{
     env, fs,
     io::{self, Read, Write},
     os::{
-        fd::{AsRawFd, FromRawFd, OwnedFd},
+        fd::{AsRawFd, IntoRawFd, OwnedFd},
         unix::{
             fs::OpenOptionsExt,
             net::{UnixListener, UnixStream},
@@ -30,8 +33,6 @@ use std::{
     time::Duration,
 };
 
-const SERVICE: &str = "omaportal-manager.service";
-
 static STOP: AtomicBool = AtomicBool::new(false);
 extern "C" fn terminate(_: libc::c_int) {
     STOP.store(true, Ordering::Relaxed);
@@ -41,18 +42,15 @@ extern "C" fn terminate(_: libc::c_int) {
 /// Wakes the manager when a connection has news.
 static BELL: AtomicI32 = AtomicI32::new(-1);
 fn ring() {
-    let one = 1u64;
-    // SAFETY: An eventfd takes eight bytes. Signal handlers may write, too.
-    unsafe { libc::write(BELL.load(Ordering::Relaxed), (&raw const one).cast(), 8) };
+    // SAFETY: Signal handlers may write, too. If it is full, it rings already.
+    unsafe { libc::write(BELL.load(Ordering::Relaxed), c"!".as_ptr().cast(), 1) };
 }
-fn hang_bell() -> Result<fs::File> {
-    // SAFETY: The descriptor is new and belongs to nobody else.
-    let bell = unsafe {
-        let fd = libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK);
-        ensure!(fd >= 0, io::Error::last_os_error());
-        fs::File::from_raw_fd(fd)
-    };
-    BELL.store(bell.as_raw_fd(), Ordering::Relaxed);
+fn hang_bell() -> Result<UnixStream> {
+    let (bell, button) = UnixStream::pair()?;
+    for end in [&bell, &button] {
+        end.set_nonblocking(true)?;
+    }
+    BELL.store(button.into_raw_fd(), Ordering::Relaxed);
     Ok(bell)
 }
 
@@ -62,18 +60,7 @@ struct Process(Child);
 impl Process {
     fn spawn(cmd: &mut Command) -> Result<Self> {
         cmd.process_group(0);
-        let parent = std::process::id();
-        // SAFETY: only async-signal-safe syscalls after fork.
-        unsafe {
-            cmd.pre_exec(move || {
-                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0
-                    || libc::getppid() != parent as i32
-                {
-                    return Err(io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
+        client::end_with_us(cmd);
         Ok(Self(cmd.spawn()?))
     }
 }
@@ -165,8 +152,10 @@ impl Pending {
             return Ok(None);
         }
         self.socket.set_nonblocking(false)?;
-        self.socket
-            .set_write_timeout(Some(Duration::from_secs(2)))?;
+        // macOS refuses that if nobody waits for the reply.
+        let _ = self
+            .socket
+            .set_write_timeout(Some(Duration::from_secs(2)));
         Ok(Some(serde_json::from_slice(&self.line)?))
     }
 }
@@ -187,11 +176,11 @@ struct Manager {
 
 fn reconnect_targets<'a>(saved: &'a Machines, id: &str) -> Result<&'a [Machine]> {
     if id.is_empty() {
-        ensure!(!saved.machines.is_empty(), "Unknown Mac");
+        ensure!(!saved.machines.is_empty(), "Unknown computer");
         Ok(&saved.machines)
     } else {
         Ok(std::slice::from_ref(
-            saved.by_id(id).context("Unknown Mac")?,
+            saved.by_id(id).context("Unknown computer")?,
         ))
     }
 }
@@ -202,7 +191,7 @@ impl Manager {
         match self.links.entry(id.to_owned()) {
             Entry::Occupied(e) => Ok(e.into_mut()),
             Entry::Vacant(e) => {
-                ensure!(count < 16, "Too many active Macs");
+                ensure!(count < 16, "Too many active computers");
                 Ok(e.insert(Link::new(host.to_owned(), dir.into())?))
             }
         }
@@ -232,7 +221,7 @@ impl Manager {
         Ok(())
     }
 
-    /// Nobody has opened anything yet, but the default Mac may have news.
+    /// Nobody has opened anything yet, but the default computer may have news.
     fn begin(&mut self, dir: &Path) -> Result<()> {
         self.refresh()?;
         if let Some(Machine { id, host, .. }) = self.saved.by_id(&self.saved.default).cloned() {
@@ -241,7 +230,7 @@ impl Manager {
         Ok(())
     }
 
-    /// The Macs whose notifications are wanted here.
+    /// The computers whose notifications are wanted here.
     fn sources(&self) -> Vec<Value> {
         let source = |m: &Machine| {
             let link = self.links.get(&m.id)?;
@@ -268,7 +257,7 @@ impl Manager {
                 row
             })
             .collect();
-        json!({ "machines": machines, "autostart": starts_at_login() })
+        json!({ "machines": machines, "autostart": client::starts_at_login() })
     }
 
     fn handle(&mut self, socket: UnixStream, dir: &Path, request: Request) -> Result<()> {
@@ -294,7 +283,7 @@ impl Manager {
             reply(socket, b'+', &[]);
             return Ok(());
         }
-        let _ = self.saved.matching(&id, &host).context("Unknown Mac")?;
+        let _ = self.saved.matching(&id, &host).context("Unknown computer")?;
         match Op::from_request(&op) {
             Some(Op::Lost) => {
                 if let Some(link) = self.links.get(&id) {
@@ -321,31 +310,8 @@ impl Drop for Endpoint {
     }
 }
 
-/// Where systemd keeps what `systemctl enable` decided.
-fn starts_at_login() -> bool {
-    settings::config_home()
-        .join("systemd/user/graphical-session.target.wants")
-        .join(SERVICE)
-        .symlink_metadata()
-        .is_ok()
-}
-
-fn autostart(on: bool) -> Result<()> {
-    let verb = if on { "enable" } else { "disable" };
-    let done = Command::new("systemctl")
-        .args(["--user", "--quiet", verb, SERVICE])
-        .status()
-        .context("Starting at login needs systemd")?;
-    ensure!(done.success(), "Could not {verb} {SERVICE}");
-    Ok(())
-}
-
 fn tray() -> Option<Listener> {
-    if env::var_os("WAYLAND_DISPLAY").is_none() && env::var_os("DISPLAY").is_none() {
-        return None;
-    }
-    let program = env::current_exe().ok()?.with_file_name("omaportal-tray");
-    Listener::start(Command::new(program).stderr(Stdio::null())).ok()
+    Listener::start(system::tray()?.stderr(Stdio::null())).ok()
 }
 
 fn serve() -> Result<()> {
@@ -375,9 +341,11 @@ fn serve() -> Result<()> {
     listener.set_nonblocking(true)?;
     let mut tray = tray();
     let mut notifications = notifications::Helper::default();
-    let shows_them = crate::sibling("omaportal-notifications");
+    // Not on every system yet.
+    let shows_them = Some(settings::program("omaportal-notifications"));
+    let shows_them = shows_them.filter(|helper| helper.exists());
     let mut manager = Manager::default();
-    if starts_at_login() {
+    if client::starts_at_login() {
         let _ = manager.begin(&dir);
     }
     let mut refresh = Duration::ZERO;
@@ -388,7 +356,9 @@ fn serve() -> Result<()> {
             let _ = manager.refresh();
             refresh = now() + Duration::from_secs(1);
         }
-        notifications.update(&shows_them, manager.sources());
+        if let Some(helper) = &shows_them {
+            notifications.update(helper, manager.sources());
+        }
         if tray.as_mut().is_some_and(|tray| !tray.tell(manager.summary())) {
             tray = None;
         }
@@ -406,7 +376,7 @@ fn serve() -> Result<()> {
             return Err(err.into());
         }
         if fds[1].revents != 0 {
-            let _ = bell.read(&mut [0; 8]);
+            let _ = bell.read(&mut [0; 64]);
         }
         for i in (0..pending.len()).rev() {
             if now() >= pending[i].deadline {
@@ -440,8 +410,10 @@ pub fn run() -> Result<()> {
         ["serve"] => return serve(),
         ["status", "--json"] | ["status"] => ("summary", ""),
         ["stop"] => ("stop", ""),
-        ["autostart", "on"] => return autostart(true),
-        ["autostart", "off"] => return autostart(false),
+        #[cfg(target_os = "macos")]
+        [system::TRAY] => return system::show_tray(),
+        ["autostart", "on"] => return client::start_at_login(true),
+        ["autostart", "off"] => return client::start_at_login(false),
         ["reconnect"] => ("reconnect", ""),
         ["reconnect", "--machine", id] if !id.is_empty() && *id != "id:" => {
             ("reconnect", id.strip_prefix("id:").unwrap_or(id))

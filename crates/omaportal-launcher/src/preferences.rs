@@ -16,6 +16,21 @@ pub struct Preference {
     pub change: fn(&mut Settings, bool),
 }
 
+/// What only has a meaning on Linux.
+const LINUX: [&str; 4] = [
+    "Share Super with apps",
+    "App shortcuts",
+    "Capture app shortcuts",
+    "Notifications",
+];
+
+impl Preference {
+    /// Whether it changes anything here.
+    pub fn applies(&self) -> bool {
+        cfg!(target_os = "linux") || !LINUX.contains(&self.name)
+    }
+}
+
 fn step(values: &[u32], current: u32, back: bool) -> u32 {
     let mut values = values.iter().copied();
     let (first, last) = (values.clone().next(), values.clone().next_back());
@@ -114,7 +129,7 @@ pub static ALL: [Preference; 15] = [
     ),
     switch!(
         "Keyboard",
-        "Linux input method",
+        "Input method",
         "Compose Chinese, Japanese or Korean here. The app gets the finished text.",
         input_method
     ),
@@ -171,6 +186,24 @@ pub static ALL: [Preference; 15] = [
         previews
     ),
 ];
+
+#[test]
+fn some_have_a_meaning_everywhere() {
+    let here = ALL.iter().filter(|p| p.applies()).count();
+    let known = LINUX
+        .iter()
+        .filter(|name| ALL.iter().any(|p| p.name == **name));
+    assert_eq!(known.count(), LINUX.len());
+    let elsewhere = ALL.len() - LINUX.len();
+    assert_eq!(
+        here,
+        if cfg!(target_os = "linux") {
+            ALL.len()
+        } else {
+            elsewhere
+        }
+    );
+}
 
 #[test]
 fn every_preference_changes_something_of_its_own() {

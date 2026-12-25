@@ -7,7 +7,10 @@ use crate::{
     settings::Machine,
 };
 use gpui::{prelude::*, *};
-use omaportal_session::look::{Color, Look};
+use omaportal_session::{
+    look::{Color, Look},
+    pins::MENU,
+};
 use std::sync::Arc;
 
 const WIDTH: f32 = 800.;
@@ -23,6 +26,22 @@ pub const CLASS: &str = "^omaportal-launcher$";
 
 pub fn size(look: &Look) -> Size<Pixels> {
     gpui::size(px(WIDTH * look.scale), px(HEIGHT * look.scale))
+}
+
+/// Above everything on a Mac, like Spotlight. Hyprland knows it by its name.
+pub const KIND: WindowKind = if cfg!(target_os = "macos") {
+    WindowKind::PopUp
+} else {
+    WindowKind::Normal
+};
+
+/// Whatever is open for a moment only needs no icon there. GPUI doesn't know that.
+pub fn stay_out_of_the_dock() {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        use cocoa::appkit::{NSApp, NSApplication, NSApplicationActivationPolicyAccessory};
+        NSApp().setActivationPolicy_(NSApplicationActivationPolicyAccessory);
+    }
 }
 
 /// Themes may let the desktop shine through.
@@ -136,6 +155,7 @@ fn glyph(action: &Action) -> &'static str {
         Action::Wait => SIGNAL,
         Action::Trouble => WARNING,
         Action::Test => REFRESH,
+        Action::Share => DISPLAY,
         Action::Save(_) => ADD,
         Action::MakeDefault => CHECK,
         Action::Forget => TRASH,
@@ -446,7 +466,11 @@ impl Palette {
         };
         let beside = !matches!(
             row.action,
-            Action::Go(_) | Action::Preference(_) | Action::NextComputer | Action::Trouble
+            Action::Go(_)
+                | Action::Share
+                | Action::Preference(_)
+                | Action::NextComputer
+                | Action::Trouble
         );
         let entry = line()
             .id(("row", i))
@@ -735,7 +759,9 @@ impl Palette {
             Action::App { windows: 0 } => format!("Opens{on}"),
             Action::App { windows: 1 } => format!("1 window{on}"),
             Action::App { windows } => format!("{windows} windows{on}"),
-            Action::Desktop { virtual_display: false } => {
+            Action::Desktop {
+                virtual_display: false,
+            } => {
                 format!("The whole main display{}", on.replace(" on ", " of "))
             }
             Action::Desktop { .. } => {
@@ -748,18 +774,21 @@ impl Palette {
                     let name = self.saved.by_id(id).map_or("", Machine::name);
                     format!("Picture, keyboard and what is shared with {name}")
                 }
-                Place::Computers => "Add, test or remove the computers that you use from here".into(),
-                Place::Address(None) => "A Mac that you can reach with SSH".into(),
+                Place::Computers => {
+                    "Add, test or remove the computers that you use from here".into()
+                }
+                Place::Address(None) => "One that you can reach with SSH".into(),
                 Place::Address(_) => "When it has another name or user now".into(),
-                Place::Remove(_) => "Also removes its settings and its entries in your app menu".into(),
+                Place::Remove(_) => {
+                    format!("Also removes its settings and its entries in your {MENU}")
+                }
                 Place::Computer(_) | Place::Home => self.condition(row.machine),
             },
             Action::Preference(index) => {
                 let help = preferences::ALL[*index].help;
                 // A search finds the preferences of one of them.
-                match machine.filter(|_| {
-                    self.place == Place::Home && self.saved.machines.len() > 1
-                }) {
+                match machine.filter(|_| self.place == Place::Home && self.saved.machines.len() > 1)
+                {
                     Some(machine) => format!("{help}\nFor {}", machine.name()),
                     None => help.into(),
                 }
@@ -771,12 +800,17 @@ impl Palette {
                 None => self.condition(row.machine),
             },
             Action::Test => self.condition(row.machine),
+            Action::Share => {
+                "What others need to open its windows: permissions, and its address".into()
+            }
             Action::Save(host) if row.machine.is_none() => format!(
                 "Omaportal reaches {host} with your SSH key. If something is missing there, it says so and offers to set it up."
             ),
             Action::Save(_) => "Settings, favorites and pins stay.".into(),
             Action::MakeDefault => "Commands without a name use it.".into(),
-            Action::Forget => "Its settings, favorites and entries in your app menu go, too. Nothing changes over there.".into(),
+            Action::Forget => format!(
+                "Its settings, favorites and entries in your {MENU} go, too. Nothing changes over there."
+            ),
             Action::Back => "Nothing changes.".into(),
         };
         let title = match &row.action {
@@ -912,6 +946,11 @@ impl Palette {
     fn help(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let pen = self.pen();
         let key = |(key, does): (&'static str, &'static str)| {
+            let does = does.replace("app menu", MENU);
+            let key = match key.strip_prefix("Ctrl ") {
+                Some(key) if cfg!(target_os = "macos") => format!("⌘{key}"),
+                _ => key.into(),
+            };
             line()
                 .gap(pen.px(16.))
                 .child(

@@ -91,6 +91,25 @@ class Preflight(unittest.TestCase):
         self.manifest()
         self.assertEqual(self.check(failure="excluded").count("excluded"), 7)
 
+    def test_the_only_binary_file_is_an_icon(self):
+        name = "crates/omaportal-host/mac/Omaportal.icns"
+        icon = (ROOT / name).read_bytes()
+        note = b"\0\0\0\4tEXtme\0x\0\0\0\0"
+        first = 8 + int.from_bytes(icon[12:16], "big")
+        noted = icon[8:12] + (first - 8 + len(note)).to_bytes(4, "big") + icon[16:first] + note
+        noted = b"icns" + (8 + len(noted)).to_bytes(4, "big") + noted
+        self.names.update({name, "other.icns"})
+        for file in (self.root / name, self.root / "other.icns"):
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(icon)
+        self.manifest()
+        self.assertEqual(self.check(failure="binary").count("binary"), 1)
+        (self.root / "other.icns").write_text("text")
+        self.check()
+        for bad in (icon + b"\0", icon[:-1], noted, b"icns\0\0\0\x10abcd\0\0\0\0"):
+            (self.root / name).write_bytes(bad)
+            self.check(failure="binary")
+
     def test_license_and_notice(self):
         self.check("--release", failure="missing project license")
         self.names.add("LICENSE")

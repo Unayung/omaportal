@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import struct
 import subprocess
 import sys
 import tomllib
@@ -33,6 +34,8 @@ CRATES = (
     "crates/omaportal-launcher/Cargo.toml",
     "crates/omaportal-unlock/Cargo.toml",
 )
+# The only file that isn't text. scripts/dev/mac-icon makes it.
+ICON = "crates/omaportal-host/mac/Omaportal.icns"
 REQUIRED = {
     *LOCKS, "Cargo.toml", *CRATES,
     "crates/omaportal-launcher/xattr-compat/Cargo.toml",
@@ -122,6 +125,31 @@ def check_export(tree, names):
         raise ValueError
 
 
+def pictures_only(icns):
+    """Whether an icon for macOS has PNGs in it and nothing else, not even notes about their origin."""
+    drawn = {b"IHDR", b"PLTE", b"IDAT", b"IEND", b"tRNS", b"sRGB", b"gAMA", b"cHRM", b"pHYs", b"sBIT", b"bKGD"}
+
+    def plain(png):
+        at = 8
+        while at < len(png):
+            size, kind = struct.unpack(">I4s", png[at:at + 8])
+            if kind not in drawn:
+                return False
+            at += size + 12
+        return png[:8] == b"\x89PNG\r\n\x1a\n" and at == len(png)
+
+    at = 8
+    try:
+        while at < len(icns):
+            size, = struct.unpack(">I", icns[at + 4:at + 8])
+            if not plain(icns[at + 8:at + size]):
+                return False
+            at += size
+    except struct.error:
+        return False
+    return icns[:8] == b"icns" + struct.pack(">I", len(icns)) and at == len(icns)
+
+
 def check_lock(name, data):
     local = set()
     for package in tomllib.loads(data)["package"]:
@@ -149,6 +177,8 @@ def findings(names, release):
             yield f"{name}: oversized source file"
             continue
         data = path.read_bytes()
+        if name == ICON and pictures_only(data):
+            continue
         if b"\0" in data:
             yield f"{name}: binary file"
             continue
@@ -168,7 +198,7 @@ def findings(names, release):
             # Narrow exceptions for synthetic test inputs and a public specification URL.
             if name == "crates/omaportal-session/src/connection.rs" and 'for s in ["mac", "work_mac"' in line:
                 line = line.replace('"10.' '1.2.3"', '')
-            if name == "crates/omaportal-session/src/settings.rs":
+            if name == "crates/omaportal-session/src/pins/linux.rs":
                 line = line.replace("/home/" "A B%", "")
             if name == "ARCHITECTURE.md":
                 line = re.sub(r"https://learn\.microsoft\.com/en-us/openspecs/windows_protocols/"

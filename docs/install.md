@@ -142,6 +142,30 @@ A log is in `~/.cache/omaportal/setup.log`. Both computers share the Mac's
 screen, input focus and clipboard. For first use, take a test document without
 sensitive content and leave the Mac unlocked.
 
+## Use other computers from a Mac
+
+The same app does that, too. Open **Omaportal** in `~/Applications`. It asks for
+a computer that this Mac can reach with SSH and then shows its apps and windows,
+just like [on Linux](../crates/omaportal-launcher/LINUX.md). The other Mac needs
+Omaportal and its permissions as well. **Share this computer** in the launcher
+leads there.
+
+- Each window belongs to a small app with the name and icon of the original. So
+  it is in the Dock and in Cmd+Tab under its own name. **Cmd+P** in the launcher
+  puts it into `~/Applications`, where Spotlight finds it, and **Cmd+P** again
+  removes it.
+- All shortcuts go to the other computer while its window is in front, except
+  for the few that macOS keeps to itself, such as **Cmd+Tab**.
+- The icon in the menu bar shows which computers are connected. **Start at
+  Login** in its menu connects the default one as soon as you log in.
+- macOS asks once whether Omaportal may find devices on your local network. It
+  can't reach computers there without that.
+
+This Mac needs a key that the other one knows. If it has none, the launcher says
+so and offers to set it up in Terminal. `omaportal setup` and `omaportal update`
+run on Linux only so far. For two Macs without a Linux computer, [build the
+app](#build-the-mac-app) on each.
+
 ### Update
 
 ```sh
@@ -341,7 +365,7 @@ Rust and Cargo 1.99+, Python 3 and Opus. From the source root on the Mac, run
 ```sh
 brew install opus
 ./build.sh
-open -n "$HOME/Applications/Omaportal.app"
+open -n "$HOME/Applications/Omaportal.app" --args --share
 ```
 
 For a custom static Opus build, set `OPUS_PREFIX` to its prefix containing

@@ -14,12 +14,14 @@ pub mod screen;
 pub mod selection;
 mod touchpad;
 
+use super::options::Options;
 use anyhow::Result;
+use omaportal_session::hyprland;
 use sdl3_sys::everything::*;
 use std::{
     cell::RefCell,
     env,
-    ffi::{CStr, OsString},
+    ffi::{CStr, CString, OsString},
     os::{
         linux::net::SocketAddrExt,
         unix::net::{SocketAddr, UnixDatagram},
@@ -141,6 +143,28 @@ pub fn show_saved(files: &[PathBuf]) {
             thread::spawn(move || child.wait());
         }
         Err(e) => eprintln!("Saved {files:?}, but could not say so: {e}"),
+    }
+}
+
+pub fn arguments() -> Vec<OsString> {
+    env::args_os().skip(1).collect()
+}
+
+/// Names the app that the desktop shows its windows as.
+pub fn introduce(o: &Options, _: Vec<String>) {
+    if o.floating {
+        hyprland::float("omaportal-floating", "^omaportal-floating$", None);
+        return name_app("omaportal-floating");
+    }
+    let id = o.target.identity(&o.machine).unwrap_or_else(|_| {
+        let window = o.target.window().map_or(0, |window| window.id);
+        format!("omaportal-window-{}-{window}", o.machine.id)
+    });
+    name_app(&id);
+}
+fn name_app(id: &str) {
+    if let Ok(id) = CString::new(id) {
+        unsafe { SDL_SetHint(SDL_HINT_APP_ID, id.as_ptr()) };
     }
 }
 

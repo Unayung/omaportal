@@ -125,7 +125,7 @@ function ScenePreview({ active }: { active: string }) {
               Even Quick Look previews pop out as floating companions.
             </div>
           </div>
-          <div class="frost-pill">
+          <div class="mirror-controls">
             <span>🔇</span>
             <span>⌨</span>
             <span>⤢</span>

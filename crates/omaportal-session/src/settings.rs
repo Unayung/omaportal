@@ -19,25 +19,18 @@ pub fn home() -> PathBuf {
     PathBuf::from(env::var_os("HOME").unwrap())
 }
 
-/// The prefix of the installation that this program belongs to: ~/.local, or
-/// /usr for a package. None for a build that runs where it was made.
-pub fn installation() -> Option<PathBuf> {
-    prefix(&env::current_exe().ok()?)
-}
-
-fn prefix(exe: &Path) -> Option<PathBuf> {
-    let programs = exe.parent()?;
-    let prefix = programs.parent()?.parent()?;
-    programs
-        .ends_with("lib/omaportal")
-        .then(|| prefix.to_owned())
-}
-
 /// What menu entries and other programs run.
-pub fn command() -> PathBuf {
-    installation()
-        .unwrap_or_else(|| home().join(".local"))
-        .join("bin/omaportal")
+pub use crate::system::command;
+/// Shows what others need to open windows of this computer. None if they can't.
+pub use crate::system::sharing;
+
+/// Another program of this installation.
+pub fn program(name: &str) -> PathBuf {
+    let own = env::current_exe().ok();
+    let beside = own.map(|exe| exe.with_file_name(name));
+    beside
+        .filter(|program| program.exists())
+        .unwrap_or_else(|| crate::system::programs().join(name))
 }
 
 /// Where sockets are, and whatever else ends with the session.
@@ -191,7 +184,7 @@ impl Machines {
                 crate::connection::destination(&m.host),
                 "Enter an SSH alias, hostname or user@host"
             );
-            ensure!(hosts.insert(&m.host), "This Mac is already saved");
+            ensure!(hosts.insert(&m.host), "This computer is already saved");
             ensure!(
                 (1..=100).contains(&m.settings.mbps) && (40..=150).contains(&m.settings.cursor),
                 "Invalid stream settings"
@@ -199,7 +192,7 @@ impl Machines {
         }
         ensure!(
             ids.contains(&self.default) || (ids.is_empty() && self.default.is_empty()),
-            "Invalid default Mac"
+            "Invalid default computer"
         );
         Ok(())
     }
@@ -237,30 +230,6 @@ pub fn machine_args(args: impl Iterator<Item = String>) -> Result<(Option<String
     Ok((selector, rest))
 }
 
-// Desktop entries decode string escapes before parsing quoted Exec arguments.
-pub fn desktop_exec(exe: &Path) -> Result<String> {
-    let path = exe.to_str().context("Invalid launcher path")?;
-    ensure!(!path.contains(['\n', '\r']), "Invalid launcher path");
-    let mut value = String::from("\"");
-    for ch in path.chars() {
-        match ch {
-            '\\' => value.push_str(r"\\\\"),
-            '"' | '$' | '`' => {
-                value.push_str(r"\\");
-                value.push(ch);
-            }
-            '%' => value.push_str("%%"),
-            _ => value.push(ch),
-        }
-    }
-    value.push('"');
-    Ok(value)
-}
-
-pub fn desktop_name(raw: &str) -> String {
-    raw.replace(['\n', '\r', '\\'], " ")
-}
-
 fn write_temp(path: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile> {
     let parent = path.parent().context("Missing destination directory")?;
     fs::create_dir_all(parent)?;
@@ -286,64 +255,6 @@ impl Machine {
     }
     pub fn selector(&self) -> String {
         format!("id:{}", self.id)
-    }
-    pub fn pin_id(&self, bundle: &str) -> String {
-        format!("omaportal-app-{}-{bundle}", self.id)
-    }
-    pub fn icon(&self, bundle: &str) -> PathBuf {
-        PathBuf::from(format!("omaportal/icons/{}-{bundle}.png", self.id))
-    }
-    pub fn desktop_command(&self, bundle: &str) -> Result<String> {
-        ensure!(valid(bundle), "Invalid bundle");
-        Ok(format!(
-            "{} remote {bundle} --machine {}",
-            desktop_exec(&command())?,
-            self.selector()
-        ))
-    }
-    pub fn mirror_id(&self, bundle: &str) -> String {
-        format!("omaportal-mirror-{}-{bundle}", self.id)
-    }
-    pub fn mirror_icon(&self, bundle: &str) -> PathBuf {
-        PathBuf::from(format!("omaportal/mirrors/{}.png", self.mirror_id(bundle)))
-    }
-    pub fn mirror_identity(
-        &self,
-        root: &Path,
-        bundle: &str,
-        app: &str,
-        icon: &[u8],
-    ) -> Result<String> {
-        ensure!(valid(bundle), "Invalid bundle");
-        let apps = root.join("applications");
-        let pinned = self.pin_id(bundle);
-        if apps.join(format!("{pinned}.desktop")).is_file() {
-            return Ok(pinned);
-        }
-        let id = self.mirror_id(bundle);
-        ensure!(icon.starts_with(b"\x89PNG\r\n\x1a\n"), "No app icon");
-        let png = root.join(self.mirror_icon(bundle));
-        let name = desktop_name(app);
-        let desktop = format!(
-            "[Desktop Entry]\nType=Application\nName={name} ({})\nNoDisplay=true\nExec={}\nIcon={}\nStartupWMClass={id}\n",
-            self.host,
-            self.desktop_command(bundle)?,
-            png.display()
-        );
-        let file = apps.join(format!("{id}.desktop"));
-        if let Ok(previous) = fs::read_to_string(&file) {
-            ensure!(
-                previous.contains("\nNoDisplay=true\n")
-                    && previous.contains(&format!("\nStartupWMClass={id}\n")),
-                "Existing entry is not an omaportal mirror"
-            );
-        }
-        for (path, bytes) in [(png, icon), (file, desktop.as_bytes())] {
-            if fs::read(&path).ok().as_deref() != Some(bytes) {
-                atomic_write(path, bytes)?;
-            }
-        }
-        Ok(id)
     }
 }
 
@@ -419,7 +330,7 @@ mod tests {
         assert_eq!(args, ["remote", "a.b"]);
         let selected = list.resolve(selector.as_deref())?;
         let stable = selected.selector();
-        assert_ne!(list.resolve(None)?.pin_id("a.b"), selected.pin_id("a.b"));
+        assert_ne!(list.resolve(None)?.selector(), stable);
         assert_eq!(list.resolve(None)?.settings.mbps, 12);
         list.default = selected.id.clone();
         list.machines[1].host = "renamed".into();
@@ -432,37 +343,6 @@ mod tests {
         assert!(list.validate().is_err());
         list.machines[1].host = "-oBad".into();
         assert!(list.validate().is_err());
-        Ok(())
-    }
-
-    #[test]
-    fn programs_know_their_installation() {
-        for (exe, expected) in [
-            (
-                "/data/sam/.local/lib/omaportal/omaportal",
-                Some("/data/sam/.local"),
-            ),
-            ("/usr/lib/omaportal/omaportal-launcher", Some("/usr")),
-            // Replaced by an update while it runs.
-            ("/usr/lib/omaportal/omaportal (deleted)", Some("/usr")),
-            ("/src/omaportal/target/release/omaportal", None),
-            ("/omaportal", None),
-        ] {
-            assert_eq!(
-                prefix(Path::new(exe)).as_deref(),
-                expected.map(Path::new),
-                "{exe}"
-            );
-        }
-    }
-
-    #[test]
-    fn desktop_escaping() -> Result<()> {
-        assert_eq!(
-            desktop_exec(Path::new("/home/A B%u/$USER"))?,
-            r#""/home/A B%%u/\\$USER""#
-        );
-        assert!(desktop_exec(Path::new("/tmp/\nOther")).is_err());
         Ok(())
     }
 }

@@ -213,6 +213,8 @@ pub(super) mod tests {
 
     fn push(kind: SDL_EventType, fill: impl FnOnce(&mut SDL_Event)) {
         unsafe {
+            // Nothing else comes first. A busy computer would not get to this one in time.
+            SDL_FlushEvents(SDL_EVENT_FIRST.0, SDL_EVENT_LAST.0);
             let mut e: SDL_Event = std::mem::zeroed();
             e.r#type = kind.0;
             fill(&mut e);

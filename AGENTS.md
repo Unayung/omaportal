@@ -16,7 +16,7 @@ Omaportal streams a macOS desktop or individual macOS windows to Linux (Wayland/
 ## Build, test, and deploy
 
 - **macOS host:** `./build.sh` (runs bridge check, Objective-C tests, Rust unit tests, builds release `~/Applications/Omaportal.app`, signs it).
-  - Verify also: `./tests/check-bridge`, `./tests/run-mac`, `cargo clippy --locked --all-targets -p omaportal-proto -p omaportal-host -- -D warnings`.
+  - Verify also: `./tests/check-bridge`, `./tests/run-mac`, `python3 -B tests/manager.py` after a release build, `cargo clippy --locked --all-targets -p omaportal-proto -p omaportal-session -p omaportal-host -p omaportal-client -p omaportal-launcher -p omaportal-unlock -- -D warnings`. Without `OPUS_LIB_DIR` and `OPUS_LIB_STATIC=true`, as in `build.sh`, the viewer needs cmake.
 - **Linux client (remote deploy to a Linux box over SSH):** `./scripts/dev/deploy <host>` (rsyncs source, builds release binaries, runs tests, installs into `~/.local/{bin,lib/omaportal}`).
   - Full Linux verification: `cargo test --locked -p omaportal-proto -p omaportal-session -p omaportal-client -p omaportal-launcher -p omaportal-unlock`, `cargo clippy --locked --all-targets -p omaportal-proto -p omaportal-session -p omaportal-client -p omaportal-launcher -p omaportal-unlock -- -D warnings`, `python3 -m unittest discover -s tests`, `./tests/tray`, `./tests/notifications`, `./tests/install-linux`.
 - **Release manifest & preflight:** Every tracked file in git must match `scripts/alpha-source.files` (sorted with `LC_ALL=C`). Run `python3 scripts/release-preflight --release` after adding, renaming, or removing any tracked file.

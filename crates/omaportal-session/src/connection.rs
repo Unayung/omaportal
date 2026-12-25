@@ -61,7 +61,7 @@ pub const BRIDGE: &str = "exec ~/Applications/Omaportal.app/Contents/MacOS/omapo
 
 fn query_reply(host: &str, bytes: Vec<u8>) -> Result<Vec<u8>> {
     if let Some(error) = bytes.strip_prefix(b"ERROR ") {
-        bail!(Trouble::mac(
+        bail!(Trouble::told(
             host,
             "failed",
             &String::from_utf8_lossy(error)

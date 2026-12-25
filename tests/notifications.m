@@ -57,6 +57,8 @@ static AXError press(AXUIElementRef element, CFStringRef action) {
     return kAXErrorSuccess;
 }
 
+void becomeApp(void) {}
+
 void sendPacket(NSData *packet) {
     const char *bytes = packet.bytes;
     assert(packet.length < 8192 && memchr(bytes, '\n', packet.length) == bytes + packet.length - 1);

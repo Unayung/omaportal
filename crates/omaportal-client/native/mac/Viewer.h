@@ -41,6 +41,10 @@ uint8_t *omaportal_board_read(void *board, uint8_t *kind, size_t *length);
 bool omaportal_board_write(void *board, uint8_t kind, const uint8_t *data, size_t length,
                            const char *mark);
 
+// Main thread. An item in the menu bar that shows what the standard input says,
+// until that ends. Returns never. The program is the one that a menu entry runs.
+void omaportal_tray(const char *program);
+
 // Main thread. Windows are those of AppKit.
 void omaportal_menu(void);
 void omaportal_hide(void);

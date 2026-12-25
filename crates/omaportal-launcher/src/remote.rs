@@ -8,7 +8,6 @@ use serde::Deserialize;
 use std::{
     collections::HashMap,
     fs,
-    path::PathBuf,
     process::{Command, Stdio},
     sync::Arc,
     time::Instant,
@@ -115,8 +114,7 @@ pub fn status(m: &Machine) -> Result<Status> {
 
 /// How many mirrors of this computer are open, and what they receive.
 pub fn streams(id: &str) -> String {
-    let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
-    let folder = runtime.filter(|p| p.is_absolute());
+    let folder = crate::settings::runtime();
     let folder = folder.and_then(|p| fs::read_dir(p.join("omaportal").join(id)).ok());
     let mut streams = 0;
     let (mut fps, mut mbps) = (0., 0.);

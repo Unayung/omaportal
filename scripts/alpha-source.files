@@ -25,10 +25,13 @@ crates/omaportal-client/native/mac/clipboard.m
 crates/omaportal-client/native/mac/codec.m
 crates/omaportal-client/native/mac/desktop.m
 crates/omaportal-client/native/mac/drag.m
+crates/omaportal-client/native/mac/tray.m
 crates/omaportal-client/src/clock.rs
 crates/omaportal-client/src/helper.rs
 crates/omaportal-client/src/main.rs
 crates/omaportal-client/src/manager.rs
+crates/omaportal-client/src/manager/linux.rs
+crates/omaportal-client/src/manager/mac.rs
 crates/omaportal-client/src/manager/notifications.rs
 crates/omaportal-client/src/manager/resident.rs
 crates/omaportal-client/src/manager/tests.rs
@@ -101,6 +104,8 @@ crates/omaportal-host/mac/Links.m
 crates/omaportal-host/mac/Links.plist
 crates/omaportal-host/mac/Menu.m
 crates/omaportal-host/mac/Notifications.m
+crates/omaportal-host/mac/Omaportal.icns
+crates/omaportal-host/mac/Omaportal.svg
 crates/omaportal-host/mac/Rate.h
 crates/omaportal-host/mac/Scroll.m
 crates/omaportal-host/mac/Setup.m
@@ -122,7 +127,6 @@ crates/omaportal-launcher/src/computers.rs
 crates/omaportal-launcher/src/field.rs
 crates/omaportal-launcher/src/main.rs
 crates/omaportal-launcher/src/palette.rs
-crates/omaportal-launcher/src/pins.rs
 crates/omaportal-launcher/src/preferences.rs
 crates/omaportal-launcher/src/remote.rs
 crates/omaportal-launcher/src/rows.rs
@@ -148,6 +152,9 @@ crates/omaportal-session/src/look.rs
 crates/omaportal-session/src/look/mac.rs
 crates/omaportal-session/src/look/omarchy.rs
 crates/omaportal-session/src/manager/client.rs
+crates/omaportal-session/src/pins.rs
+crates/omaportal-session/src/pins/linux.rs
+crates/omaportal-session/src/pins/mac.rs
 crates/omaportal-session/src/settings.rs
 crates/omaportal-session/src/system/linux.rs
 crates/omaportal-session/src/system/mac.rs
@@ -203,6 +210,7 @@ scripts/dev/connect
 scripts/dev/deploy
 scripts/dev/desktop
 scripts/dev/from-frostlight
+scripts/dev/mac-icon
 scripts/release-preflight
 tests/audio.m
 tests/awake.m
@@ -231,6 +239,7 @@ tests/test_alpha_source.py
 tests/test_release.py
 tests/test_release_preflight.py
 tests/tray
+tests/tray.m
 tests/typing.m
 tests/unlock.m
 tests/video.m

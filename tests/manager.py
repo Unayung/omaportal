@@ -1,16 +1,21 @@
 #!/usr/bin/env python3
-"""Run with python3 -B tests/manager.py after a Linux release build."""
+"""Run with python3 -B tests/manager.py after a release build."""
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+import plistlib
 import socket
 import subprocess
 import sys
 import time
 import unittest
 
-from manager_fixture import BUNDLE, ID, Lab, until
+from manager_fixture import BUNDLE, ID, MAC, SCREEN, Lab, gone, until
+
+# Who starts the manager, and when.
+linux = unittest.skipIf(MAC, "requires systemd")
+mac = unittest.skipUnless(MAC, "requires macOS")
 
 
 class Connections(unittest.TestCase):
@@ -71,7 +76,7 @@ class Connections(unittest.TestCase):
         lab.stop()
         self.assertFalse(lab.sock.exists())
         for event in lab.events("ssh"):
-            self.assertFalse(Path(f"/proc/{event['pid']}").exists(), event)
+            self.assertTrue(gone(event["pid"]), event)
         for event in self.masters():
             self.assertFalse(Path(event["path"]).exists())
 
@@ -167,7 +172,7 @@ class Connections(unittest.TestCase):
     def test_notifications_follow_the_connection(self):
         lab = self.lab
         told, helper = lab.root / "told", lab.bin / "omaportal-notifications"
-        helper.write_text('#!/bin/sh\necho $$ > "$HOME/helper"\nexec /usr/bin/cat > "$HOME/told"\n')
+        helper.write_text('#!/bin/sh\necho $$ > "$HOME/helper"\nexec /bin/cat > "$HOME/told"\n')
         helper.chmod(0o755)
 
         def command():
@@ -186,15 +191,49 @@ class Connections(unittest.TestCase):
         until(lambda: command() and command()[2] == self.masters()[1]["path"])
         self.assertEqual((lab.root / "helper").read_text(), pid)
         lab.configure(lab.host, notifications="off")
-        until(lambda: not Path(f"/proc/{pid.strip()}").exists())
+        until(lambda: gone(int(pid)))
         self.assertEqual(lab.status()["state"], "connected")
 
-    def test_starts_at_login(self):
+    def autostart(self):
+        return json.loads(self.lab.cli("manager", "status", "--json").stdout)["autostart"]
+
+    @mac
+    def test_starts_at_login_on_a_mac(self):
         lab = self.lab
+        agent = lab.root / "Library/LaunchAgents/io.github.unayung.omaportal.plist"
+        lab.serve(state=None)
+        self.assertFalse(self.autostart())
+        lab.cli("manager", "autostart", "on")
+        self.assertTrue(self.autostart())
+        self.assertFalse(self.masters())
+        lab.stop()
+        with agent.open("rb") as file:
+            self.assertEqual(plistlib.load(file)["ProgramArguments"], [str(lab.exe), "manager", "serve"])
+        lab.serve(state=None)
+        lab.wait_state("connected")
+        for _ in range(2):
+            lab.cli("manager", "autostart", "off")
+            self.assertFalse(self.autostart() or agent.exists())
 
-        def autostart():
-            return json.loads(lab.cli("manager", "status", "--json").stdout)["autostart"]
+    @mac
+    def test_starts_when_it_is_needed(self):
+        lab = self.lab
+        for op in ("status", "stop"):
+            lab.cli("manager", op, check=False)
+        self.assertFalse(lab.sock.exists())
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            for listed in pool.map(lambda _: lab.cli("list"), range(3)):
+                self.assertIn("Synthetic", listed.stdout)
+        lab.launch()
+        # One of them, however many programs start it. It outlives them all.
+        self.assertEqual(len(self.masters()), 1)
+        self.assertEqual(self.streams()[0]["path"], self.masters()[0]["path"])
+        lab.cli("manager", "stop")
+        until(lambda: gone(self.masters()[0]["pid"]) and not lab.sock.exists())
 
+    @linux
+    def test_starts_at_login(self):
+        lab, autostart = self.lab, self.autostart
         lab.serve(state=None)
         self.assertFalse(autostart())
         lab.cli("list")
@@ -226,7 +265,7 @@ class Connections(unittest.TestCase):
         self.assertEqual(self.streams()[0]["path"], "none")
         until(lambda: len(self.masters()) >= 2, 10)
         lab.wait_state("connected")
-        self.assertFalse(Path(f"/proc/{old['pid']}").exists())
+        self.assertTrue(gone(old["pid"]))
         self.assertIn("Synthetic", lab.cli("list").stdout)
 
     def test_bad_heartbeat(self):
@@ -248,7 +287,7 @@ class Connections(unittest.TestCase):
         self.assertIn("Remote Login", lab.status()["hint"])
         result = lab.cli("list", check=False)
         self.assertEqual(result.returncode, 1)
-        self.assertIn("studio refuses connections. Turn on Remote Login", result.stderr)
+        self.assertIn("studio refuses connections. Turn on SSH there", result.stderr)
         # It stays readable during the next tries.
         count = len(self.masters())
         states = until(lambda: len(self.masters()) > count and [lab.status()["state"]], 10)
@@ -309,6 +348,7 @@ class Connections(unittest.TestCase):
         lab.cli("manager", "reconnect")
         lab.wait_state("connected")
 
+    @linux
     def test_no_service(self):
         lab = self.lab
         lab.cli("manager", "status", "--json", check=False)
@@ -322,6 +362,7 @@ class Connections(unittest.TestCase):
         self.assertFalse(lab.sock.exists())
         self.assertEqual(self.streams()[0]["path"], "none")
 
+    @linux
     def test_missing_optional_services_and_renderer(self):
         lab = self.lab
         (lab.bin / "systemctl").unlink()
@@ -331,7 +372,7 @@ class Connections(unittest.TestCase):
             if not runtime:
                 del lab.env["XDG_RUNTIME_DIR"]
             result = lab.cli("remote", BUNDLE)
-            self.assertIn("via offscreen / software", result.stderr)
+            self.assertIn(f"via {SCREEN} / software", result.stderr)
             self.assertIn("Audio unavailable", result.stderr)
             self.assertIn("First frame presented", result.stderr)
             self.assertIn("Synthetic", lab.cli("list").stdout)
@@ -385,6 +426,7 @@ class Connections(unittest.TestCase):
                     self.assertIn(f"via {expected} / software", result.stderr)
                     self.assertIn("First frame presented", result.stderr)
 
+    @linux
     def test_lazy_start(self):
         lab = self.lab
         (lab.root / "start-service").touch()

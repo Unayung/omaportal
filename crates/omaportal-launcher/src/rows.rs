@@ -46,6 +46,8 @@ pub enum Action {
     /// Does what helps, or tries again.
     Trouble,
     Test,
+    /// Lets others open windows of this computer.
+    Share,
     Save(String),
     MakeDefault,
     Forget,
@@ -184,6 +186,8 @@ pub struct View<'a> {
     pub query: &'a str,
     /// The names in the user's SSH configuration.
     pub hosts: &'a [String],
+    /// Whether others can open windows of this computer, too.
+    pub shares: bool,
 }
 
 impl<'a> View<'a> {
@@ -488,6 +492,9 @@ impl<'a> View<'a> {
         }
         let mut group = "";
         for (index, preference) in preferences::ALL.iter().enumerate() {
+            if !preference.applies() {
+                continue;
+            }
             let note = match (preference.value)(&machine.settings) {
                 Value::Choice(choice) => choice,
                 Value::Switch(_) => String::new(),
@@ -520,7 +527,13 @@ impl<'a> View<'a> {
         let mut add = Row::new(None, Action::Go(Place::Address(None)), "Add a computer", "");
         add.line = !rows.is_empty();
         rows.push(add);
+        rows.extend(self.share());
         rows
+    }
+
+    fn share(&self) -> Option<Row> {
+        let row = || Row::new(None, Action::Share, "Share this computer", "");
+        self.shares.then(row)
     }
 
     fn computer(&self, id: &str) -> Vec<Row> {
@@ -588,6 +601,11 @@ impl<'a> View<'a> {
             });
         }
         rows.append(&mut hosts);
+        // Nothing else leads there yet.
+        if self.saved.machines.is_empty() && typed.is_empty() {
+            let line = !rows.is_empty();
+            rows.extend(self.share().map(|row| Row { line, ..row }));
+        }
         rows
     }
 
@@ -622,7 +640,7 @@ mod tests {
         fn new(machines: &[(&str, &str, &str)]) -> Self {
             let mut desk = Self {
                 saved: Machines {
-                    default: machines[0].0.into(),
+                    default: machines.first().map_or("", |m| m.0).into(),
                     machines: vec![],
                 },
                 states: HashMap::new(),
@@ -650,6 +668,7 @@ mod tests {
                 place: &place,
                 query,
                 hosts: &["desk".into(), "studio".into()],
+                shares: true,
             };
             view.rows()
         }
@@ -858,6 +877,15 @@ mod tests {
         assert_eq!(desk.names(change.clone(), "book"), ["Change to book"]);
         assert_eq!(desk.names(change, "studio"), ["desk"]);
         assert_eq!(desk.names(Place::Remove(FIRST.into()), "")[0], "Keep it");
+        // Whoever starts may want the other half.
+        let new = Desk::new(&[]);
+        assert_eq!(
+            new.names(address(), ""),
+            ["desk", "studio", "Share this computer"]
+        );
+        assert_eq!(new.names(address(), "me@m5"), ["Add me@m5"]);
+        let computers = ["studio", "Add a computer", "Share this computer"];
+        assert_eq!(desk.names(Place::Computers, ""), computers);
     }
 
     #[test]
@@ -871,7 +899,8 @@ mod tests {
             (rows[0].name.as_str(), rows[0].note.as_str()),
             ("Computer", "book")
         );
-        assert_eq!(rows.len(), preferences::ALL.len() + 1);
+        let settings = preferences::ALL.iter().filter(|p| p.applies()).count();
+        assert_eq!(rows.len(), settings + 1);
         assert!(rows.iter().all(|row| row.machine == Some(1)));
         let groups = rows.iter().filter_map(|r| r.heading.as_ref());
         let groups: Vec<_> = groups.map(|h| h.name.as_str()).collect();

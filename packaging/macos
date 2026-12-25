@@ -9,7 +9,7 @@ cd "$(dirname "$0")/.."
 stage=$(mktemp -d "$out/.omaportal.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 export OMAPORTAL_APP_DIR="$stage/apps" OMAPORTAL_SIGN=-
-export CARGO_TARGET_DIR="$stage/target" MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-$(sw_vers -productVersion | cut -d. -f1,2)}"
+export CARGO_TARGET_DIR="$stage/target"
 export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$PWD=/src"$'\x1f'"--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
 # A package for Linux only takes an app of the same source along.
 OMAPORTAL_SOURCE=$(linux/omaportal-setup identify)
@@ -23,16 +23,18 @@ arch=$(lipo -archs "$exe")
 zip="omaportal-$version-macos-$arch-adhoc.zip"
 tar="omaportal-$version-macos-$arch.tar.gz"
 # A Homebrew dependency would prevent the app running on a clean machine.
-otool -L "$exe" | awk 'NR > 1 && $1 !~ /^\/(System\/Library|usr\/lib)\// {
-    print "Non-system dependency:", $1; bad = 1
-} END { exit bad }'
+for program in "$app"/Contents/MacOS/*; do
+    otool -L "$program" | awk 'NR > 1 && $1 !~ /^\/(System\/Library|usr\/lib)\// {
+        print "Non-system dependency:", $1; bad = 1
+    } END { exit bad }'
+done
 ditto -c -k --norsrc --keepParent "$app" "$stage/$zip"
 cd "$stage"
 ditto -x -k "$zip" check
 codesign --verify --deep --strict check/Omaportal.app
 cmp "$app/Contents/Resources/LICENSE" check/Omaportal.app/Contents/Resources/LICENSE
 cmp "$app/Contents/Resources/THIRD_PARTY_NOTICES.md" check/Omaportal.app/Contents/Resources/THIRD_PARTY_NOTICES.md
-cmp "$exe" check/Omaportal.app/Contents/MacOS/omaportal
+diff -r "$app/Contents/MacOS" check/Omaportal.app/Contents/MacOS
 shasum -a 256 "$zip" > "$zip.sha256"
 shasum -a 256 -c "$zip.sha256"
 # Without names, numbers and marks of this computer.

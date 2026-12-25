@@ -5,12 +5,20 @@
 - (NSModalResponse)checkLayout;
 @end
 
-// Lay out the real setup alert without showing it.
+@interface NSWorkspace (SetupTest)
+- (void)checkApplicationAtURL:(NSURL *)url
+                configuration:(NSWorkspaceOpenConfiguration *)configuration
+            completionHandler:(void (^)(NSRunningApplication *, NSError *))handler;
+@end
+
+// Lay out the real setup alert without showing it, and open nothing.
 #define runModal checkLayout
+#define openApplicationAtURL checkApplicationAtURL
 #import "../crates/omaportal-host/mac/Setup.m"
+#undef openApplicationAtURL
 #undef runModal
 
-static int controls;
+static int controls, opened;
 
 uint32_t omaportalStatus(void) { return 0; }
 
@@ -37,8 +45,24 @@ static void checkClear(NSView *view, NSView *accessory) {
 
 @end
 
+@implementation NSWorkspace (SetupTest)
+
+- (void)checkApplicationAtURL:(NSURL *)url
+                configuration:(NSWorkspaceOpenConfiguration *)configuration
+            completionHandler:(void (^)(NSRunningApplication *, NSError *))handler {
+    assert([url isEqual:NSBundle.mainBundle.bundleURL]);
+    assert(configuration.createsNewApplicationInstance);
+    opened++;
+}
+
+@end
+
 int main(void) {
     omaportalSetup();
     // The alert's title, description and Done button.
     assert(controls >= 3);
+    // A process that shares something is not what somebody wants who opens the app.
+    becomeApp();
+    assert(![NSApp.delegate applicationShouldHandleReopen:NSApp hasVisibleWindows:NO]);
+    assert(opened == 1);
 }

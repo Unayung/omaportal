@@ -4,7 +4,7 @@ use crate::{
     computers::{self, commit_at},
     connection::{LaunchIntent, LaunchTarget},
     field::{Field, Step},
-    pins, preferences,
+    preferences,
     remote::{self, Catalog, Status},
     rows::{Action, Place, Row, View},
     settings::{self, Machine, Machines},
@@ -16,6 +16,7 @@ use gpui::*;
 use omaportal_session::{
     hyprland,
     look::{self, Look},
+    pins::{Changes, MENU, Pins},
 };
 use std::{
     collections::HashMap,
@@ -158,10 +159,21 @@ impl Palette {
         palette.keep_up(window, cx);
         cx.observe_window_activation(window, |s, window, cx| {
             s.active = window.is_window_active();
+            // It would cover whatever the user turns to. macOS may also want to know
+            // whether it can connect.
+            if !s.active && ui::KIND == WindowKind::PopUp && !s.waits() {
+                cx.quit();
+            }
             cx.notify();
         })
         .detach();
         palette
+    }
+
+    /// Whether it still has to do something, or the user has.
+    fn waits(&self) -> bool {
+        let asked = self.states.values().any(|state| state.loading);
+        asked || self.tested.is_some() || matches!(self.place, Place::Address(_))
     }
 
     /// Follows the selected window, the open mirrors and the theme.
@@ -217,6 +229,7 @@ impl Palette {
             place: &self.place,
             query: &self.query,
             hosts: &self.hosts,
+            shares: settings::sharing().is_some(),
         };
         view.rows()
     }
@@ -570,7 +583,7 @@ impl Palette {
             && let Some(icon) = &app.icon
         {
             // Without an icon, the window opens all the same.
-            let _ = machine.mirror_identity(&settings::data(), bundle, &app.name, &icon.bytes);
+            let _ = Pins::here().introduce(machine, bundle, &app.name, &icon.bytes);
         }
         match remote::connect(machine, LaunchIntent { target }) {
             Ok(()) => cx.quit(),
@@ -638,6 +651,10 @@ impl Palette {
                 self.tested = Some(self.saved.machines[i].id.clone());
                 self.fetch(i, cx)
             }
+            Action::Share => match settings::sharing().map(|mut share| share.spawn()) {
+                Some(Err(e)) => self.note(Err(e.into())),
+                _ => cx.quit(),
+            },
             Action::Save(host) => {
                 let saved = self.save_address(host, cx);
                 self.note(saved)
@@ -729,7 +746,7 @@ impl Palette {
 
     pub fn is_pinned(&self, row: &Row) -> bool {
         row.machine
-            .is_some_and(|i| pins::is_pinned(&self.saved.machines[i], row))
+            .is_some_and(|i| Pins::here().pinned(&self.saved.machines[i], &row.bundle))
     }
 
     pub fn is_favorite(&self, row: &Row) -> bool {
@@ -751,10 +768,14 @@ impl Palette {
         }
         let machine = &self.saved.machines[i];
         let app = self.states[&machine.id].catalog.apps.get(&row.bundle);
-        match pins::toggle(machine, self.saved.machines.len() > 1, &row, app) {
-            Ok(Some(true)) => self.say("Your app menu has it now"),
-            Ok(Some(false)) => self.say("Your app menu doesn’t have it anymore"),
-            Ok(None) => return,
+        let (name, icon) = match app {
+            Some(app) => (app.name.as_str(), app.icon.as_ref().map(|i| &i.bytes[..])),
+            None if row.bundle.is_empty() => ("", None),
+            None => return,
+        };
+        match Pins::here().toggle(machine, &row.bundle, name, icon.unwrap_or_default()) {
+            Ok(true) => self.say(format!("Your {MENU} has it now")),
+            Ok(false) => self.say(format!("Your {MENU} doesn’t have it anymore")),
             Err(e) => self.note(Err(e)),
         }
         cx.notify()
@@ -827,7 +848,11 @@ impl Palette {
         let renamed = previous
             .as_ref()
             .map(|old| (old, self.saved.machines[i].host.as_str()));
-        pins::sync(&settings::data(), &self.saved, None, renamed)
+        let changes = Changes {
+            renamed,
+            ..Default::default()
+        };
+        Pins::here().sync(&self.saved, changes)
     }
 
     fn forget(&mut self, i: usize, cx: &mut Context<Self>) -> Result<()> {
@@ -856,7 +881,11 @@ impl Palette {
         } else {
             self.back(cx);
         }
-        pins::sync(&settings::data(), &self.saved, Some(&removed), None)
+        let changes = Changes {
+            removed: Some(&removed),
+            ..Default::default()
+        };
+        Pins::here().sync(&self.saved, changes)
     }
 
     // Keys
@@ -879,7 +908,7 @@ impl Palette {
             }
             "/" | "?" => self.help = true,
             "q" => cx.quit(),
-            "w" if self.field.is_empty() => cx.quit(),
+            "w" if self.field.is_empty() || cfg!(target_os = "macos") => cx.quit(),
             "a" => self.field.select_all(),
             "c" | "insert" | "x" => {
                 let selected = self.field.text()[self.field.selection()].to_owned();
@@ -896,13 +925,25 @@ impl Palette {
                 self.field.erase(Step::All, true);
                 self.typed(cx);
             }
-            "w" | "backspace" | "delete" => {
-                self.field.erase(Step::Word, k.key != "delete");
+            "w" => {
+                self.field.erase(Step::Word, true);
                 self.typed(cx);
             }
-            "left" | "right" => self
-                .field
-                .go(Step::Word, k.key == "left", k.modifiers.shift),
+            // On a Mac, Option goes by words.
+            _ if cfg!(target_os = "macos") => return self.travel(Step::All, k, cx),
+            _ => return self.travel(Step::Word, k, cx),
+        }
+        true
+    }
+
+    /// Moves or erases that far.
+    fn travel(&mut self, step: Step, k: &Keystroke, cx: &mut Context<Self>) -> bool {
+        match k.key.as_str() {
+            "left" | "right" => self.field.go(step, k.key == "left", k.modifiers.shift),
+            "backspace" | "delete" => {
+                self.field.erase(step, k.key == "backspace");
+                self.typed(cx);
+            }
             _ => return false,
         }
         true
@@ -921,14 +962,16 @@ impl Palette {
         let empty = self.field.is_empty();
         if self.help {
             self.help = false;
-            if matches!(k.key.as_str(), "escape" | "f1" | "enter") || k.modifiers.control {
+            if matches!(k.key.as_str(), "escape" | "f1" | "enter") || k.modifiers.secondary() {
                 cx.stop_propagation();
                 return cx.notify();
             }
         }
-        let handled = if k.modifiers.control {
+        let handled = if k.modifiers.secondary() {
             self.shortcut(k, cx)
-        } else if k.modifiers.platform || k.modifiers.alt {
+        } else if k.modifiers.alt && cfg!(target_os = "macos") {
+            self.travel(Step::Word, k, cx)
+        } else if k.modifiers.control || k.modifiers.platform || k.modifiers.alt {
             return;
         } else {
             match k.key.as_str() {
@@ -949,15 +992,11 @@ impl Palette {
                 "enter" if shift => self.activate_other(cx),
                 "enter" => self.activate(cx),
                 "left" | "right" if empty => self.sideways(k.key == "left", cx),
-                "left" | "right" => self.field.go(Step::Letter, k.key == "left", shift),
                 "backspace" if empty && self.can_go_back() => self.back(cx),
-                "backspace" | "delete" => {
-                    self.field.erase(Step::Letter, k.key == "backspace");
-                    self.typed(cx);
-                }
                 // As Omarchy's own shortcuts paste and cut.
                 "insert" if shift => self.paste(cx),
-                _ => return,
+                _ if !self.travel(Step::Letter, k, cx) => return,
+                _ => {}
             }
             true
         };

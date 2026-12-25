@@ -105,7 +105,7 @@ signer() {
 
 # Signs an app, so that macOS knows it again after the next update.
 sign() {
-    local chosen identity keychain bundle home=$HOME quietly=()
+    local chosen identity keychain bundle home=$HOME quietly=() named
     chosen=$(set -e; signer)
     { read -r identity; read -r keychain || true; } <<<"$chosen"
     # At least up to macOS 15, codesign only finds a keychain that is on the
@@ -122,9 +122,12 @@ sign() {
         quietly=(sandbox-exec -p '(version 1)(allow default)
             (deny process-exec (literal "/usr/bin/codesign_allocate"))')
     fi
-    for bundle in "$1/Contents/Helpers/Omaportal Links.app" "$1"; do
+    for bundle in "$1"/Contents/MacOS/omaportal-* "$1/Contents/Helpers/Omaportal Links.app" "$1"; do
+        [[ -e $bundle ]] || continue
+        named=()
+        if [[ $bundle == */MacOS/* ]]; then named=(--identifier "io.github.unayung.omaportal.${bundle##*-}"); fi
         HOME=$home ${quietly[@]+"${quietly[@]}"} codesign --force --sign "$identity" \
-            ${keychain:+--keychain "$keychain"} "$bundle"
+            ${named[@]+"${named[@]}"} ${keychain:+--keychain "$keychain"} "$bundle"
     done
 }
 
@@ -238,6 +241,8 @@ install() {
         tccutil reset ScreenCapture io.github.unayung.omaportal >/dev/null 2>&1 || true
         tccutil reset Accessibility io.github.unayung.omaportal >/dev/null 2>&1 || true
     fi
+    # The next window that opens starts the new one.
+    "$app/Contents/MacOS/omaportal-viewer" manager stop >/dev/null 2>&1 || true
     echo "permissions=$permissions"
 }
 
@@ -248,7 +253,7 @@ case ${1:-} in
     install) install "${2:-}" ;;
     fetch) cat "$work/omaportal.tar.gz" ;;
     tools) brew install rust opus </dev/null ;;
-    permissions) open -n "$app" ;;
+    permissions) open -n "$app" --args --share ;;
     console) "$app/Contents/MacOS/omaportal" --bridge unlock-console ;;
     # Whether links come to Linux, and with on or off a question on the Mac.
     links) "$app/Contents/MacOS/omaportal" --bridge links ${2:+"$2"} ;;

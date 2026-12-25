@@ -15,7 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: macOS host
+          - name: macOS
             runner: macos-15
           - name: Ubuntu 26.04 · viewer and installer
             runner: ubuntu-26.04
@@ -78,11 +78,15 @@ jobs:
           python3 -m unittest discover -s tests
           tests/doctor
 
-      - name: Test the host and verify the ad hoc Mac archive
+      - name: Test the Mac app and verify its ad hoc archive
         if: runner.os == 'macOS'
         run: |
           cd "$RUNNER_TEMP/source"
           ./packaging/macos "$RUNNER_TEMP/packages"
+          export OPUS_PREFIX="$(brew --prefix opus)" OPUS_LIB_STATIC=true
+          OPUS_LIB_DIR="$OPUS_PREFIX/lib" cargo clippy --locked --all-targets -p omaportal-proto \
+            -p omaportal-session -p omaportal-host -p omaportal-client -p omaportal-launcher -p omaportal-unlock \
+            -- -D warnings
 
       - name: Test the viewer and headless Wayland sessions
         if: runner.os == 'Linux'

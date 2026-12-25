@@ -29,6 +29,7 @@ run typing    -fobjc-arc -Wall tests/typing.m -framework Cocoa
 run scroll    -fobjc-arc -Wall -Wextra -Werror tests/scroll.m -framework Cocoa
 run menu      -fobjc-arc -Wall -Wextra -Werror tests/menu.m -framework Cocoa
 run notifications -fobjc-arc -Wall -Wextra -Werror tests/notifications.m -framework Cocoa
+run tray      -fobjc-arc -Wall -Wextra -Werror tests/tray.m -framework AppKit
 run links     -fobjc-arc -Wall -Wextra -Werror tests/links.m -framework AppKit
 run awake     -fobjc-arc -Wall -Wextra -Werror tests/awake.m -framework Cocoa -framework IOKit
 run unlock    -fobjc-arc -Wall -Wextra -Werror tests/unlock.m -framework Cocoa -framework SystemConfiguration -framework IOKit

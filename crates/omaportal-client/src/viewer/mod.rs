@@ -45,6 +45,7 @@ use overlay::Action;
 pub use password::{PROMPT, ask as ask_password};
 use std::{
     env,
+    ffi::OsString,
     io::{self, BufReader},
     net::Shutdown,
     os::{fd::OwnedFd, unix::net::UnixStream},
@@ -58,7 +59,7 @@ use std::{
 };
 use stream::{Reported, Sender, Stream};
 use system::selection::Selection;
-pub use system::chore;
+pub use system::{arguments, chore};
 
 /// Opening a window takes long enough by itself. Only a slower Mac needs one
 /// that says so.
@@ -118,25 +119,23 @@ impl Line {
     }
 }
 
-pub fn run() -> Result<()> {
-    if env::args().skip(1).eq(["--test"]) {
+pub fn run(args: Vec<OsString>) -> Result<()> {
+    if args == ["--test"] {
         ensure!(keys::verify(), "Logical key mapping failed");
         video::verify()?;
         println!("Logical key mapping OK");
         return Ok(());
     }
-    let Some(mut o) = options::parse(env::args().skip(1))? else {
+    let args = args.into_iter().map(OsString::into_string);
+    let args: Result<Vec<_>, _> = args.collect();
+    let args = args.map_err(|arg| anyhow::anyhow!("Unreadable argument: {arg:?}"))?;
+    let Some(mut o) = options::parse(args.iter().cloned())? else {
         return Ok(());
     };
     if o.raise && o.target.bundle().is_some_and(|b| front::raise(&o.machine, b)) {
         return Ok(());
     }
-    if o.floating {
-        omaportal_session::hyprland::float("omaportal-floating", "^omaportal-floating$", None);
-        Sdl::app_id("omaportal-floating");
-    } else {
-        Sdl::app_id(&o.target.app_id(&o.machine));
-    }
+    system::introduce(&o, args);
     let sdl = Sdl::init(o.bench)?;
     if !o.bench && display::on_desktop() {
         style::follow();
@@ -335,7 +334,7 @@ fn connect_stream(request: &str, o: &Options, reconnect: bool, line: &Line) -> R
         crate::quic::ConnectOutcome::NonQuic(_, ssh_sock) => {
             let _ = ssh_sock.shutdown(Shutdown::Both);
             line.end();
-            eprintln!("Mac host does not support QUIC, falling back to SSH");
+            eprintln!("The other computer does not support QUIC, falling back to SSH");
             ssh_direct()
         }
     }
@@ -368,7 +367,7 @@ fn call(request: &str, o: &Options, reconnect: bool, line: &Line) -> Result<Answ
         }
     }
     let (size, allowed) = stream::greeting(&mut reader, o.machine.settings.view_only)?;
-    socket.set_read_timeout(None)?;
+    crate::connection::client::limit_reads(&socket, None)?;
     Ok(Answer::Mirror(Mirror {
         socket,
         reader,
@@ -428,7 +427,7 @@ fn answer(
 /// The transport only knows that it broke. Usually, ssh knows why.
 fn explain(error: anyhow::Error, (code, said): (Option<i32>, String), host: &str) -> Trouble {
     if let Some(Reported { code, detail }) = error.downcast_ref() {
-        return Trouble::mac(host, code, detail);
+        return Trouble::told(host, code, detail);
     }
     if let Some(cause) = error.downcast_ref::<io::Error>() {
         use io::ErrorKind::*;
@@ -539,7 +538,7 @@ fn view(
         };
         display.expect(size)?;
         let window = o.target.window();
-        let title = window.map_or_else(|| "omaportal".to_owned(), |target| target.label());
+        let title = window.map_or_else(|| "Desktop".to_owned(), |target| target.label());
         display.title(&title, &o.machine.host, allowed)?;
         if let Some(target) = window {
             display.icon(&target.icon);

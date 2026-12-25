@@ -7,6 +7,7 @@ use crate::connection::{LaunchIntent, LaunchTarget};
 use crate::protocol::Size;
 use crate::settings::{Machine, Machines, machine_args, valid};
 use anyhow::{Context, Result, bail, ensure};
+use omaportal_session::pins::{DESKTOP, Pins};
 
 #[derive(Default)]
 pub(super) enum Target {
@@ -17,24 +18,12 @@ pub(super) enum Target {
 }
 
 impl Target {
-    pub(super) fn app_id(&self, m: &Machine) -> String {
+    /// What this computer takes the window for: an app with a name and an icon.
+    pub(super) fn identity(&self, m: &Machine) -> Result<String> {
         match self {
-            Self::Desktop => format!("omaportal-desktop-{}", m.id),
-            Self::Pinned(bundle) => {
-                let apps = crate::settings::data().join("applications");
-                let pin = m.pin_id(bundle);
-                let mirror = m.mirror_id(bundle);
-                if !apps.join(format!("{pin}.desktop")).is_file()
-                    && apps.join(format!("{mirror}.desktop")).is_file()
-                {
-                    mirror
-                } else {
-                    pin
-                }
-            }
-            Self::Window(window) => window
-                .identity(m)
-                .unwrap_or_else(|_| format!("omaportal-window-{}-{}", m.id, window.id)),
+            Self::Desktop => Ok(Pins::here().known(m, DESKTOP)),
+            Self::Pinned(bundle) => Ok(Pins::here().known(m, bundle)),
+            Self::Window(window) => window.identity(m),
         }
     }
 
@@ -88,11 +77,9 @@ impl Options {
         match &self.target {
             Target::Desktop => "Desktop".into(),
             Target::Window(window) => window.label(),
-            Target::Pinned(bundle) => {
-                let id = self.target.app_id(&self.machine);
-                apps::pinned_name(&self.machine, &id)
-                    .unwrap_or_else(|| bundle.rsplit('.').next().unwrap_or(bundle).into())
-            }
+            Target::Pinned(bundle) => Pins::here()
+                .name(&self.machine, bundle)
+                .unwrap_or_else(|| bundle.rsplit('.').next().unwrap_or(bundle).into()),
         }
     }
     /// Whether a window can show that something is on its way, or wrong.
@@ -104,7 +91,7 @@ impl Options {
             return None;
         }
         let Some(argv) = self.machine.settings.unlock_command.as_deref() else {
-            return self.unlocker(crate::sibling("omaportal-unlock"));
+            return self.unlocker(crate::settings::program("omaportal-unlock"));
         };
         let (program, args) = argv.split_first()?;
         if program.is_empty() {
@@ -317,7 +304,7 @@ fn parse_resolved(
     let (mut opts, extra) = opts.flags(args)?;
     ensure!(
         !opts.virtual_display && !opts.bench && opts.size.is_none(),
-        "Window mode uses the selected Mac window’s size"
+        "Window mode uses the selected window’s size"
     );
     // Whoever knows the window saves a round trip to the Mac, and the viewer
     // can say what went wrong if there is none.
@@ -326,7 +313,7 @@ fn parse_resolved(
     {
         let pid = extra.owner.context("Known windows require --owner PID")?;
         ensure!(id > 0 && pid > 0, "Invalid window");
-        let app = extra.app.unwrap_or_else(|| "Mac".into());
+        let app = extra.app.unwrap_or_else(|| "Window".into());
         let title = extra.title.unwrap_or_else(|| app.clone());
         let bundle = extra.bundle.unwrap_or_default();
         opts.target = Target::Window(Window {
@@ -399,7 +386,7 @@ fn select_window(
     }
     ensure!(
         !windows.is_empty(),
-        "No shareable windows on the Mac. Open a window in desktop mode first."
+        "No shareable windows are open there. Open one in desktop mode first."
     );
     let index = if matches!(request, Request::Pick | Request::Choose(_)) || windows.len() > 1 {
         let Some(i) = choose(&windows)? else {

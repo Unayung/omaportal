@@ -4,6 +4,8 @@
 #import <Cocoa/Cocoa.h>
 #import <CoreMedia/CoreMedia.h>
 
+// Before anything else that needs AppKit.
+void becomeApp(void);
 // Only streaming processes use the session socket. Queries have independent replies.
 void sendGreeting(int width, int height, bool allowed, CGSize points);
 void startReader(CGDirectDisplayID screen, bool allowed);

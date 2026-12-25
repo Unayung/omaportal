@@ -57,7 +57,9 @@ MAC_TOOLS = {
         [ -e "$HOME/broken" ] && { echo 'error: could not compile' >&2; exit 101; }
         echo '   Compiling omaportal-host' >&2
         mkdir -p "$CARGO_TARGET_DIR/release"
-        cp "$HOME/program" "$CARGO_TARGET_DIR/release/omaportal-host"
+        for name in omaportal-host omaportal omaportal-launcher omaportal-unlock; do
+            cp "$HOME/program" "$CARGO_TARGET_DIR/release/$name"
+        done
         [ ! -e "$HOME/busy" ] || echo another > "$HOME/Library/Caches/omaportal/build/unpacked"
     """,
     "clang": '''
@@ -99,7 +101,8 @@ import os, sys
 from pathlib import Path
 args = sys.argv[1:]
 mac = Path(__file__).parents[2]
-folder = Path(args[-1]) / "Contents/_CodeSignature"
+target = Path(args[-1])
+folder = target / "Contents/_CodeSignature"
 signer = (folder / "signer").read_text() if folder.exists() else None
 rule = {{None: None, "-": 'cdhash H"1234"', "{APPLE}": 'identifier "io.github.unayung.omaportal" and anchor apple generic'}}.get(
     signer, f'identifier "io.github.unayung.omaportal" and certificate leaf = H"{{signer}}"')
@@ -114,6 +117,11 @@ if "--sign" in args:
         listed = Path.home() / "Library/Preferences/com.apple.security.plist"
         if not (keychain.is_file() and listed.exists() and listed.read_text() == str(keychain)):
             sys.exit("error: The specified item could not be found in the keychain.")
+    if target.is_file():
+        name = args[args.index("--identifier") + 1]
+        with (mac / "programs").open("a") as signed:
+            signed.write(f"{{target.name}} {{name}} {{identity}}\\n")
+        sys.exit()
     folder.mkdir(exist_ok=True)
     (folder / "signer").write_text(identity)
 elif "-dr-" in args:
@@ -324,6 +332,10 @@ class Lab(unittest.TestCase):
                                          "launcher --add-machine sam@studio"])
         source, signer = self.installed()
         self.assertEqual((source, signer), (self.tool.Source().id, CERTIFICATE))
+        # So are the programs in it, each under a name of its own.
+        signed = (self.studio / "programs").read_text().splitlines()
+        self.assertEqual(signed[-3:], [f"omaportal-{name} io.github.unayung.omaportal.{name} {CERTIFICATE}"
+                                       for name in ("launcher", "unlock", "viewer")])
         # The key that signs stays private.
         private = self.studio / "Library/Application Support/Omaportal"
         keys = sorted(private.glob("signing.*"))
@@ -535,6 +547,7 @@ class Lab(unittest.TestCase):
             (bundle / "Contents/_CodeSignature/signer").write_text("-")
             (bundle / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
             self.script(bundle / "Contents/MacOS" / program, PROGRAM)
+        self.script(app / "Contents/MacOS/omaportal-viewer", PROGRAM)
         with tarfile.open(self.lib / "omaportal-macos-arm64.tar.gz", "w:gz") as tar:
             tar.add(app, app.name)
 
@@ -669,7 +682,7 @@ class Lab(unittest.TestCase):
         self.assertNotIn("building", text)
         own = certificate("attic")
         self.assertEqual(self.installed(attic), (self.tool.Source().id, own))
-        self.assertEqual((attic / "events").read_text(), "quietly codesign\n" * 2)
+        self.assertEqual((attic / "events").read_text(), "quietly codesign\n" * 3)
         self.assertFalse((attic / "Library/Caches/omaportal/build").exists())
         helper = attic / "Applications/Omaportal.app/Contents/Helpers/Omaportal Links.app/Contents"
         self.assertEqual((helper / "_CodeSignature/signer").read_text(), own)

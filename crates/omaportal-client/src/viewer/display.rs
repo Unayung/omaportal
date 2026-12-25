@@ -51,14 +51,6 @@ pub fn wake() {
 /// SDL runs for as long as this exists.
 pub struct Sdl(());
 impl Sdl {
-    pub fn app_id(id: &str) {
-        if let Ok(id) = std::ffi::CString::new(id) {
-            unsafe {
-                SDL_SetHint(SDL_HINT_APP_ID, id.as_ptr());
-            }
-        }
-    }
-
     pub fn init(bench: bool) -> Result<Self> {
         unsafe {
             if bench {
@@ -335,9 +327,9 @@ impl Display {
             flags |= SDL_WINDOW_HIDDEN;
         }
         let title = if control {
-            c"omaportal"
+            c"Omaportal"
         } else {
-            c"omaportal  ·  View only"
+            c"Omaportal  ·  View only"
         };
         unsafe {
             let initial = initial_size(size, floating, geometry.as_ref());

@@ -1,4 +1,7 @@
-# Linux tray
+# Tray and menu bar
+
+On a Mac, the portal is in the menu bar as soon as something is connected, with
+the same shapes and entries. Everything else here is about Linux.
 
 With the [connection manager](manager.md) running in a graphical session,
 a small portal appears in panels that support StatusNotifierItem. The tray

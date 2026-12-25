@@ -37,7 +37,8 @@ fn mac(cc: &mut cc::Build) {
         .extra_warnings(true)
         .warnings_into_errors(true)
         .files(
-            ["clipboard", "codec", "desktop", "drag"].map(|part| format!("native/mac/{part}.m")),
+            ["clipboard", "codec", "desktop", "drag", "tray"]
+                .map(|part| format!("native/mac/{part}.m")),
         );
     for framework in [
         "AppKit",

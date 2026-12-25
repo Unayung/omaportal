@@ -45,7 +45,7 @@ impl Banner {
     fn title(&self) -> &'static str {
         match self.kind {
             BannerKind::SameApp => "Another window in this app is blocking input",
-            BannerKind::OtherApp => "Another Mac window is blocking input",
+            BannerKind::OtherApp => "Another window over there is blocking input",
             BannerKind::Link => "The link is open in your browser on this computer",
         }
     }
@@ -58,7 +58,7 @@ impl Banner {
                 (Dismiss, "Dismiss"),
             ],
             BannerKind::OtherApp => &[(Focus, "Bring forward"), (Dismiss, "Dismiss")],
-            BannerKind::Link => &[(OnMac, "Open on the Mac instead"), (Dismiss, "Dismiss")],
+            BannerKind::Link => &[(OnMac, "Open over there instead"), (Dismiss, "Dismiss")],
         }
     }
     fn size(&self) -> (f64, f64) {
@@ -238,7 +238,7 @@ impl Bar {
 
     fn tooltip(&self, action: Action) -> (&'static str, &'static str) {
         match action {
-            Refocus => ("Focus on Mac", ""),
+            Refocus => ("Bring to the front over there", ""),
             Menu => ("Search menus", "Ctrl+Shift+P"),
             Fullscreen => (
                 if self.full {

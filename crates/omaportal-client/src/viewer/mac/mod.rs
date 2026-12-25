@@ -10,18 +10,27 @@ pub mod screen;
 mod scrolls;
 pub mod selection;
 
-use super::display::{Display, on_desktop};
+use super::{
+    display::{Display, on_desktop},
+    options::Options,
+};
+use crate::connection::{LaunchIntent, LaunchTarget};
 use anyhow::Result;
 // Brings SDL along.
 use omaportal_sdl as _;
-use omaportal_session::settings::runtime;
+use omaportal_session::{
+    pins,
+    settings::{machine_args, runtime},
+};
 use sdl3_sys::everything::*;
 use std::{
     cell::RefCell,
+    env,
     ffi::{CStr, CString, OsString, c_char, c_void},
     fs::File,
-    os::unix::ffi::OsStrExt,
-    path::PathBuf,
+    os::unix::{ffi::OsStrExt, process::CommandExt},
+    path::{Path, PathBuf},
+    process::Command,
     ptr::null_mut,
 };
 
@@ -112,6 +121,75 @@ pub fn activate(_: *mut SDL_Window, _: String) -> Option<()> {
     None
 }
 
+const PROGRAM: &str = "Contents/MacOS/omaportal-viewer";
+
+/// Goes on as another program. Only returns if that doesn't work.
+fn become_program(program: &Path, args: Vec<OsString>) {
+    let error = Command::new(program).args(args).exec();
+    eprintln!("Cannot run {}: {error}", program.display());
+}
+
+/// What this program was started with. A pin only has it in the app around it.
+pub fn arguments() -> Vec<OsString> {
+    let mut args: Vec<_> = env::args_os().skip(1).collect();
+    if args.is_empty()
+        && let Some(request) = pins::own_request()
+    {
+        args = request.into_iter().map(OsString::from).collect();
+    }
+    if let Some(program) = pins::renewed() {
+        become_program(&program, args.clone());
+    }
+    args
+}
+
+/// Windows belong to the app that has their program. So this goes on as one with
+/// the right name and icon, if it isn't in there already.
+pub fn introduce(o: &Options, args: Vec<String>) {
+    if o.bench || o.companion || o.floating {
+        // The Dock has the main window already.
+        unsafe { SDL_SetHint(SDL_HINT_MAC_BACKGROUND_APP, c"1".as_ptr()) };
+        return;
+    }
+    let app = match o.target.identity(&o.machine) {
+        Ok(app) if !app.is_empty() => PathBuf::from(app),
+        Ok(_) => return,
+        Err(error) => return eprintln!("This window has no app of its own: {error:#}"),
+    };
+    let real = |path: PathBuf| path.canonicalize().ok();
+    let program = app.join(PROGRAM);
+    if env::current_exe().ok().and_then(real) == real(program.clone()) {
+        return;
+    }
+    let args = again(args, o);
+    become_program(&program, args.into_iter().map(OsString::from).collect());
+}
+
+/// The same request for a program that starts over. Nobody has to choose a window
+/// twice.
+fn again(args: Vec<String>, o: &Options) -> Vec<String> {
+    let known = |arg: &String| arg == "--bundle";
+    let Some(window) = o.target.window().filter(|_| !args.iter().any(known)) else {
+        return args;
+    };
+    let target = LaunchTarget::Window {
+        id: window.id,
+        pid: window.pid,
+        bundle: &window.bundle,
+        app: &window.app,
+        title: &window.title,
+    };
+    let rest = machine_args(args.into_iter()).map_or(vec![], |(_, rest)| rest);
+    let mut rest = rest.into_iter().skip(1).peekable();
+    // What the request itself was about.
+    if rest.next_if(|arg| arg == "--choose").is_some() || rest.peek().is_some_and(|arg| !arg.starts_with('-')) {
+        rest.next();
+    }
+    let mut args = LaunchIntent { target }.args(&o.machine);
+    args.extend(rest);
+    args
+}
+
 /// What this program does here besides mirrors, if it is asked for that.
 pub fn chore(_: &[OsString]) -> Option<Result<()>> {
     None
@@ -151,6 +229,34 @@ impl Display {
         false
     }
     pub fn lend_wheel(&self, _: i32) {}
+}
+
+#[test]
+fn starts_over_with_the_window_that_was_chosen() {
+    let args = |text: &str| text.split(' ').map(String::from).collect::<Vec<_>>();
+    let mut o = Options::default();
+    o.machine.id = "0123456789abcdef".into();
+    assert_eq!(again(args("remote org.App"), &o), ["remote", "org.App"]);
+    o.target = super::options::Target::Window(super::apps::Window {
+        id: 55,
+        pid: 12,
+        app: "App".into(),
+        title: "A page".into(),
+        bundle: "org.App".into(),
+        icon: vec![],
+    });
+    let chosen = [
+        &["window", "55", "--owner", "12", "--bundle", "org.App", "--app", "App"][..],
+        &["--title", "A page", "--machine", "id:0123456789abcdef"],
+    ]
+    .concat();
+    for request in ["pick", "pick --choose org.App", "app App", "window 55"] {
+        assert_eq!(again(args(request), &o), chosen, "{request}");
+        let request = format!("--machine studio {request} --mute");
+        assert_eq!(again(args(&request), &o), [&chosen[..], &["--mute"]].concat());
+    }
+    let known = args("window 55 --owner 12 --bundle org.App");
+    assert_eq!(again(known.clone(), &o), known);
 }
 
 #[test]

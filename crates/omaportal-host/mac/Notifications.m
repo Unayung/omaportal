@@ -360,7 +360,7 @@ static void prepare(void) {
 
 void omaportalNotifications(void) {
     @autoreleasepool {
-        [NSApplication sharedApplication];
+        becomeApp();
         prepare();
         // For all elements, so that one which hangs doesn't hold up the others.
         id everything = CFBridgingRelease(AXUIElementCreateSystemWide());

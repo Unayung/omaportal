@@ -25,6 +25,13 @@ fn local_requests_are_bounded_and_may_be_fragmented() -> Result<()> {
     writer.write_all(b"mary\"}\n")?;
     assert_eq!(pending.read()?.unwrap().op, "summary");
 
+    // A hint that nobody waits for a reply to.
+    let (mut writer, reader) = UnixStream::pair()?;
+    let mut pending = Pending::new(reader)?;
+    writer.write_all(b"{\"op\":\"lost\"}\n")?;
+    drop(writer);
+    assert_eq!(pending.read()?.unwrap().op, "lost");
+
     for bad in [
         vec![b' '; 1025],
         b"{\"op\":\"summary\",\"extra\":0}\n".to_vec(),

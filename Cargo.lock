@@ -3580,6 +3580,7 @@ dependencies = [
  "anyhow",
  "async-channel 2.5.0",
  "base64",
+ "cocoa 0.26.0",
  "gpui",
  "omaportal-session",
  "serde",

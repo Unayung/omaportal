@@ -1,13 +1,14 @@
 #import "Host.h"
 #import "WindowGeometry.h"
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
-#import <os/log.h>
 #include <fcntl.h>
+#import <os/log.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 bool shareable(NSString *name, NSString *bundle) {
-    if (!bundle.length || [bundle isEqualToString:@"io.github.unayung.omaportal"])
+    // Neither are the small apps around windows of other computers.
+    if (!bundle.length || [bundle hasPrefix:@"io.github.unayung.omaportal"])
         return false;
     NSString *identity = [NSString stringWithFormat:@"%@ %@", name, bundle];
     for (NSString *name in @[
@@ -186,8 +187,8 @@ static NSString *iconData(NSURL *url) {
     NSString *path = url.path;
     NSString *stamp = @"";
     if (path.length && stat(path.fileSystemRepresentation, &st) == 0) {
-        stamp = [NSString stringWithFormat:@"%ld.%ld", (long)st.st_mtimespec.tv_sec,
-                                           st.st_mtimespec.tv_nsec];
+        stamp = [NSString
+            stringWithFormat:@"%ld.%ld", (long)st.st_mtimespec.tv_sec, st.st_mtimespec.tv_nsec];
     }
     NSArray *key = @[ path ?: @"", stamp ];
     NSString *cached = [icons objectForKey:key];
@@ -315,13 +316,14 @@ static void openBundle(NSString *bid, void (^ready)(NSString *)) {
         ready(@"Application no longer installed");
         return;
     }
-    [NSWorkspace.sharedWorkspace openApplicationAtURL:url
-                                        configuration:[NSWorkspaceOpenConfiguration configuration]
-                                    completionHandler:^(NSRunningApplication *app, NSError *error) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            ready(app ? nil : (error.localizedDescription ?: @"Application could not open"));
-        });
-    }];
+    [NSWorkspace.sharedWorkspace
+        openApplicationAtURL:url
+               configuration:[NSWorkspaceOpenConfiguration configuration]
+           completionHandler:^(NSRunningApplication *app, NSError *error) {
+               dispatch_async(dispatch_get_main_queue(), ^{
+                   ready(app ? nil : (error.localizedDescription ?: @"Application could not open"));
+               });
+           }];
 }
 
 // ScreenCaptureKit completes on a background queue. Resolve and launch on the AppKit thread.
@@ -351,7 +353,7 @@ static NSString *windowRow(SCWindow *w) {
 
 static void runApplication(void (^start)(void)) {
     @autoreleasepool {
-        [NSApplication sharedApplication];
+        becomeApp();
         start();
         [NSApp run];
     }
@@ -367,12 +369,12 @@ static NSData *windowList(SCShareableContent *content) {
         SCRunningApplication *a = w.owningApplication;
         NSNumber *key = @(a.processID);
         if (!icons[key]) {
-            NSRunningApplication *app = [NSRunningApplication
-                runningApplicationWithProcessIdentifier:a.processID];
+            NSRunningApplication *app =
+                [NSRunningApplication runningApplicationWithProcessIdentifier:a.processID];
             icons[key] = iconData(app.bundleURL);
         }
-        row = [NSString stringWithFormat:@"%@\t%@\t%@", cleanTextField(a.bundleIdentifier ?: @""),
-                                         icons[key], row];
+        row = [NSString
+            stringWithFormat:@"%@\t%@\t%@", cleanTextField(a.bundleIdentifier ?: @""), icons[key], row];
         [rows appendData:[row dataUsingEncoding:NSUTF8StringEncoding]];
     }
     return rows;
@@ -461,8 +463,8 @@ void omaportalMirror(const char *bundle, int rate, bool allowed, bool front) {
 // A cached SCWindow is a snapshot. Recheck the one live WindowServer entry
 // before reusing its filter, including owner, visibility and geometry.
 static bool stillVisible(SCWindow *w) {
-    NSArray *rows = CFBridgingRelease(CGWindowListCopyWindowInfo(
-        kCGWindowListOptionIncludingWindow, w.windowID));
+    NSArray *rows =
+        CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionIncludingWindow, w.windowID));
     NSDictionary *row = rows.firstObject;
     NSDictionary *bounds = row[(__bridge id)kCGWindowBounds];
     CGRect rect;
@@ -520,10 +522,14 @@ static void request(NSString *kind, CGWindowID wid, int pid, Reply reply) {
 
 void omaportalRunQueries(void) {
     runApplication(^{
-        [NSTimer scheduledTimerWithTimeInterval:5 repeats:YES block:^(NSTimer *timer __unused) {
-            if (snapshot && NSProcessInfo.processInfo.systemUptime - snapshotTime >= 10)
-                clearSnapshot();
-        }];
+        [NSTimer
+            scheduledTimerWithTimeInterval:5
+                                   repeats:YES
+                                     block:^(NSTimer *timer __unused) {
+                                         if (snapshot &&
+                                             NSProcessInfo.processInfo.systemUptime - snapshotTime >= 10)
+                                             clearSnapshot();
+                                     }];
     });
 }
 

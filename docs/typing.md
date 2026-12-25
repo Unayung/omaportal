@@ -14,7 +14,7 @@ Keep the Mac on a plain layout such as ABC while you do this. An input method
 on the Mac also sees the keys that yours lets through.
 
 To compose with the Mac's own input method instead, turn off **Settings →
-Linux input method**. Then the Mac gets keys only, as if from a US keyboard.
+Input method**. Then the Mac gets keys only, as if from a US keyboard.
 
 ## Limits
 

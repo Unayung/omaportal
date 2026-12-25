@@ -12,7 +12,10 @@ use std::{
     env,
     io::{self, BufReader},
     net::Shutdown,
-    os::unix::net::{UnixListener, UnixStream},
+    os::unix::{
+        net::{UnixListener, UnixStream},
+        process::CommandExt,
+    },
     process,
     sync::{
         Mutex, OnceLock, TryLockError,
@@ -590,12 +593,9 @@ fn desktop(mode: &str, Size(w, h): Size, rate: i32, extras: &[&str], allowed: bo
 pub fn run() -> Result<()> {
     let args: Vec<String> = env::args().skip(1).collect();
     match args.as_slice() {
-        [] => {
-            unsafe { omaportalSetup() };
-            // A running process may still see the previous macOS privacy grant.
-            let _ = service::retire();
-            Ok(())
-        }
+        [command] if command == "--share" => share(),
+        // Somebody opened the app.
+        [] => other_half("omaportal-launcher", &[]).unwrap_or_else(share),
         [command] if command == "--queries" => service::run(),
         [command, w, h] if command == "--desktop" => {
             let Size(w, h) = dimensions(w, h, "Invalid desktop size")?;
@@ -615,9 +615,29 @@ pub fn run() -> Result<()> {
             Output::start(view)?;
             session(rest).inspect_err(|e| send(format!("ERROR {e}\n").as_bytes()))
         }
-        _ => bail!("Expected a PORTAL2 worker request"),
+        _ => other_half("omaportal-viewer", &args)
+            .unwrap_or_else(|| bail!("Expected a PORTAL2 worker request")),
     }
 }
+
+/// What others need to open windows of this Mac.
+fn share() -> Result<()> {
+    unsafe { omaportalSetup() };
+    // A running process may still see the previous macOS privacy grant.
+    let _ = service::retire();
+    Ok(())
+}
+
+/// Goes on as a program that opens windows of other computers. None if this
+/// is a build without them.
+fn other_half(name: &str, args: &[String]) -> Option<Result<()>> {
+    let program = env::current_exe().ok()?.with_file_name(name);
+    program.is_file().then(|| {
+        let error = process::Command::new(&program).args(args).exec();
+        Err(error).with_context(|| format!("Could not start {}", program.display()))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

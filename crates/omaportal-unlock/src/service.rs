@@ -1,7 +1,7 @@
 use crate::{auth, channel, password, probe, tunnel::Tunnel};
 use anyhow::{Context, Result, bail, ensure};
 use omaportal_session::connection::client;
-use omaportal_session::settings::{Machine, cache};
+use omaportal_session::settings::{Machine, cache, runtime};
 use serde::Deserialize;
 use std::env;
 use std::fs::{self, DirBuilder, File, OpenOptions};
@@ -345,10 +345,7 @@ fn send_click_to_socket(path: &Path, x: u16, y: u16, button_mask: u8) -> Result<
 }
 
 fn lock_path(machine: &Machine) -> PathBuf {
-    let base = env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .unwrap_or_else(cache);
+    let base = runtime().unwrap_or_else(cache);
     base.join("omaportal")
         .join(format!("unlock-{}.lock", machine.id))
 }

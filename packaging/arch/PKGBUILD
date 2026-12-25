@@ -3,7 +3,7 @@
 pkgname=omaportal-bin
 pkgver=@VERSION@
 pkgrel=1
-pkgdesc="Mac apps in windows of your Wayland desktop"
+pkgdesc="Apps of your other computers in windows of your Wayland desktop"
 arch=(@MACHINES@)
 url="@REPOSITORY@"
 license=(MPL-2.0 LGPL-2.1-or-later)

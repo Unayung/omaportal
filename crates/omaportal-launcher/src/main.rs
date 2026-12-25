@@ -2,13 +2,17 @@
 mod computers;
 mod field;
 mod palette;
-mod pins;
 mod preferences;
 mod remote;
 mod rows;
 mod ui;
 
-use omaportal_session::{connection, hyprland, look::Look, settings, trouble, versions};
+use omaportal_session::{
+    connection, hyprland,
+    look::Look,
+    pins::{Changes, Pins},
+    settings, trouble, versions,
+};
 
 use gpui::{prelude::*, *};
 use palette::{Palette, State};
@@ -92,6 +96,7 @@ fn run_palette(saved: Machines, args: LaunchArgs) -> bool {
             hyprland::float("omaportal-palette", ui::CLASS, floating);
             let bounds = Bounds::centered(None, size, cx);
             cx.on_window_closed(|cx| cx.quit()).detach();
+            ui::stay_out_of_the_dock();
             let window = cx
                 .open_window(
                     WindowOptions {
@@ -99,6 +104,7 @@ fn run_palette(saved: Machines, args: LaunchArgs) -> bool {
                         app_id: Some("omaportal-launcher".into()),
                         titlebar: None,
                         is_resizable: false,
+                        kind: ui::KIND,
                         window_background: ui::backdrop(&look),
                         ..Default::default()
                     },
@@ -110,7 +116,7 @@ fn run_palette(saved: Machines, args: LaunchArgs) -> bool {
                         })
                     },
                 )
-                .expect("GPUI could not open a Wayland window");
+                .expect("GPUI could not open a window");
             READY.store(true, Ordering::Release);
             drop(panic::take_hook());
             window
@@ -129,6 +135,26 @@ fn run_palette(saved: Machines, args: LaunchArgs) -> bool {
     true
 }
 
+const GPUI_NEEDS: &str = if cfg!(target_os = "macos") {
+    "It needs a Mac with Metal, and somebody who is logged in. OMAPORTAL_LAUNCHER=sdl does without it."
+} else {
+    "Check WAYLAND_DISPLAY and Vulkan or set OMAPORTAL_LAUNCHER=sdl."
+};
+
+/// Whether GPUI can open a window, too. It needs a display with a name. SDL also
+/// finds the default one of a session that only sets XDG_SESSION_TYPE.
+fn has_display() -> anyhow::Result<bool> {
+    if cfg!(target_os = "macos") {
+        return Ok(true);
+    }
+    let named = env::var_os("WAYLAND_DISPLAY").is_some_and(|s| !s.is_empty());
+    anyhow::ensure!(
+        named || env::var("XDG_SESSION_TYPE").as_deref() == Ok("wayland"),
+        "Run omaportal launcher in a Wayland session. {ADD_HELP}"
+    );
+    Ok(named)
+}
+
 fn main() -> anyhow::Result<()> {
     settings::move_in();
     let mut args = env::args().skip(1).peekable();
@@ -144,8 +170,7 @@ OMAPORTAL_LAUNCHER=auto|gpui|sdl selects this window or the simple SDL window pi
             anyhow::ensure!(rest.is_empty(), "Expected --pin-desktop [--machine HOST]");
             let saved = Machines::load()?;
             let m = saved.resolve(selector.as_deref())?;
-            pins::set_desktop(&settings::data(), m, saved.machines.len() > 1, true)?;
-            return Ok(());
+            return Pins::here().pin_desktop(m);
         }
         Some("--add-machine") => {
             let Some(host) = args.nth(1).filter(|_| args.next().is_none()) else {
@@ -163,29 +188,20 @@ OMAPORTAL_LAUNCHER=auto|gpui|sdl selects this window or the simple SDL window pi
     );
     let saved = Machines::load()?;
     let request = LaunchArgs::parse(&saved, args)?;
-    if let Err(error) = pins::sync(&settings::data(), &saved, None, None) {
+    if let Err(error) = Pins::here().sync(&saved, Changes::default()) {
         eprintln!("Cannot update pinned apps: {error}");
     }
-    // GPUI needs a named display. SDL also supports Wayland's default
-    // socket when the session only sets XDG_SESSION_TYPE.
-    let named = env::var_os("WAYLAND_DISPLAY").is_some_and(|s| !s.is_empty());
-    anyhow::ensure!(
-        named || env::var("XDG_SESSION_TYPE").as_deref() == Ok("wayland"),
-        "Run omaportal launcher in a Wayland session. {ADD_HELP}"
-    );
+    let named = has_display()?;
     let fallback = request.sdl_args(&saved);
     if backend != "sdl" && named && run_palette(saved, request) {
         return Ok(());
     }
-    anyhow::ensure!(
-        backend != "gpui",
-        "GPUI could not start. Check WAYLAND_DISPLAY and Vulkan or set OMAPORTAL_LAUNCHER=sdl."
-    );
+    anyhow::ensure!(backend != "gpui", "GPUI could not start. {GPUI_NEEDS}");
     let args = fallback?;
     if backend != "sdl" {
         eprintln!("GPUI unavailable. Switching to SDL.");
     }
-    let mut viewer = Command::new(env::current_exe()?.with_file_name("omaportal"));
+    let mut viewer = Command::new(settings::program("omaportal"));
     if !named {
         viewer.env_remove("WAYLAND_DISPLAY");
     }

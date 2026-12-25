@@ -1,7 +1,8 @@
-use crate::settings::{Machine, data};
+use crate::settings::Machine;
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use std::{fs, io::BufRead, path::Path};
+use omaportal_session::pins::{DESKTOP, Pins};
+use std::io::BufRead;
 
 #[derive(Debug)]
 pub(super) struct Window {
@@ -21,10 +22,7 @@ impl Window {
         }
     }
     pub fn identity(&self, m: &Machine) -> Result<String> {
-        self.install(&data(), m)
-    }
-    fn install(&self, root: &Path, m: &Machine) -> Result<String> {
-        m.mirror_identity(root, &self.bundle, &self.app, &self.icon)
+        Pins::here().introduce(m, &self.bundle, &self.app, &self.icon)
     }
     fn parse(line: &str) -> Result<Self> {
         let fields: Vec<_> = line.splitn(7, '\t').collect();
@@ -55,8 +53,8 @@ pub(super) fn resolve(
     bundle: &str,
     reader: &mut impl BufRead,
 ) -> Result<Option<Window>> {
-    let line = super::stream::read_line_bounded(reader, 16384, "Could not resolve Mac app")
-        .context("Could not resolve Mac app")?;
+    let line = super::stream::read_line_bounded(reader, 16384, "Could not resolve the app")
+        .context("Could not resolve the app")?;
     if line == "CHOOSE" {
         return Ok(None);
     }
@@ -74,26 +72,10 @@ pub(super) fn resolve(
 }
 
 pub(super) fn saved_icon(m: &Machine, bundle: &str) -> Vec<u8> {
-    if bundle.is_empty() {
-        return vec![];
+    match bundle {
+        DESKTOP => vec![],
+        bundle => Pins::here().icon(m, bundle),
     }
-    let root = data();
-    let icon = root.join(m.icon(bundle));
-    fs::read(if icon.is_file() {
-        icon
-    } else {
-        root.join(m.mirror_icon(bundle))
-    })
-    .unwrap_or_default()
-}
-
-/// The name in a launcher entry, without the Mac in parentheses.
-pub(super) fn pinned_name(m: &Machine, id: &str) -> Option<String> {
-    let entry = data().join("applications").join(format!("{id}.desktop"));
-    let entry = fs::read_to_string(entry).ok()?;
-    let name = entry.lines().find_map(|line| line.strip_prefix("Name="))?;
-    let suffix = format!(" ({})", m.host);
-    Some(name.strip_suffix(&suffix).unwrap_or(name).to_owned())
 }
 
 pub(super) fn windows(m: &Machine) -> Result<Vec<Window>> {
@@ -105,30 +87,6 @@ pub(super) fn windows(m: &Machine) -> Result<Vec<Window>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn app_identity() -> Result<()> {
-        let m = Machine {
-            id: "1234567890abcdef".into(),
-            host: "studio".into(),
-            ..Default::default()
-        };
-        let dir = tempfile::tempdir()?;
-        let mut window = Window::parse("org.example.App\tiVBORw0KGgo=\t55\t12\tExample\tHome")?;
-        assert_eq!(
-            window.install(dir.path(), &m)?,
-            "omaportal-mirror-1234567890abcdef-org.example.App"
-        );
-        let apps = dir.path().join("applications");
-        let file = apps.join("omaportal-mirror-1234567890abcdef-org.example.App.desktop");
-        let validate = |file| {
-            let mut tool = std::process::Command::new("desktop-file-validate");
-            tool.arg(file).status().is_ok_and(|status| status.success())
-        };
-        assert!(cfg!(target_os = "macos") || validate(file));
-        window.bundle = "../other".into();
-        assert!(window.install(dir.path(), &m).is_err());
-        Ok(())
-    }
     #[test]
     fn listing() {
         let w = Window::parse("55\t12\tFinder\tHome").unwrap();

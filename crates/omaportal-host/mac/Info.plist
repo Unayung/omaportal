@@ -1,9 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>io.github.unayung.omaportal</string>
-<key>CFBundleName</key><string>omaportal</string>
+<key>CFBundleName</key><string>Omaportal</string>
+<key>CFBundleDisplayName</key><string>Omaportal</string>
+<key>CFBundleIconFile</key><string>Omaportal</string>
 <key>CFBundleExecutable</key><string>omaportal</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>1</string>
+<key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
 <key>LSUIElement</key><true/>
+<key>NSHighResolutionCapable</key><true/>
+<key>NSLocalNetworkUsageDescription</key><string>Omaportal connects to your other computers to open their windows here.</string>
 </dict></plist>

@@ -1,29 +1,15 @@
 mod clock;
 mod helper;
-#[cfg(target_os = "linux")]
 mod manager;
 mod viewer;
 
 use omaportal_proto::{protocol, quic};
 use omaportal_session::{connection, settings, trouble, versions};
 
-/// Where another program of this installation is.
-pub(crate) fn sibling(name: &str) -> std::path::PathBuf {
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
-    {
-        let candidate = dir.join(name);
-        if candidate.exists() {
-            return candidate;
-        }
-    }
-    settings::home().join(".local/lib/omaportal").join(name)
-}
-
 fn exec_sibling(name: &str, args: &[std::ffi::OsString]) -> anyhow::Result<()> {
     use anyhow::Context;
     use std::os::unix::process::CommandExt;
-    let path = sibling(name);
+    let path = settings::program(name);
     let err = std::process::Command::new(&path).args(args).exec();
     Err(err).with_context(|| format!("Could not start {}", path.display()))
 }
@@ -50,10 +36,9 @@ fn report_viewer_error(err: &anyhow::Error) {
 
 fn main() -> anyhow::Result<()> {
     settings::move_in();
-    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    let args = viewer::arguments();
     match args.first().and_then(|a| a.to_str()) {
         Some("doctor") => return exec_sibling("doctor", &args[1..]),
-        #[cfg(target_os = "linux")]
         Some("manager") => return manager::run(),
         Some(viewer::PROMPT) => viewer::ask_password(&args[1..]),
         Some("unlock") => return exec_sibling("omaportal-unlock", &args[1..]),
@@ -75,7 +60,7 @@ fn main() -> anyhow::Result<()> {
     if let Some(done) = viewer::chore(&args) {
         return done;
     }
-    if let Err(err) = viewer::run() {
+    if let Err(err) = viewer::run(args) {
         report_viewer_error(&err);
         std::process::exit(1);
     }

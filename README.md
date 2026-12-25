@@ -1,16 +1,22 @@
 # Omaportal
 
-Open the apps of your Mac on your Omarchy desktop. Each window runs on the Mac
-and appears alongside your Wayland windows, with its own icon, audio and
-input. You can also pick a specific window or stream the whole desktop.
+Open the apps of your other computers on this one. Each window runs over there
+and appears alongside your own, with its icon, audio and input. You can also
+pick a specific window or stream the whole desktop.
 
-Omaportal wears the theme of [Omarchy](https://omarchy.org), and works on other
+| | Opens windows of others | Lets others open its windows |
+| --- | --- | --- |
+| Omarchy and other Linux desktops with Wayland | Yes | Not yet |
+| macOS | [Yes](docs/install.md#use-other-computers-from-a-mac) | Yes |
+| Windows | Not yet | Not yet |
+
+On Linux, Omaportal wears the theme of [Omarchy](https://omarchy.org), and works on other
 Wayland desktops, too. It isn't an official part of Omarchy. It began as
 [Frostlight](https://github.com/bgub/frostlight) by bgub, which most of it still
 comes from. [Coming from Frostlight?](docs/install.md#coming-from-frostlight)
 
-**Source alpha.** Start with a Mac you control, awake and signed in, and a
-Linux desktop that can reach it over SSH. Both computers share the Mac's
+**Source alpha.** Start with a Mac you control, awake and signed in, and
+another computer that can reach it over SSH. Both computers share the Mac's
 real session. Someone at the Mac can see your work, change focus or move the
 pointer. Copy and paste can replace either clipboard.
 
@@ -19,8 +25,9 @@ pointer. Copy and paste can replace either clipboard.
 
 ## Install
 
-Two commands on Linux do it. The second one also installs the Mac's half and
-says what is left for you to do. Nothing has to be compiled.
+Two commands on Linux do it. The second one also installs Omaportal on the Mac
+and says what is left for you to do. Nothing has to be compiled. To open windows
+of one Mac on another, [see here](docs/install.md#use-other-computers-from-a-mac).
 
 ### 1. Let Linux reach the Mac
 

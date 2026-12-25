@@ -20,6 +20,14 @@ use std::{
 };
 
 pub const MAX: usize = 32 * 1024 * 1024;
+/// How long the name of a socket can be, with the zero at its end.
+pub const ROOM: usize =
+    size_of::<libc::sockaddr_un>() - std::mem::offset_of!(libc::sockaddr_un, sun_path);
+
+/// For a program that nobody needs without the one that starts it.
+pub use crate::system::end_with_us;
+/// Whether the manager starts when the user logs in, and how to change that.
+pub use crate::system::{start_at_login, starts_at_login};
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -173,6 +181,15 @@ fn prepare(machine: &Machine, op: &str) -> Option<(UnixStream, Request)> {
     Some((socket, Request::for_machine(machine, op)))
 }
 
+/// Limits how long each read can take. macOS refuses that once the other end has
+/// hung up. By then nothing has to wait, and what has arrived can still be read.
+pub fn limit_reads(socket: &UnixStream, patience: Option<Duration>) -> io::Result<()> {
+    match socket.set_read_timeout(patience) {
+        Err(e) if e.raw_os_error() == Some(libc::EINVAL) => Ok(()),
+        done => done,
+    }
+}
+
 pub fn exchange(
     mut socket: UnixStream,
     request: &Request,
@@ -184,7 +201,10 @@ pub fn exchange(
     let deadline = Instant::now() + timeout;
     let mut read = |mut buf: &mut [u8]| -> Result<()> {
         while !buf.is_empty() {
-            socket.set_read_timeout(Some(deadline.saturating_duration_since(Instant::now())))?;
+            limit_reads(
+                &socket,
+                Some(deadline.saturating_duration_since(Instant::now())),
+            )?;
             let n = socket.read(buf)?;
             ensure!(n > 0, "Manager disconnected");
             buf = &mut buf[n..];
@@ -233,6 +253,32 @@ pub fn lost(m: &Machine) {
     {
         let _ = socket.write(&line);
     }
+}
+
+#[test]
+fn a_reply_counts_even_if_the_manager_hangs_up() -> Result<()> {
+    let (ours, mut theirs) = UnixStream::pair()?;
+    theirs.write_all(b"+\0\0\0\x04done")?;
+    let request = Request::for_machine(&Machine::default(), "status");
+    let (sent, line) = (theirs.try_clone()?, request.line()?);
+    let manager = std::thread::spawn(move || {
+        let mut heard = vec![0; line.len()];
+        (&sent).read_exact(&mut heard).map(|_| heard == line)
+    });
+    drop(theirs);
+    let patience = Duration::from_secs(5);
+    assert_eq!(
+        exchange(ours, &request, patience)?.as_deref(),
+        Some(&b"done"[..])
+    );
+    assert!(manager.join().unwrap()?);
+
+    let (ours, theirs) = UnixStream::pair()?;
+    drop(theirs);
+    limit_reads(&ours, Some(patience))?;
+    assert_eq!((&ours).read(&mut [0])?, 0);
+    assert!(limit_reads(&ours, Some(Duration::ZERO)).is_err());
+    Ok(())
 }
 
 #[test]

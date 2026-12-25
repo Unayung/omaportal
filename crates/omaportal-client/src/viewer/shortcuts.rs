@@ -111,7 +111,7 @@ impl Shortcuts {
         for (text, owner) in &settings.shortcut_owners {
             match chord(text) {
                 Some((_, held)) if *owner == ShortcutOwner::Mac && held & !SHIFT == 0 => {
-                    eprintln!("{text:?} can't be given to the Mac without Super, Ctrl or Alt");
+                    eprintln!("{text:?} can't be given to the app without Super, Ctrl or Alt");
                 }
                 Some(chord) => {
                     owners.insert(chord, *owner);

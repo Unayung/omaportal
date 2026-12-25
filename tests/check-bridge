@@ -13,7 +13,7 @@ BRIDGES = [
      [CRATES / "omaportal-host/src/host.rs", *sorted((CRATES / "omaportal-host/src/host").rglob("*.rs"))],
      lambda name: name not in {"geteuid", "getpeereid", "send"}),
     (CRATES / "omaportal-client/native/mac/Viewer.h",
-     sorted((CRATES / "omaportal-client/src/viewer/mac").rglob("*.rs")),
+     [*sorted((CRATES / "omaportal-client/src/viewer/mac").rglob("*.rs")), CRATES / "omaportal-client/src/manager/mac.rs"],
      lambda name: name.startswith("omaportal_")),
 ]
 TYPES = {

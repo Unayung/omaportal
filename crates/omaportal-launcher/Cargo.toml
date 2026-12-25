@@ -14,10 +14,18 @@ anyhow = "1"
 async-channel = "2"
 base64 = "0.22"
 omaportal-session = { path = "../omaportal-session" }
-gpui = { version = "=0.2.2", default-features = false, features = ["wayland"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 unicode-segmentation = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui = { version = "=0.2.2", default-features = false, features = ["wayland"] }
+
+# Its other way to compile shaders needs all of Xcode.
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui = { version = "=0.2.2", default-features = false, features = ["font-kit", "runtime_shaders"] }
+# What GPUI itself uses.
+cocoa = "=0.26.0"
 
 [dev-dependencies]
 tempfile = "3"

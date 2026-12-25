@@ -199,7 +199,7 @@ pub fn publish(packet: Vec<u8>, selection: Option<(&Selection, u64)>) -> Result<
 }
 pub fn notify(error: &str) {
     // Tests don't bother whoever runs them.
-    if cfg!(test) || !trouble::tell("omaportal transfer", error) {
+    if cfg!(test) || !trouble::tell("Omaportal", error) {
         eprintln!("Omaportal transfer failed: {error}");
     }
 }

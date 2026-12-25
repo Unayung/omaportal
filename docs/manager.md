@@ -1,9 +1,10 @@
-# Linux connection manager
+# Connection manager
 
-Open Omaportal and pick a saved Mac. The launcher and viewer use a running
+Open Omaportal and pick a saved computer. The launcher and viewer use a running
 manager when available. On systems with systemd user services, the installed
-clients can start `omaportal-manager.service` on demand. Each Mac connects
-on first use. Closing the launcher leaves managed connections ready.
+clients can start `omaportal-manager.service` on demand. On macOS they start the
+manager themselves. Each computer connects on first use. Closing the launcher
+leaves managed connections ready.
 
 **Without systemd**, ordinary launches and queries can use direct SSH.
 To share connections, run `omaportal manager serve` in the foreground in
@@ -12,6 +13,9 @@ An update doesn't touch a manager that you started yourself. Stop it and start
 the new one.
 The manager tries to start the optional [tray](tray.md) when a graphical
 display is available. Connections work without a tray, panel or session bus.
+
+On a Mac, the command is
+`~/Applications/Omaportal.app/Contents/MacOS/omaportal`.
 
 ```sh
 omaportal manager status --json
@@ -49,6 +53,9 @@ from the next login, and `autostart off` undoes that. It enables the installed
 systemd user service, so it needs a desktop that starts
 `graphical-session.target`. A manager that starts this way connects the default
 Mac right away. Others still connect on first use.
+
+On macOS, it is an entry in `~/Library/LaunchAgents`, which System Settings
+lists under Login Items.
 
 ## Console state
 

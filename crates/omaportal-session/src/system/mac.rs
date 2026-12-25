@@ -1,16 +1,48 @@
 //! What is different on macOS.
-use crate::settings::{command as omaportal, home};
-use anyhow::{Result, bail};
+use crate::{
+    pins::{enclosing, marked},
+    settings::{atomic_write, home},
+};
+use anyhow::{Context, Result, bail, ensure};
 use std::{
     env, fs, io,
     io::Write,
     os::{
         fd::{AsRawFd, FromRawFd, OwnedFd},
-        unix::{ffi::OsStringExt, fs::PermissionsExt, net::UnixStream},
+        unix::{ffi::OsStringExt, fs::PermissionsExt, net::UnixStream, process::CommandExt},
     },
     path::PathBuf,
     process::{Command, Stdio},
+    thread,
+    time::{Duration, Instant},
 };
+
+/// Omaportal.app: the one with this program, unless this is a build that runs
+/// where it was made, or in one of the small apps of pins.
+fn app() -> PathBuf {
+    let own = env::current_exe().ok().and_then(|exe| enclosing(&exe));
+    let places = [home().join("Applications"), "/Applications".into()];
+    let mut places = places
+        .map(|folder| folder.join("Omaportal.app"))
+        .into_iter();
+    own.into_iter()
+        .chain(places.clone())
+        .find(|app| app.join(PROGRAMS).join("omaportal").is_file())
+        .unwrap_or_else(|| places.next().unwrap())
+}
+const PROGRAMS: &str = "Contents/MacOS";
+pub fn programs() -> PathBuf {
+    app().join(PROGRAMS)
+}
+pub fn command() -> PathBuf {
+    programs().join("omaportal")
+}
+pub fn sharing() -> Option<Command> {
+    // As the app itself. It is the one that needs the permissions.
+    let mut open = Command::new("/usr/bin/open");
+    open.arg("-n").arg(app()).args(["--args", "--share"]);
+    Some(open)
+}
 
 pub fn config_home() -> PathBuf {
     home().join("Library/Application Support")
@@ -66,9 +98,87 @@ pub fn socket() -> io::Result<OwnedFd> {
     }
 }
 
-pub fn start_manager<T>(_: impl Fn() -> Result<T>) -> Result<T> {
-    bail!("There is no manager on macOS yet")
+/// The manager and its arguments. It belongs to the app itself, even if one of the
+/// small ones needs it first, so that macOS asks for permissions once.
+fn manager() -> [PathBuf; 3] {
+    [
+        programs().join("omaportal-viewer"),
+        "manager".into(),
+        "serve".into(),
+    ]
 }
+
+pub fn start_manager<T>(reach: impl Fn() -> Result<T>) -> Result<T> {
+    let [program, args @ ..] = manager();
+    ensure!(
+        program.is_file(),
+        "Omaportal isn’t in your Applications folder"
+    );
+    let mut manager = Command::new(program);
+    manager
+        .args(args)
+        .current_dir("/")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    // SAFETY: It may be called after fork. The manager outlives this program, and
+    // a terminal that it was started from.
+    unsafe {
+        manager.pre_exec(|| match libc::setsid() {
+            -1 => Err(io::Error::last_os_error()),
+            _ => Ok(()),
+        })
+    };
+    manager.spawn()?;
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_millis(500) {
+        if let Ok(reached) = reach() {
+            return Ok(reached);
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    bail!("Manager startup timed out")
+}
+
+/// What launchd reads when the user logs in.
+fn agent() -> PathBuf {
+    home().join("Library/LaunchAgents/io.github.unayung.omaportal.plist")
+}
+pub fn starts_at_login() -> bool {
+    agent().is_file()
+}
+pub fn start_at_login(on: bool) -> Result<()> {
+    if !on {
+        return match fs::remove_file(agent()) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
+        };
+    }
+    atomic_write(agent(), at_login(manager())?.as_bytes())
+}
+fn at_login(command: [PathBuf; 3]) -> Result<String> {
+    let words = command.map(|word| {
+        let word = word.to_str().map(marked);
+        word.map(|word| format!("<string>{word}</string>"))
+    });
+    let words: Option<String> = words.into_iter().collect();
+    Ok(format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>io.github.unayung.omaportal</string>
+<key>AssociatedBundleIdentifiers</key><string>io.github.unayung.omaportal</string>
+<key>ProgramArguments</key><array>{}</array>
+<key>ProcessType</key><string>Interactive</string>
+<key>RunAtLoad</key><true/>
+</dict></plist>
+"#,
+        words.context("Unsupported folder name")?
+    ))
+}
+
+/// They all listen to their standard input, which ends when this program does.
+pub fn end_with_us(_: &mut Command) {}
 
 /// Every Mac has one.
 pub fn terminal() -> bool {
@@ -84,7 +194,7 @@ fn script(command: &[String]) -> String {
         .iter()
         .enumerate()
         .map(|(i, word)| match word.as_str() {
-            "omaportal" if i == 0 => quoted(&omaportal().to_string_lossy()),
+            "omaportal" if i == 0 => quoted(&crate::settings::command().to_string_lossy()),
             word => quoted(word),
         });
     let words = words.collect::<Vec<_>>().join(" ");
@@ -218,7 +328,7 @@ fn ask(title: &str, body: &str, button: &str) -> Option<bool> {
 pub fn offer(title: &str, body: &str, button: &str, command: &[String]) -> bool {
     let [title, body, button] = [title, body, button].map(str::to_owned);
     let command = command.to_vec();
-    std::thread::spawn(move || {
+    thread::spawn(move || {
         if ask(&title, &body, &button) == Some(true) {
             in_terminal(&command);
         }
@@ -250,6 +360,25 @@ mod tests {
         assert_eq!(peer(&a)?, unsafe { libc::geteuid() });
         let flags = unsafe { libc::fcntl(socket()?.as_raw_fd(), libc::F_GETFL) };
         assert!(flags & libc::O_NONBLOCK != 0);
+        Ok(())
+    }
+
+    #[test]
+    fn launchd_understands_how_to_start_the_manager() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let file = folder.path().join("agent.plist");
+        fs::write(
+            &file,
+            at_login(["/A & <B>/omaportal", "manager", "serve"].map(PathBuf::from))?,
+        )?;
+        let mut tool = Command::new("/usr/bin/plutil");
+        tool.args(["-extract", "ProgramArguments", "json", "-o", "-"])
+            .arg(&file);
+        let said = String::from_utf8(tool.output()?.stdout)?;
+        assert_eq!(
+            said.trim_end(),
+            r#"["\/A & <B>\/omaportal","manager","serve"]"#
+        );
         Ok(())
     }
 

@@ -73,7 +73,7 @@ impl Trouble {
         let kind = match code {
             Some(126 | 127) => Missing,
             Some(0) => return None,
-            Some(code) if code != 255 => return Some(Self::mac(host, "failed", last?)),
+            Some(code) if code != 255 => return Some(Self::told(host, "failed", last?)),
             _ if has("HOST IDENTIFICATION HAS CHANGED") => Changed,
             _ if has("Host key verification failed") || has("host key is known for") => Unverified,
             // Without a network, no name resolves either.
@@ -94,8 +94,8 @@ impl Trouble {
         Some(Self::new(kind, host, detail.unwrap_or_default()))
     }
 
-    /// What the Mac answered. Older hosts only have the code "failed".
-    pub fn mac(host: &str, code: &str, detail: &str) -> Self {
+    /// What the other computer answered. Older hosts only have the code "failed".
+    pub fn told(host: &str, code: &str, detail: &str) -> Self {
         let detail = detail.trim().trim_start_matches("Error: ");
         let starts = |texts: &[&str]| texts.iter().any(|text| detail.starts_with(text));
         let kind = match code {
@@ -154,21 +154,21 @@ impl Trouble {
         match self.kind {
             Client => "Install OpenSSH: openssh-client, openssh-clients or openssh.".into(),
             Offline => format!("Connect to a network to reach {}.", self.name()),
-            Unknown => "Is the Mac on, and in the same network?".into(),
+            Unknown => "Is it on, and in the same network?".into(),
             Silent => "It may be asleep, off or in another network.".into(),
-            Refused => "Turn on Remote Login on the Mac: System Settings, General, Sharing.".into(),
-            Rejected => "Copy the key to the Mac once, with your Mac password.".into(),
+            Refused => "Turn on SSH there. On a Mac, that is Remote Login in System Settings, General, Sharing.".into(),
+            Rejected => "Copy the key there once, with your password for that computer.".into(),
             Unverified => "Compare its fingerprint once before you connect.".into(),
             Changed => {
-                "Expected after reinstalling macOS. Otherwise, another computer may pose as your Mac."
+                "Expected after reinstalling its system. Otherwise, another computer may pose as yours."
                     .into()
             }
             Missing => "It can be installed from here.".into(),
             Mismatch => "Update both computers to the same version.".into(),
-            Capture => "Allow Screen Recording for Omaportal on the Mac.".into(),
-            Locked => "Unlock the Mac to continue.".into(),
-            Asleep => "Wake the Mac to continue.".into(),
-            Closed => "It was closed on the Mac.".into(),
+            Capture => format!("Allow Screen Recording for Omaportal on {}.", self.name()),
+            Locked => format!("Unlock {} to continue.", self.name()),
+            Asleep => format!("Wake {} to continue.", self.name()),
+            Closed => format!("It was closed on {}.", self.name()),
             Dropped => String::new(),
             Settings | Unlock | Other | Failed => self.detail.clone(),
         }
@@ -177,7 +177,7 @@ impl Trouble {
     /// What helps when run in a terminal, and what a button calls it.
     pub fn remedy(&self) -> Option<(&'static str, Vec<String>)> {
         let (label, program): (_, &[&str]) = match self.kind {
-            // It also opens the window for the permissions on the Mac.
+            // It also opens the window for the permissions over there.
             Unverified | Rejected | Capture => ("Set up…", &["omaportal", "setup"]),
             Missing => ("Install…", &["omaportal", "setup"]),
             Mismatch => ("Update…", &["omaportal", "update", "--machine"]),
@@ -221,7 +221,7 @@ impl std::error::Error for Trouble {}
 /// The exit code of an unlock command if the Mac's Screen Sharing is off.
 pub const SHARING_OFF: u8 = 3;
 
-/// The Mac's name as people say it.
+/// The computer's name as people say it.
 pub fn name(host: &str) -> &str {
     host.rsplit('@').next().unwrap_or(host)
 }
@@ -341,7 +341,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_what_the_mac_says() {
+    fn reads_what_the_other_computer_says() {
         for (code, detail, kind) in [
             ("locked", "macOS could not start display capture.", Locked),
             (
@@ -361,7 +361,7 @@ mod tests {
             // Only the code may lead to a sign-in.
             ("failed", "locked", Other),
         ] {
-            assert_eq!(Trouble::mac("m5", code, detail).kind, kind, "{detail}");
+            assert_eq!(Trouble::told("m5", code, detail).kind, kind, "{detail}");
         }
     }
 
@@ -370,7 +370,7 @@ mod tests {
         let trouble = |kind| Trouble::new(kind, "me@m5", "Error: detail");
         assert_eq!(
             trouble(Rejected).to_string(),
-            "m5 doesn’t accept this computer’s key. Copy the key to the Mac once, with your Mac password. Run: omaportal setup me@m5"
+            "m5 doesn’t accept this computer’s key. Copy the key there once, with your password for that computer. Run: omaportal setup me@m5"
         );
         assert_eq!(trouble(Other).to_string(), "m5 reports a problem. detail");
         // Never repeat a launch or a refused request without being asked.

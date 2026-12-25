@@ -1,17 +1,41 @@
 //! What is different on Linux.
-use crate::settings::{home, installation};
-use anyhow::{Result, bail, ensure};
+use crate::settings::home;
+use anyhow::{Context, Result, bail, ensure};
 use std::{
     env, io,
     os::{
         fd::{AsRawFd, FromRawFd, OwnedFd},
-        unix::net::UnixStream,
+        unix::{net::UnixStream, process::CommandExt},
     },
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     thread,
     time::{Duration, Instant},
 };
+
+/// The prefix of the installation that this program belongs to: ~/.local, or
+/// /usr for a package. None for a build that runs where it was made.
+fn installation() -> Option<PathBuf> {
+    prefix(&env::current_exe().ok()?)
+}
+fn prefix(exe: &Path) -> Option<PathBuf> {
+    let programs = exe.parent()?;
+    let prefix = programs.parent()?.parent()?;
+    programs
+        .ends_with("lib/omaportal")
+        .then(|| prefix.to_owned())
+}
+pub fn command() -> PathBuf {
+    installation()
+        .unwrap_or_else(|| home().join(".local"))
+        .join("bin/omaportal")
+}
+pub fn programs() -> PathBuf {
+    home().join(".local/lib/omaportal")
+}
+pub fn sharing() -> Option<Command> {
+    None
+}
 
 fn xdg_home(variable: &str, fallback: &str) -> PathBuf {
     env::var_os(variable)
@@ -66,11 +90,46 @@ pub fn socket() -> io::Result<OwnedFd> {
 }
 
 /// Asks for the manager, and tries to reach it until it is there.
+const SERVICE: &str = "omaportal-manager.service";
+
+pub fn starts_at_login() -> bool {
+    // Where systemd keeps what `systemctl enable` decided.
+    config_home()
+        .join("systemd/user/graphical-session.target.wants")
+        .join(SERVICE)
+        .symlink_metadata()
+        .is_ok()
+}
+pub fn start_at_login(on: bool) -> Result<()> {
+    let verb = if on { "enable" } else { "disable" };
+    let done = Command::new("systemctl")
+        .args(["--user", "--quiet", verb, SERVICE])
+        .status()
+        .context("Starting at login needs systemd")?;
+    ensure!(done.success(), "Could not {verb} {SERVICE}");
+    Ok(())
+}
+
+pub fn end_with_us(command: &mut Command) {
+    let parent = std::process::id();
+    // SAFETY: only async-signal-safe syscalls after fork.
+    unsafe {
+        command.pre_exec(move || {
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0
+                || libc::getppid() != parent as i32
+            {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+}
+
 pub fn start_manager<T>(reach: impl Fn() -> Result<T>) -> Result<T> {
     ensure!(installation().is_some(), "Manager is not installed");
     let start = Instant::now();
     let mut ctl = Command::new("systemctl")
-        .args(["--user", "start", "--no-block", "omaportal-manager.service"])
+        .args(["--user", "start", "--no-block", SERVICE])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -141,4 +200,30 @@ pub fn in_terminal(command: &[String]) -> bool {
 pub fn offer(title: &str, body: &str, button: &str, command: &[String]) -> bool {
     let args = ["-c", OFFER, "bash", RUN, title, body, button];
     detached("bash", &args, command)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn programs_know_their_installation() {
+        for (exe, expected) in [
+            (
+                "/data/sam/.local/lib/omaportal/omaportal",
+                Some("/data/sam/.local"),
+            ),
+            ("/usr/lib/omaportal/omaportal-launcher", Some("/usr")),
+            // Replaced by an update while it runs.
+            ("/usr/lib/omaportal/omaportal (deleted)", Some("/usr")),
+            ("/src/omaportal/target/release/omaportal", None),
+            ("/omaportal", None),
+        ] {
+            assert_eq!(
+                prefix(Path::new(exe)).as_deref(),
+                expected.map(Path::new),
+                "{exe}"
+            );
+        }
+    }
 }
