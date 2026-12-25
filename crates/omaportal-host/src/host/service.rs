@@ -1,11 +1,13 @@
 // Only bounded, one-reply requests go through this process. A live stream
 // owns its input state, encoder and (possibly) virtual display until EOF.
-use super::{omaportalStatus, testInput, window_ids};
-use crate::protocol::{ABILITIES, line};
+use super::{
+    system::{self, ABILITIES},
+    window_ids,
+};
+use crate::protocol::line;
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     env,
-    ffi::{CString, c_char},
     fs::{self, File, TryLockError},
     io::{self, BufRead, BufReader, Read, Write},
     os::unix::{
@@ -21,23 +23,21 @@ use std::{
 };
 
 const START: Duration = Duration::from_secs(8);
-const MAX_REPLY: usize = 32 * 1024 * 1024;
+pub(super) const MAX_REPLY: usize = 32 * 1024 * 1024;
 const IDLE: u64 = 15 * 60;
 const BUSY: u64 = 10;
 static DEADLINE: AtomicU64 = AtomicU64::new(IDLE);
-
-unsafe extern "C" {
-    fn geteuid() -> u32;
-    fn getpeereid(fd: i32, uid: *mut u32, gid: *mut u32) -> i32;
-    fn omaportalRunQueries();
-    fn omaportalQuery(kind: *const c_char, wid: u32, pid: i32, out: *mut std::ffi::c_void);
-}
 
 pub(super) fn handles(args: &[String]) -> bool {
     matches!(
         args.first().map(String::as_str),
         Some("status" | "test" | "catalog" | "targets" | "preview")
     )
+}
+
+pub(super) fn user() -> u32 {
+    // SAFETY: It always succeeds.
+    unsafe { libc::geteuid() }
 }
 
 pub(super) fn private_dir(path: &Path) -> Result<()> {
@@ -48,15 +48,15 @@ pub(super) fn private_dir(path: &Path) -> Result<()> {
     }
     let m = path.symlink_metadata()?;
     ensure!(
-        m.is_dir() && m.uid() == unsafe { geteuid() } && m.mode() & 0o077 == 0,
+        m.is_dir() && m.uid() == user() && m.mode() & 0o077 == 0,
         "omaportal IPC directory is not private"
     );
     Ok(())
 }
 
-// SSH and LaunchServices don't always share TMPDIR.
+/// Everyone who is logged in as this user gets the same one.
 pub(super) fn folder() -> Result<PathBuf> {
-    let root = PathBuf::from(format!("/tmp/omaportal-{}", unsafe { geteuid() }));
+    let root = system::folder();
     private_dir(&root)?;
     Ok(root)
 }
@@ -75,13 +75,35 @@ fn endpoint(exe: &Path) -> Result<PathBuf> {
 }
 
 pub(super) fn check_peer(socket: &UnixStream) -> Result<()> {
-    let (mut uid, mut gid) = (0, 0);
-    let rc = unsafe { getpeereid(socket.as_raw_fd(), &mut uid, &mut gid) };
-    ensure!(
-        rc == 0 && uid == unsafe { geteuid() },
-        "Wrong omaportal socket owner"
-    );
+    ensure!(peer(socket)? == user(), "Wrong omaportal socket owner");
     Ok(())
+}
+
+/// The user at the other end.
+#[cfg(target_os = "macos")]
+fn peer(socket: &UnixStream) -> io::Result<u32> {
+    let (mut uid, mut gid) = (0, 0);
+    // SAFETY: The socket is open, and both numbers outlive the call.
+    match unsafe { libc::getpeereid(socket.as_raw_fd(), &mut uid, &mut gid) } {
+        0 => Ok(uid),
+        _ => Err(io::Error::last_os_error()),
+    }
+}
+#[cfg(target_os = "linux")]
+fn peer(socket: &UnixStream) -> io::Result<u32> {
+    let mut peer = libc::ucred {
+        pid: 0,
+        uid: 0,
+        gid: 0,
+    };
+    let mut size = size_of_val(&peer) as libc::socklen_t;
+    let into = std::ptr::from_mut(&mut peer).cast();
+    let (level, name) = (libc::SOL_SOCKET, libc::SO_PEERCRED);
+    // SAFETY: The socket is open, and the size is that of the place for the answer.
+    match unsafe { libc::getsockopt(socket.as_raw_fd(), level, name, into, &mut size) } {
+        0 => Ok(peer.uid),
+        _ => Err(io::Error::last_os_error()),
+    }
 }
 
 fn try_lock(path: &Path) -> io::Result<Option<File>> {
@@ -137,7 +159,7 @@ fn connect(path: &Path) -> Result<UnixStream> {
             }
             // A retiring host may have been replaced during the retry.
             ensure!(endpoint(&env::current_exe()?)? == path, "omaportal updated");
-            super::launch(&["--queries"])?;
+            system::launch(&["--queries"])?;
             launching = Some(lock);
         }
         thread::sleep(Duration::from_millis(25));
@@ -243,44 +265,25 @@ fn resident_loop(
     }
 }
 
-// Called synchronously on the query worker, never from a late capture callback.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn omaportalQueryReply(out: *mut Vec<u8>, bytes: *const u8, len: usize) {
-    if len > MAX_REPLY {
-        unsafe { (*out).extend_from_slice(b"ERROR omaportal response too large\n") };
-    } else if len != 0 {
-        unsafe { (*out).extend_from_slice(std::slice::from_raw_parts(bytes, len)) };
-    }
-}
-
 fn query(request: &str) -> Result<Vec<u8>> {
     let args: Vec<_> = request.split(' ').collect();
     let (wid, pid) = match args.as_slice() {
         ["ping"] => return Ok(b"PONG\n".to_vec()),
         ["status"] => {
-            let s = unsafe { omaportalStatus() };
+            let s = system::status();
             return Ok(
                 format!("capture={} input={} AX={}\n", s & 1, s >> 1 & 1, s >> 2 & 1).into_bytes(),
             );
         }
         ["test"] => {
-            ensure!(unsafe { testInput() }, "Input test failed");
+            ensure!(system::test_input(), "Input test failed");
             return Ok(b"Command+C event OK\n".to_vec());
         }
         ["targets" | "catalog"] => (0, 0),
         ["preview", id, pid] => window_ids(id, pid)?,
         _ => bail!("Invalid omaportal query"),
     };
-    let kind = CString::new(args[0])?;
-    let mut reply = Vec::new();
-    unsafe {
-        omaportalQuery(
-            kind.as_ptr(),
-            wid,
-            pid,
-            std::ptr::from_mut(&mut reply).cast(),
-        )
-    };
+    let mut reply = system::query(args[0], wid, pid)?;
     if args[0] == "catalog" {
         introduce(&mut reply);
     }
@@ -368,8 +371,7 @@ pub(super) fn run() -> Result<()> {
             }
         }
     });
-    unsafe { omaportalRunQueries() };
-    Ok(())
+    system::run_queries()
 }
 
 #[cfg(test)]

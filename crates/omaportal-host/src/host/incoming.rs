@@ -1,6 +1,7 @@
 use super::{
-    Command, acknowledgeFrame, clipboardArrives,
+    Command,
     output::{GEOMETRY, Output},
+    system,
 };
 use crate::protocol::{
     MAX_TRANSFER, Phase,
@@ -18,7 +19,7 @@ pub(super) struct Incoming {
 pub(super) enum Action {
     Command(Command),
     Paste(Vec<u8>),
-    /// The change on Linux that the Mac asked for, and what was copied then.
+    /// The change over there that was asked for, and what was copied then.
     /// Empty if there is nothing to give.
     Give(u32, Vec<u8>),
     Continue,
@@ -64,7 +65,7 @@ impl Incoming {
                 let f = out
                     .ack(number(id)?, number(us)?)
                     .context("Unexpected frame ACK")?;
-                unsafe { acknowledgeFrame(f.ack_us, f.decode_us, f.queued_us, f.bytes) };
+                system::acknowledge(f);
             }
             ["X", id, total, offset, len] if clipboard => {
                 let id = number(id)?;
@@ -78,7 +79,7 @@ impl Incoming {
                     ensure!(id > self.transfer);
                     self.transfer = id;
                 }
-                unsafe { clipboardArrives() };
+                system::clipboard_arrives();
                 self.paste.push(
                     Header {
                         kind: CLIP,

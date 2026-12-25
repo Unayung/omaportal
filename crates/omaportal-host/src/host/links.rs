@@ -1,23 +1,18 @@
-// The Links helper offers every link that an app on this Mac opens. A session
-// takes those of the app it mirrors, if someone uses that app from Linux.
-use super::{output::Output, service};
+// The Links helper offers every link that an app on this computer opens. A session
+// takes those of the app it mirrors, if someone uses that app from another one.
+use super::{output::Output, service, system};
 use crate::protocol::{Command, LONGEST_LINK, web_link, wire::LINK};
 use anyhow::{Context, Result, ensure};
 use std::{
-    env, fs,
+    fs,
     io::{BufRead, BufReader, Read, Write},
     os::unix::net::{UnixListener, UnixStream},
-    path::{Path, PathBuf},
+    path::PathBuf,
     process,
     sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
 };
-
-unsafe extern "C" {
-    fn openedByMirror(pid: i32) -> bool;
-    fn linksComeHere() -> bool;
-}
 
 /// How long an app may take to open what someone clicked.
 const RECENT: Duration = Duration::from_secs(20);
@@ -36,8 +31,9 @@ impl Links {
     pub(super) fn start(out: &'static Output) -> Result<Self> {
         let path = service::folder()?.join(format!("link-{}", process::id()));
         let _ = fs::remove_file(&path);
-        let ours = |pid| unsafe { openedByMirror(pid) };
-        Self::listen(path, ours, move |link| out.record(LINK, link.as_bytes()))
+        Self::listen(path, system::opened_by_mirror, move |link| {
+            out.record(LINK, link.as_bytes())
+        })
     }
 
     fn listen(
@@ -63,7 +59,7 @@ impl Links {
         Ok(Self { path, state })
     }
 
-    /// Someone on Linux may click or choose something that opens a link.
+    /// Someone may click or choose something that opens a link.
     pub(super) fn follow(&self, cmd: &Command) {
         if matches!(
             cmd,
@@ -73,10 +69,10 @@ impl Links {
         }
     }
 
-    /// It should have stayed on this Mac.
+    /// It should have stayed here.
     pub(super) fn bring_back(&self) -> Result<()> {
         let link = self.state.lock().unwrap().last.take();
-        run(&["here", &link.context("There was no link")?])
+        system::open_here(&link.context("There was no link")?)
     }
 }
 impl Drop for Links {
@@ -99,51 +95,6 @@ fn read(offer: &UnixStream, ours: impl Fn(i32) -> bool) -> Result<String> {
         .context("Incomplete offer")?;
     ensure!(web_link(link) && ours(pid.parse()?), "Not ours");
     Ok(link.to_owned())
-}
-
-fn helper() -> Result<PathBuf> {
-    let app = env::current_exe()?
-        .ancestors()
-        .nth(2)
-        .map(|contents| contents.join("Helpers/Omaportal Links.app"));
-    app.filter(|app| app.is_dir())
-        .context("Install Omaportal.app again to open links on Linux")
-}
-
-fn run(args: &[&str]) -> Result<()> {
-    start(&helper()?, args)
-}
-
-fn start(app: &Path, args: &[&str]) -> Result<()> {
-    let status = process::Command::new("/usr/bin/open")
-        .arg("-gn")
-        .arg(app)
-        .arg("--args")
-        .args(args)
-        .status()?;
-    ensure!(status.success(), "Could not start Omaportal Links");
-    Ok(())
-}
-
-/// Turns the helper into the default browser or back, once someone at this
-/// Mac agrees. Without a word, says what it is.
-pub(super) fn switch(args: &[&str]) -> Result<()> {
-    match args {
-        [] => {
-            helper()?;
-            println!(
-                "{}",
-                if unsafe { linksComeHere() } {
-                    "on"
-                } else {
-                    "off"
-                }
-            );
-            Ok(())
-        }
-        ["on" | "off"] => run(args),
-        _ => anyhow::bail!("Expected links on or links off"),
-    }
 }
 
 #[cfg(test)]
@@ -172,7 +123,7 @@ mod tests {
             let _ = socket.read_to_string(&mut answer);
             answer == "1"
         };
-        // Nobody uses it from Linux.
+        // Nobody uses it from elsewhere.
         assert!(!offer("7 https://example.com/\n"));
         assert!(links.bring_back().is_err());
         links.follow(&Command::Move(1, 1, 0));

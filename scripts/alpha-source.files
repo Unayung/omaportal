@@ -118,6 +118,14 @@ crates/omaportal-host/mac/Windows.m
 crates/omaportal-host/src/host.rs
 crates/omaportal-host/src/host/incoming.rs
 crates/omaportal-host/src/host/links.rs
+crates/omaportal-host/src/host/linux/desktop.rs
+crates/omaportal-host/src/host/linux/encoder.rs
+crates/omaportal-host/src/host/linux/mod.rs
+crates/omaportal-host/src/host/linux/pattern.rs
+crates/omaportal-host/src/host/linux/picture.rs
+crates/omaportal-host/src/host/linux/rate.rs
+crates/omaportal-host/src/host/linux/video.rs
+crates/omaportal-host/src/host/mac.rs
 crates/omaportal-host/src/host/output.rs
 crates/omaportal-host/src/host/service.rs
 crates/omaportal-host/src/main.rs

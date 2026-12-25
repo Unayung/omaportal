@@ -56,11 +56,13 @@ pub fn web_link(link: &str) -> bool {
         && scheme.is_some_and(|s| s.eq_ignore_ascii_case("http") || s.eq_ignore_ascii_case("https"))
 }
 
-/// What a host can do beyond PORTAL2 itself. Older hosts don't say.
-pub const ABILITIES: &str = concat!(
+/// What a Mac can do beyond PORTAL2 itself. Older hosts don't say.
+pub const MAC: &str = concat!(
     env!("CARGO_PKG_VERSION"),
     " offer text hevc menu links drags notifications phases"
 );
+/// The same for a computer that runs Linux.
+pub const LINUX: &str = concat!(env!("CARGO_PKG_VERSION"), " linux");
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Abilities {
@@ -82,6 +84,8 @@ impl Abilities {
     pub const DRAGS: &str = "drags";
     /// A Phase in Command::Wheel. Older hosts take every number for points.
     pub const PHASES: &str = "phases";
+    /// The host isn't a Mac but runs Linux, so shortcuts are on Ctrl there.
+    pub const LINUX: &str = "linux";
 
     pub fn parse(text: &str) -> Self {
         let mut words = text.split_ascii_whitespace().map(str::to_owned);
@@ -93,9 +97,13 @@ impl Abilities {
     pub fn has(&self, word: &str) -> bool {
         self.words.iter().any(|w| w == word)
     }
+    /// What such a computer can do with this version.
+    pub fn current(&self) -> &'static str {
+        if self.has(Self::LINUX) { LINUX } else { MAC }
+    }
     /// Less means that the host is older than this program.
     pub fn compared(&self) -> Ordering {
-        let this = Self::parse(ABILITIES);
+        let this = Self::parse(self.current());
         let number = |v: &str| -> Vec<u32> {
             v.split('.').map(|n| n.parse().unwrap_or(0)).collect()
         };
@@ -354,7 +362,7 @@ mod tests {
     }
     #[test]
     fn abilities() {
-        let able = Abilities::parse(ABILITIES);
+        let able = Abilities::parse(MAC);
         for word in [
             Abilities::OFFER,
             Abilities::TEXT,
@@ -373,7 +381,11 @@ mod tests {
             ("", Ordering::Less),
             ("0.1.99 something-new", Ordering::Less),
             (env!("CARGO_PKG_VERSION"), Ordering::Less),
-            (&format!("{ABILITIES} something-new"), Ordering::Greater),
+            (&format!("{MAC} something-new"), Ordering::Greater),
+            // Other systems can do other things, and that is no matter of age.
+            (LINUX, Ordering::Equal),
+            (&format!("{LINUX} something-new"), Ordering::Greater),
+            ("0.3.0 linux", Ordering::Less),
         ] {
             assert_eq!(Abilities::parse(words).compared(), expected, "{words}");
         }

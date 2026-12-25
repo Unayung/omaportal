@@ -3,7 +3,7 @@ use crate::{
     settings::{self, Machine},
     trouble,
 };
-pub use omaportal_proto::protocol::{ABILITIES, Abilities};
+pub use omaportal_proto::protocol::Abilities;
 use std::{cmp::Ordering, fs, path::PathBuf};
 
 /// Which of the two is older, if they differ.
@@ -24,7 +24,7 @@ pub fn update(machine: &Machine) -> Vec<String> {
 
 // Whoever doesn't want to update now knows it from here on.
 fn first_time(told: PathBuf, host: &Abilities) -> bool {
-    let pair = format!("{host:?} {ABILITIES}");
+    let pair = format!("{host:?} {}", host.current());
     if fs::read_to_string(&told).is_ok_and(|known| known == pair) {
         return false;
     }
@@ -48,12 +48,15 @@ pub fn tell(machine: &Machine, host: &Abilities) {
 
 #[test]
 fn offers_an_update_once() {
+    use omaportal_proto::protocol;
     let mac = Machine {
         id: "0123456789abcdef".into(),
         host: "me@m5".into(),
         ..Machine::default()
     };
-    assert_eq!(difference(&mac, &Abilities::parse(ABILITIES)), None);
+    for same in [protocol::MAC, protocol::LINUX] {
+        assert_eq!(difference(&mac, &Abilities::parse(same)), None);
+    }
     let old = Abilities::parse("0.1.0 text");
     let title = difference(&mac, &old).unwrap();
     assert_eq!(title, "Omaportal on m5 is older than on this computer");

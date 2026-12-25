@@ -1,6 +1,6 @@
 // One worker per stream. No queue lock is held while writing to SSH's bridge.
-use super::WIRE;
-use crate::protocol::{ABILITIES, MAX_TRANSFER, wire::*};
+use super::{WIRE, system::ABILITIES};
+use crate::protocol::{MAX_TRANSFER, wire::*};
 use std::{
     collections::VecDeque,
     io::{self, Write},
@@ -16,12 +16,11 @@ use std::{
 
 pub(super) static OUTPUT: OnceLock<Output> = OnceLock::new();
 pub(super) static GEOMETRY: AtomicU64 = AtomicU64::new(1);
-#[unsafe(no_mangle)]
-extern "C" fn omaportalGeometryChanged() {
+/// What a press means depends on it. Pictures say which one they were taken with.
+pub(super) fn geometry_changed() {
     GEOMETRY.fetch_add(1, Ordering::SeqCst);
 }
-#[unsafe(no_mangle)]
-extern "C" fn omaportalGeometry() -> u64 {
+pub(super) fn geometry() -> u64 {
     GEOMETRY.load(Ordering::SeqCst)
 }
 
@@ -238,17 +237,13 @@ impl Output {
     // Native callers may exit immediately after CHOOSE, END or ERROR.
     // One nonblocking syscall, never wait behind a writer or splice a packet.
     fn immediate(&self, data: &[u8]) {
-        unsafe extern "C" {
-            fn send(fd: i32, buf: *const u8, len: usize, flags: i32) -> isize;
-        }
-        const MSG_DONTWAIT: i32 = 0x80; // Darwin <sys/socket.h>
         let s = WIRE.get().unwrap();
         let Ok(_guard) = self.writing.try_lock() else {
             return;
         };
-        if unsafe { send(s.as_raw_fd(), data.as_ptr(), data.len(), MSG_DONTWAIT) }
-            != data.len() as isize
-        {
+        let (start, flags) = (data.as_ptr().cast(), libc::MSG_DONTWAIT);
+        // SAFETY: The socket stays open, and the bytes are borrowed until it returns.
+        if unsafe { libc::send(s.as_raw_fd(), start, data.len(), flags) } != data.len() as isize {
             let _ = s.shutdown(Shutdown::Both);
         }
     }

@@ -1,7 +1,12 @@
+//! What runs on the computer that shares its windows. Everything that depends on
+//! the system is in a module of its own, which has the same parts everywhere.
 mod incoming;
 mod links;
 mod output;
 mod service;
+#[cfg_attr(target_os = "linux", path = "host/linux/mod.rs")]
+#[cfg_attr(target_os = "macos", path = "host/mac.rs")]
+mod system;
 use incoming::{Action, Incoming};
 use links::Links;
 use output::{OUTPUT, Output};
@@ -25,74 +30,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-unsafe extern "C" {
-    fn omaportalSetup();
-    fn inputFocused() -> bool;
-    fn omaportalPatternAudio();
-    fn omaportalMirror(bundle: *const std::ffi::c_char, rate: i32, allowed: bool, front: bool);
-    fn omaportalWindow(id: u32, pid: i32, rate: i32, allowed: bool);
-    fn focusWindow();
-    fn admitBlockedWindow();
-    fn closeWindow();
-    fn omaportalDesktop(w: i32, h: i32) -> bool;
-    fn omaportalPattern(w: i32, h: i32, rate: i32);
-    fn omaportalStatus() -> u32;
-    fn testInput() -> bool;
-    fn omaportalUnlockConsole() -> i32;
-    fn omaportalUnlockFinish(session_id: u64) -> i32;
-    fn omaportalUnlockProbe(session_id: u64, display_id: u64) -> i32;
-    fn omaportalStart(
-        main: bool,
-        bench: bool,
-        w: i32,
-        h: i32,
-        rate: i32,
-        audio: bool,
-        allowed: bool,
-    );
-    fn watchClipboard();
-    fn beginCopy();
-    fn followDrag(down: bool);
-    fn exportDrag() -> bool;
-    fn importClipboard(data: *const u8, len: usize) -> bool;
-    fn offerClipboard(kinds: u32, change: u32, heard: u32);
-    fn clipboardArrives();
-    fn provideClipboard(change: u32, data: *const u8, len: usize);
-    fn postInput(screen: u32, kind: u8, a: i32, b: i32, c: i32, m: i32) -> bool;
-    fn postText(screen: u32, text: *const u8, len: usize) -> bool;
-    fn reportCaret(screen: u32, wait_ms: i32);
-    fn acknowledgeFrame(ack_us: u64, decode_us: u64, queued_us: u64, bytes: u32);
-    fn muteAudio(mute: bool);
-    fn selectPicture(codec: i32);
-    fn useMenu(number: u32);
-    fn omaportalNotifications();
-    fn openNotification(number: u32);
-    fn requestResize(width: i32, height: i32);
-    fn omaportalExit(code: i32) -> !;
-}
-
-// LaunchServices must start the signed GUI process to retain the app's TCC identity.
-fn launch(args: &[impl AsRef<std::ffi::OsStr>]) -> Result<()> {
-    let app = env::current_exe()?
-        .ancestors()
-        .nth(3)
-        .context("missing omaportal bundle")?
-        .to_owned();
-    ensure!(
-        process::Command::new("/usr/bin/open")
-            .arg("-gn")
-            .arg(app)
-            .arg("--args")
-            .args(args)
-            .status()?
-            .success(),
-        "could not start Omaportal.app"
-    );
-    Ok(())
-}
-
 fn bridge(args: &[String]) -> Result<()> {
-    match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+    let words: Vec<_> = args.iter().map(String::as_str).collect();
+    match words.as_slice() {
         ["capabilities"] => {
             println!("{}", crate::protocol::wire::CAPS);
             return Ok(());
@@ -100,20 +40,11 @@ fn bridge(args: &[String]) -> Result<()> {
         ["resident"] => return service::resident(),
         // The next query sees permissions that changed in the meantime.
         ["retire"] => return service::retire(),
-        ["links", rest @ ..] => return links::switch(rest),
-        ["unlock-console"] => process::exit(unsafe { omaportalUnlockConsole() }),
-        ["unlock-finish", sid] => {
-            let sid: u64 = sid.parse().context("Invalid session ID")?;
-            ensure!(sid > 0, "Invalid session ID");
-            process::exit(unsafe { omaportalUnlockFinish(sid) });
+        words => {
+            if let Some(done) = system::bridge(words) {
+                return done;
+            }
         }
-        ["unlock-probe", sid, did] => {
-            let sid: u64 = sid.parse().context("Invalid session ID")?;
-            let did: u64 = did.parse().context("Invalid display ID")?;
-            ensure!(sid > 0 && did > 0, "Invalid unlock probe target");
-            process::exit(unsafe { omaportalUnlockProbe(sid, did) });
-        }
-        _ => {}
     }
     if service::handles(args) {
         return service::bridge(args);
@@ -134,7 +65,7 @@ fn bridge(args: &[String]) -> Result<()> {
     server.set_nonblocking(true)?;
     let mut command = vec![path.as_os_str()];
     command.extend(stream_args.iter().map(std::ffi::OsStr::new));
-    launch(&command)?;
+    system::launch(&command)?;
     let start = Instant::now();
     let mut socket = loop {
         match server.accept() {
@@ -145,7 +76,7 @@ fn bridge(args: &[String]) -> Result<()> {
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                 ensure!(
                     start.elapsed() < Duration::from_secs(12),
-                    "Omaportal.app startup timed out"
+                    "Omaportal startup timed out"
                 );
                 thread::sleep(Duration::from_millis(10));
             }
@@ -181,51 +112,24 @@ fn bridge(args: &[String]) -> Result<()> {
 // writer. Read shutdown wakes omaportalRead for its normal held-input reset.
 static WIRE: OnceLock<UnixStream> = OnceLock::new();
 
-#[unsafe(no_mangle)]
-extern "C" fn omaportalReconnect() {
+fn reconnect() {
     if let Some(socket) = WIRE.get() {
         let _ = socket.shutdown(Shutdown::Read);
     }
 }
 
 fn send(data: &[u8]) {
-    OUTPUT.get().unwrap().send(data);
-}
-
-unsafe fn raw_bytes<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
-    if len == 0 {
-        &[]
-    } else {
-        unsafe { std::slice::from_raw_parts(ptr, len) }
+    if !data.is_empty() {
+        OUTPUT.get().unwrap().send(data);
     }
 }
-
-// The native caller owns its bytes only until this callback returns.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn omaportalSend(ptr: *const u8, len: usize) {
-    let bytes = unsafe { raw_bytes(ptr, len) };
-    if !bytes.is_empty() {
-        send(bytes);
-    }
+fn record(kind: [u8; 4], data: &[u8]) {
+    OUTPUT.get().unwrap().record(kind, data);
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn omaportalRecord(kind: u32, ptr: *const u8, len: usize) {
-    OUTPUT
-        .get()
-        .unwrap()
-        .record(kind.to_be_bytes(), unsafe { raw_bytes(ptr, len) });
-}
-#[unsafe(no_mangle)]
-unsafe extern "C" fn omaportalMedia(
-    ptr: *const u8,
-    len: usize,
-    time_us: u64,
-    geometry: u64,
-    audio: bool,
-) {
+/// The geometry is the one that this picture was taken with.
+fn media(data: &[u8], time_us: u64, geometry: u64, audio: bool) {
     use crate::protocol::wire::*;
-    let bytes = unsafe { raw_bytes(ptr, len) };
-    if !bytes.is_empty() {
+    if !data.is_empty() {
         OUTPUT.get().unwrap().enqueue(
             Header {
                 kind: if audio { AUDIO } else { VIDEO },
@@ -233,23 +137,21 @@ unsafe extern "C" fn omaportalMedia(
                 geometry,
                 ..Default::default()
             },
-            bytes,
+            data,
         );
     }
 }
-
-#[unsafe(no_mangle)]
-unsafe extern "C" fn omaportalClipboard(ptr: *const u8, len: usize, change: u32, drag: bool) {
+/// The change is the clipboard's number, and zero for a drag.
+fn clipboard(data: &[u8], change: u32, drag: bool) {
     use crate::protocol::wire::*;
-    let bytes = unsafe { raw_bytes(ptr, len) };
-    if !bytes.is_empty() {
+    if !data.is_empty() {
         OUTPUT.get().unwrap().transfer(
             Header {
                 kind: if drag { DRAG } else { CLIP },
                 time_us: change.into(),
                 ..Default::default()
             },
-            bytes,
+            data,
         );
     }
 }
@@ -266,7 +168,7 @@ struct Input {
 }
 
 /// The input of this session, for the reader and for whoever ends it. Without
-/// an Input, nothing gets to the Mac anymore.
+/// an Input, nothing gets to this computer anymore.
 struct Hands {
     post: Box<dyn Fn(u8, i32, i32, i32, i32) -> bool + Send + Sync>,
     input: Mutex<Option<Input>>,
@@ -304,8 +206,8 @@ impl Hands {
         }
     }
 }
-#[unsafe(no_mangle)]
-extern "C" fn omaportalRelease() {
+/// Lets go of what the viewer holds down. No more input follows.
+fn release() {
     if let Some(hands) = HANDS.get() {
         hands.release(Duration::from_millis(500));
     }
@@ -363,13 +265,14 @@ impl Input {
         }
     }
 }
-#[unsafe(no_mangle)]
-extern "C" fn omaportalRead(screen: u32, allowed: bool) {
+/// Does what the viewer says until it hangs up. Screen zero stands for a window or
+/// a test pattern.
+fn read(screen: u32, allowed: bool) {
     let mut reader = BufReader::new(WIRE.get().unwrap());
     let out = OUTPUT.get().unwrap();
     let allowed = allowed && !out.view;
     let hands = HANDS.get_or_init(|| Hands {
-        post: Box::new(move |kind, a, b, c, m| unsafe { postInput(screen, kind, a, b, c, m) }),
+        post: Box::new(move |kind, a, b, c, m| system::post(screen, kind, a, b, c, m)),
         input: Mutex::new(allowed.then(|| Input {
             window: screen == 0,
             ..Input::default()
@@ -394,32 +297,29 @@ extern "C" fn omaportalRead(screen: u32, allowed: bool) {
             Action::Continue => continue,
             Action::Paste(data) => {
                 if allowed
-                    && unsafe {
-                        inputFocused()
-                            && importClipboard(data.as_ptr(), data.len())
-                            && inputFocused()
-                    }
+                    && system::focused()
+                    && system::import(&data)
+                    && system::focused()
                 {
+                    let (key, mods) = system::PASTE;
                     for down in [true, false] {
-                        hands.apply(Command::Key(9, down, false, crate::protocol::COMMAND));
+                        hands.apply(Command::Key(key, down, false, mods));
                     }
                 } else {
                     out.record(crate::protocol::wire::NAK, &[]);
                 }
             }
-            Action::Give(change, data) => unsafe {
-                provideClipboard(change, data.as_ptr(), data.len())
-            },
+            Action::Give(change, data) => system::provide(change, &data),
             Action::Command(cmd) => match cmd {
                 Command::Clipboard if allowed => {
                     clipboard = true;
-                    unsafe { watchClipboard() };
+                    system::watch_clipboard();
                 }
-                Command::Offer(kinds, change, heard) if clipboard && allowed => unsafe {
-                    offerClipboard(kinds as u32, change, heard)
-                },
+                Command::Offer(kinds, change, heard) if clipboard && allowed => {
+                    system::offer(kinds as u32, change, heard)
+                }
                 Command::DragOut if clipboard && allowed => {
-                    if unsafe { exportDrag() } {
+                    if system::export_drag() {
                         // The drag goes on over there. Here, the files might
                         // fall into a folder at the edge of the window.
                         for down in [true, false] {
@@ -429,31 +329,30 @@ extern "C" fn omaportalRead(screen: u32, allowed: bool) {
                 }
                 // Menus and buttons copy when the mouse is released.
                 Command::Key(_, true, ..) | Command::Button(..) if clipboard && allowed => {
-                    unsafe { beginCopy() };
+                    system::begin_copy();
                     if let Command::Button(0, down, ..) = cmd {
-                        unsafe { followDrag(down) };
+                        system::follow_drag(down);
                     }
                     hands.apply(cmd);
                 }
                 Command::Reset if clipboard && allowed => {
-                    unsafe { followDrag(false) };
+                    system::follow_drag(false);
                     hands.apply(cmd);
                 }
-                Command::Text(text) if allowed => unsafe {
-                    let text = text.bytes();
-                    postText(screen, text.as_ptr(), text.len());
-                    reportCaret(screen, 40);
-                },
-                Command::Caret if allowed => unsafe { reportCaret(screen, 0) },
-                Command::Focus if allowed => unsafe { focusWindow() },
-                Command::Group if allowed => unsafe { admitBlockedWindow() },
-                Command::Close if allowed => unsafe { closeWindow() },
-                Command::Mute(b) => unsafe { muteAudio(b) },
-                Command::Picture(codec) => unsafe { selectPicture(codec) },
-                // On a desktop, the Mac's own browser is in reach.
+                Command::Text(text) if allowed => {
+                    system::text(screen, text.bytes());
+                    system::caret(screen, 40);
+                }
+                Command::Caret if allowed => system::caret(screen, 0),
+                Command::Focus if allowed => system::focus(),
+                Command::Group if allowed => system::admit_blocked(),
+                Command::Close if allowed => system::close(),
+                Command::Mute(b) => system::mute(b),
+                Command::Picture(codec) => system::picture(codec),
+                // On a desktop, the browser over here is in reach.
                 Command::Link(1) if allowed && screen == 0 && links.is_none() => {
                     links = Links::start(out)
-                        .inspect_err(|e| eprintln!("Links stay on this Mac: {e}"))
+                        .inspect_err(|e| eprintln!("Links stay here: {e}"))
                         .ok();
                 }
                 Command::Link(2) if allowed => {
@@ -461,31 +360,31 @@ extern "C" fn omaportalRead(screen: u32, allowed: bool) {
                         eprintln!("Could not open a link here: {e}");
                     }
                 }
-                Command::Menu(row) if allowed => unsafe {
+                Command::Menu(row) if allowed => {
                     // Most commands go to the window with the focus, and some copy.
-                    if !inputFocused() {
-                        focusWindow();
+                    if !system::focused() {
+                        system::focus();
                     }
                     if row > 0 && clipboard {
-                        beginCopy();
+                        system::begin_copy();
                     }
-                    useMenu(row as u32);
-                },
-                Command::Resize(Size(w, h)) if !out.view => unsafe { requestResize(w, h) },
+                    system::menu(row as u32);
+                }
+                Command::Resize(size) if !out.view => system::resize(size),
                 _ if allowed => hands.apply(cmd),
                 _ => {}
             },
         }
     }
     drop(links);
-    unsafe { omaportalExit(0) }
+    system::exit(0)
 }
 
 /// The viewer writes a line more often than this. Otherwise, a connection that
 /// broke unnoticed would leave a process behind.
 const SILENCE: Duration = Duration::from_secs(100);
 
-/// Passes on the notifications of this Mac until the viewer hangs up.
+/// Passes on the notifications of this computer until the viewer hangs up.
 fn notifications(allowed: bool) -> Result<()> {
     let socket = WIRE.get().unwrap();
     socket.set_read_timeout(Some(SILENCE))?;
@@ -496,13 +395,12 @@ fn notifications(allowed: bool) -> Result<()> {
             if let Some(Ok(number)) = buf.strip_prefix("OPEN ").map(str::parse)
                 && allowed
             {
-                unsafe { openNotification(number) };
+                system::open_notification(number);
             }
         }
-        unsafe { omaportalExit(0) }
+        system::exit(0)
     });
-    unsafe { omaportalNotifications() };
-    Ok(())
+    system::notifications()
 }
 
 fn window_ids(id: &str, pid: &str) -> Result<(u32, i32)> {
@@ -535,76 +433,63 @@ fn parse_desktop_options(mode: &str, extras: &[&str]) -> Result<(bool, bool)> {
     }
 }
 
+/// A whole desktop, as the viewer asked for it.
+struct Desktop {
+    /// The main screen as it is, instead of one in the viewer's size.
+    main: bool,
+    bench: bool,
+    size: Size,
+    rate: i32,
+    audio: bool,
+    allowed: bool,
+}
+
 fn session(args: &[String]) -> Result<()> {
     let args: Vec<_> = args.iter().map(String::as_str).collect();
     // Synthetic frames never need capture or input permission preflight.
-    if let ["pattern", w, h, rate] = args.as_slice() {
-        let Size(w, h) = dimensions(w, h, "Unsupported dimensions or bitrate")?;
-        let rate = bitrate(rate)?;
-        if env::var("OMAPORTAL_PATTERN_AUDIO").as_deref() == Ok("1") {
-            unsafe { omaportalPatternAudio() };
-        }
-        unsafe { omaportalPattern(w, h, rate) };
-        return Ok(());
+    if let ["pattern", w, h, rate] | ["pattern", w, h, rate, "cursor2"] = args.as_slice() {
+        let size = dimensions(w, h, "Unsupported dimensions or bitrate")?;
+        let sound = env::var("OMAPORTAL_PATTERN_AUDIO").as_deref() == Ok("1");
+        return system::pattern(size, bitrate(rate)?, sound);
     }
-    let status = unsafe { omaportalStatus() };
+    let status = system::status();
     let out = OUTPUT.get().unwrap();
     let allowed = status & 2 != 0 && !out.view;
     match args.as_slice() {
         ["notifications"] => {
             ensure!(status & 4 != 0, "Enable Accessibility for omaportal");
-            return notifications(!out.view);
+            notifications(!out.view)
         }
         _ if status & 1 == 0 => bail!("Enable Screen Recording for omaportal"),
         ["mirror", bid, rate, which @ ..] if matches!(which, [] | ["front"]) => {
-            let bundle = std::ffi::CString::new(*bid)?;
-            let front = !which.is_empty();
-            unsafe { omaportalMirror(bundle.as_ptr(), bitrate(rate)?, allowed, front) };
+            system::mirror(bid, bitrate(rate)?, allowed, !which.is_empty())
         }
         ["window", id, pid, rate] => {
             let (id, pid) = window_ids(id, pid)?;
-            unsafe { omaportalWindow(id, pid, bitrate(rate)?, allowed) };
+            system::window(id, pid, bitrate(rate)?, allowed)
         }
         [mode, w, h, rate, extras @ ..] => {
             let size = dimensions(w, h, "Unsupported dimensions or bitrate")?;
-            return desktop(mode, size, bitrate(rate)?, extras, allowed);
+            let rate = bitrate(rate)?;
+            let (audio, muted) = parse_desktop_options(mode, extras)?;
+            system::mute(muted);
+            system::desktop(Desktop {
+                main: *mode == "main",
+                bench: *mode == "bench",
+                size,
+                rate,
+                audio,
+                allowed,
+            })
         }
         _ => bail!("Expected mode width height Mbps"),
     }
-    Ok(())
 }
 
-fn desktop(mode: &str, Size(w, h): Size, rate: i32, extras: &[&str], allowed: bool) -> Result<()> {
-    let (audio, muted) = parse_desktop_options(mode, extras)?;
-    unsafe {
-        muteAudio(muted);
-        omaportalStart(
-            mode == "main",
-            mode == "bench",
-            w,
-            h,
-            rate,
-            audio,
-            allowed,
-        )
-    }
-    Ok(())
-}
 pub fn run() -> Result<()> {
     let args: Vec<String> = env::args().skip(1).collect();
     match args.as_slice() {
-        [command] if command == "--share" => share(),
-        // Somebody opened the app.
-        [] => other_half("omaportal-launcher", &[]).unwrap_or_else(share),
         [command] if command == "--queries" => service::run(),
-        [command, w, h] if command == "--desktop" => {
-            let Size(w, h) = dimensions(w, h, "Invalid desktop size")?;
-            ensure!(
-                unsafe { omaportalDesktop(w, h) },
-                "Could not keep omaportal desktop active"
-            );
-            Ok(())
-        }
         [command, rest @ ..] if command == "--bridge" => bridge(rest),
         [path, version, access, rest @ ..] if version == "wire2" => {
             let socket = UnixStream::connect(path)?;
@@ -615,17 +500,8 @@ pub fn run() -> Result<()> {
             Output::start(view)?;
             session(rest).inspect_err(|e| send(format!("ERROR {e}\n").as_bytes()))
         }
-        _ => other_half("omaportal-viewer", &args)
-            .unwrap_or_else(|| bail!("Expected a PORTAL2 worker request")),
+        _ => system::run(&args),
     }
-}
-
-/// What others need to open windows of this Mac.
-fn share() -> Result<()> {
-    unsafe { omaportalSetup() };
-    // A running process may still see the previous macOS privacy grant.
-    let _ = service::retire();
-    Ok(())
 }
 
 /// Goes on as a program that opens windows of other computers. None if this
@@ -683,7 +559,7 @@ mod tests {
             socket.read(&mut [0]).unwrap()
         });
 
-        omaportalReconnect();
+        reconnect();
         assert_eq!(reader.join().unwrap(), 0);
     }
 

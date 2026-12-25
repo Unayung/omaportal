@@ -1,4 +1,11 @@
 fn main() {
+    // Elsewhere, all of it is Rust.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        objective_c();
+    }
+}
+
+fn objective_c() {
     println!("cargo:rerun-if-changed=mac");
     println!("cargo:rerun-if-changed=../omaportal-proto/protocol.h");
     println!("cargo:rerun-if-env-changed=OPUS_PREFIX");

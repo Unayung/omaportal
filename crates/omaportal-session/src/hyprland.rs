@@ -14,7 +14,7 @@ fn connect(socket: &str) -> Option<UnixStream> {
 }
 
 /// Sends what `hyprctl` could send, and doesn't wait long for the answer.
-fn request(request: &str) -> Option<Vec<u8>> {
+pub fn request(request: &str) -> Option<Vec<u8>> {
     let mut socket = connect(".socket.sock")?;
     let patience = Some(Duration::from_millis(500));
     socket.set_read_timeout(patience).ok()?;
@@ -23,6 +23,16 @@ fn request(request: &str) -> Option<Vec<u8>> {
     let mut reply = vec![];
     socket.read_to_end(&mut reply).ok()?;
     Some(reply)
+}
+
+/// Runs this Lua in Hyprland. Otherwise, says what is wrong with it.
+pub fn eval(lua: &str) -> Result<(), String> {
+    let reply = request(&format!("/eval {lua}")).ok_or("Hyprland doesn't answer")?;
+    let reply = String::from_utf8_lossy(&reply);
+    match reply.trim() {
+        "ok" => Ok(()),
+        error => Err(error.to_owned()),
+    }
 }
 
 pub fn ask(what: &str) -> Option<serde_json::Value> {
