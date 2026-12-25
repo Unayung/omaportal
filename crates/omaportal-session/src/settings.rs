@@ -40,30 +40,11 @@ pub fn command() -> PathBuf {
         .join("bin/omaportal")
 }
 
-fn xdg_home(variable: &str, fallback: &str) -> PathBuf {
-    env::var_os(variable)
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .unwrap_or_else(|| home().join(fallback))
-}
-
-pub fn data() -> PathBuf {
-    xdg_home("XDG_DATA_HOME", ".local/share")
-}
-
-pub fn cache() -> PathBuf {
-    xdg_home("XDG_CACHE_HOME", ".cache")
-}
-
-pub fn config_home() -> PathBuf {
-    xdg_home("XDG_CONFIG_HOME", ".config")
-}
-
 /// Where sockets are, and whatever else ends with the session.
-pub fn runtime() -> Option<PathBuf> {
-    let runtime = env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
-    runtime.filter(|path| path.is_absolute())
-}
+pub use crate::system::runtime;
+/// Where programs keep what they need, what they can get again, and what the
+/// user has set.
+pub use crate::system::{cache, config_home, data};
 
 pub fn config() -> PathBuf {
     config_home().join("omaportal/settings.json")

@@ -25,6 +25,7 @@ mod shortcuts;
 mod stream;
 mod style;
 #[cfg_attr(target_os = "linux", path = "linux/mod.rs")]
+#[cfg_attr(target_os = "macos", path = "mac/mod.rs")]
 mod system;
 mod typing;
 mod video;
@@ -57,7 +58,7 @@ use std::{
 };
 use stream::{Reported, Sender, Stream};
 use system::selection::Selection;
-pub use system::{chore, tell};
+pub use system::chore;
 
 /// Opening a window takes long enough by itself. Only a slower Mac needs one
 /// that says so.

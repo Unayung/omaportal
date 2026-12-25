@@ -1,9 +1,5 @@
 //! Why a Mac can't be reached or mirrored, and what helps.
-use std::{
-    fmt,
-    process::{Command, Stdio},
-    time::Duration,
-};
+use std::{fmt, time::Duration};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -75,8 +71,6 @@ impl Trouble {
         let has = |text: &str| said.contains(text);
         let last = said.lines().rfind(|line| !line.trim().is_empty());
         let kind = match code {
-            // It starts ssh, and nothing on the Mac.
-            Some(126 | 127) if last.is_some_and(|line| line.starts_with("timeout:")) => Client,
             Some(126 | 127) => Missing,
             Some(0) => return None,
             Some(code) if code != 255 => return Some(Self::mac(host, "failed", last?)),
@@ -232,48 +226,16 @@ pub fn name(host: &str) -> &str {
     host.rsplit('@').next().unwrap_or(host)
 }
 
-const TERMINAL: &str = "xdg-terminal-exec";
-
-pub fn terminal() -> bool {
-    std::env::var_os("PATH")
-        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(TERMINAL).is_file()))
-}
-
-// Keeps the terminal open until the user has read the outcome.
-const RUN: &str =
-    r#"PATH="$HOME/.local/bin:$PATH"; "$@"; echo; read -rp "Press Enter to close this window. " _"#;
-
-// Waits for the answer in a process of its own. Without buttons, it only tells.
-const OFFER: &str = r#"run=$1 title=$2 body=$3 button=$4; shift 4
-if answer=$(notify-send --app-name=Omaportal --action="run=$button" --wait -- "$title" "$body" 2>/dev/null); then
-    [[ $answer != run ]] || exec "$TERMINAL_EXEC" bash -c "$run" bash "$@"
-else
-    notify-send --app-name=Omaportal -- "$title" "$body Run: $*"
-fi"#;
-
-fn detached(program: &str, args: &[&str], command: &[String]) -> bool {
-    Command::new(program)
-        .args(args)
-        .args(command)
-        .env("TERMINAL_EXEC", TERMINAL)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .is_ok()
-}
-
 /// Runs a command in the user's terminal. The arguments never pass through a
 /// shell's parser.
-pub fn in_terminal(command: &[String]) -> bool {
-    detached(TERMINAL, &["bash", "-c", RUN, "bash"], command)
-}
-
-/// A notification with a button that runs a command in the user's terminal.
-pub fn offer(title: &str, body: &str, button: &str, command: &[String]) -> bool {
-    let args = ["-c", OFFER, "bash", RUN, title, body, button];
-    detached("bash", &args, command)
-}
+pub use crate::system::in_terminal;
+/// Says something outside of any window, with a button that runs a command in
+/// the user's terminal.
+pub use crate::system::offer;
+/// Says something outside of any window. Returns whether anybody can see it.
+pub use crate::system::tell;
+/// Whether commands can be run where the user sees them.
+pub use crate::system::terminal;
 
 #[cfg(test)]
 mod tests {
@@ -333,11 +295,6 @@ mod tests {
                 127,
                 "zsh:1: no such file or directory: Omaportal.app/Contents/MacOS/omaportal",
                 Missing,
-            ),
-            (
-                127,
-                "timeout: failed to run command ‘ssh’: No such file or directory",
-                Client,
             ),
             (1, "Error: Expected a PORTAL2 worker request", Mismatch),
             (1, "Error: omaportal query host startup timed out", Other),

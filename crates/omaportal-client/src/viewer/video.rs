@@ -15,9 +15,9 @@ impl std::fmt::Display for Codec {
     }
 }
 
-// The kinds of units in a packet. Annex B escaping prevents a start code
-// inside a payload.
-fn units(data: &[u8]) -> impl Iterator<Item = &[u8]> {
+/// The units in a packet, each with all that follows it. Annex B escaping
+/// prevents a start code inside a payload.
+pub fn units(data: &[u8]) -> impl Iterator<Item = &[u8]> {
     let starts = data.windows(4).enumerate();
     starts.filter_map(|(i, n)| (n[..3] == [0, 0, 1]).then_some(&data[i + 3..]))
 }
@@ -30,26 +30,6 @@ pub fn announced(data: &[u8]) -> Option<Codec> {
         [kind, ..] if matches!(kind & 31, 7 | 9) => Some(Codec::H264),
         _ => None,
     }
-}
-
-// An IDR without parameter sets is not an independent replay point. Returns the
-// set that says what kind of pictures follow.
-pub fn restart_point(codec: Codec, data: &[u8]) -> Option<&[u8]> {
-    let (mut sps, mut pps) = (None, false);
-    let mut units = units(data).peekable();
-    while let Some(unit) = units.next() {
-        match (codec, unit[0] & 31, unit[0] >> 1 & 63) {
-            (Codec::H264, 7, _) | (Codec::Hevc, _, 33) => {
-                let rest = units.peek().map_or(0, |next| next.len() + 3);
-                sps = Some(&unit[..unit.len() - rest]);
-            }
-            (Codec::H264, 8, _) | (Codec::Hevc, _, 34) => pps = true,
-            (Codec::H264, 5, _) | (Codec::Hevc, _, 16..=21) => return sps.filter(|_| pps),
-            (Codec::H264, 1..=4, _) | (Codec::Hevc, _, 0..=9) => return None,
-            _ => {}
-        }
-    }
-    None
 }
 
 // Synthetic 16x16 Annex B IDR with a BT.709 matrix in its SPS.
@@ -138,24 +118,4 @@ pub fn from_a_mac() -> Result<Vec<Frame>> {
     let mut decoder = Decoder::software()?;
     let mut decode = |text| decoder.decode(&STANDARD.decode(text)?);
     FROM_A_MAC.into_iter().map(&mut decode).collect()
-}
-
-#[test]
-fn replay_boundaries() {
-    let h264 = |data| restart_point(Codec::H264, data);
-    let whole = [0, 0, 0, 1, 0x67, 2, 0, 0, 1, 0x68, 3, 0, 0, 1, 0x65];
-    assert_eq!(h264(&whole), Some(&whole[4..6]));
-    assert_eq!(h264(&[0, 0, 1, 0x65]), None);
-    assert_eq!(h264(&[0, 0, 1, 0x67, 0, 0, 1, 0x68, 0, 0, 1, 0x41]), None);
-    assert_eq!(
-        h264(&[0, 0, 1, 0x67, 0, 0, 1, 0x68, 0, 0, 3, 1, 0x65]),
-        None
-    );
-    let hevc = |kinds: &[u8]| {
-        let unit = |kind| [0, 0, 1, kind << 1, 1];
-        let data = kinds.iter().copied().flat_map(unit).collect::<Vec<_>>();
-        restart_point(Codec::Hevc, &data).is_some_and(|sps| *sps == [33 << 1, 1])
-    };
-    assert!(hevc(&[32, 33, 34, 39, 19]) && hevc(&[32, 33, 34, 20]));
-    assert!(!hevc(&[19]) && !hevc(&[32, 33, 34, 1]));
 }

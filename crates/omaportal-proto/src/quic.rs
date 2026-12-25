@@ -1,9 +1,9 @@
 // Optional SSH-bootstrapped QUIC transport for PORTAL2 sessions.
 //
-// SSH authenticates the peer, launches the Mac worker and exchanges an
+// SSH authenticates the peer, launches the host's worker and exchanges an
 // ephemeral UDP port, the SHA-256 fingerprint of an in-memory TLS 1.3
-// certificate and a secret. With the fingerprint the viewer knows the Mac, and
-// with the secret the Mac knows the viewer. Anybody on the network can reach
+// certificate and a secret. With the fingerprint the viewer knows the host, and
+// with the secret the host knows the viewer. Anybody on the network can reach
 // that port, so without it nobody gets any further.
 //
 // Audio uses unreliable QUIC datagrams; video, control/input, ACKs and bulk
@@ -11,55 +11,38 @@
 // overtake each other, which nobody has to expect who reads the other end, so
 // whatever depends on an order says so. If UDP cannot connect, the session
 // falls back transparently to the already-open SSH pipe.
-#[cfg(any(target_os = "linux", test))]
-use crate::protocol::wire::ABLE;
-use crate::protocol::wire::{AUDIO, CHUNK, HEADER, Header};
-#[cfg(any(target_os = "macos", test))]
-use crate::protocol::wire::{VIDEO, takes_turns};
-#[cfg(any(target_os = "linux", test))]
-use anyhow::Context;
-use anyhow::{Result, anyhow, ensure};
-#[cfg(any(target_os = "linux", test))]
-use quinn::{ClientConfig, crypto::rustls::QuicClientConfig};
-use quinn::{Endpoint, TransportConfig, congestion::CubicConfig};
-#[cfg(any(target_os = "macos", test))]
-use quinn::{ServerConfig, crypto::rustls::QuicServerConfig};
-use rustls::pki_types::CertificateDer;
-#[cfg(any(target_os = "macos", test))]
-use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
-#[cfg(any(target_os = "linux", test))]
+use crate::protocol::wire::{ABLE, AUDIO, CHUNK, HEADER, Header, VIDEO, takes_turns};
+use anyhow::{Context, Result, anyhow, ensure};
+use quinn::{
+    ClientConfig, Endpoint, ServerConfig, TransportConfig,
+    congestion::CubicConfig,
+    crypto::rustls::{QuicClientConfig, QuicServerConfig},
+};
 use rustls::{
     DigitallySignedStruct, SignatureScheme,
     client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
-    pki_types::{ServerName, UnixTime},
+    pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, UnixTime},
 };
 use sha2::{Digest, Sha256};
-#[cfg(any(target_os = "macos", test))]
-use std::io::{BufRead, BufReader};
 use std::{
-    io::{self, Read, Write},
+    io::{self, BufRead, BufReader, Read, Write},
     net::{IpAddr, SocketAddr},
     os::unix::net::UnixStream as StdUnixStream,
     sync::Arc,
     time::Duration,
 };
-#[cfg(any(target_os = "macos", test))]
-use tokio::sync::watch;
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader as AsyncBufReader},
     net::{UnixStream as TokioUnixStream, unix::OwnedWriteHalf},
-    sync::Mutex as AsyncMutex,
+    sync::{Mutex as AsyncMutex, watch},
     task::JoinHandle,
 };
 
 const MAX_CONTROL_FRAME: usize = 64 * 1024;
 /// A viewer that gives up says so. Until then it may still be on its way.
-#[cfg(target_os = "macos")]
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
-#[cfg(any(target_os = "linux", test))]
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(800);
 /// How many may try to get in at the same time.
-#[cfg(any(target_os = "macos", test))]
 const GUESTS: usize = 8;
 /// What the viewer says first, before its secret.
 const HELLO: u8 = b'Q';
@@ -121,7 +104,6 @@ async fn write_unix(w: &AsyncMutex<OwnedWriteHalf>, data: &[u8]) -> bool {
 }
 
 /// How many frames of the viewer the worker has got.
-#[cfg(any(target_os = "macos", test))]
 #[derive(Default)]
 struct Passed {
     commands: watch::Sender<u64>,
@@ -131,7 +113,6 @@ struct Passed {
 /// Hands on what comes on one of the viewer's streams. A large paste doesn't
 /// delay a click, but it is complete when the command comes that uses it, and
 /// whatever was typed after that command stays behind it.
-#[cfg(any(target_os = "macos", test))]
 async fn forward_viewer(
     mut recv: quinn::RecvStream,
     unix_write: Arc<AsyncMutex<OwnedWriteHalf>>,
@@ -183,7 +164,6 @@ fn make_transport() -> Result<TransportConfig> {
 }
 
 /// Until somebody has shown the secret, a hello is all they can send.
-#[cfg(any(target_os = "macos", test))]
 fn make_reserved_transport() -> Result<TransportConfig> {
     let mut transport = make_transport()?;
     transport.max_concurrent_bidi_streams(1u32.into());
@@ -194,14 +174,12 @@ fn make_reserved_transport() -> Result<TransportConfig> {
     Ok(transport)
 }
 
-#[cfg(any(target_os = "linux", test))]
 #[derive(Debug)]
 struct PinnedCertVerifier {
     expected_sha256: String,
     provider: Arc<rustls::crypto::CryptoProvider>,
 }
 
-#[cfg(any(target_os = "linux", test))]
 impl ServerCertVerifier for PinnedCertVerifier {
     fn verify_server_cert(
         &self,
@@ -304,14 +282,12 @@ async fn read_portal_chunk<R: tokio::io::AsyncRead + Unpin>(
     Ok(Some((h, buf)))
 }
 
-#[cfg(target_os = "macos")]
 fn ssh_server_ip() -> Option<IpAddr> {
     let raw = std::env::var("SSH_CONNECTION").ok()?;
     let ip = raw.split_ascii_whitespace().nth(2)?;
     ip.parse::<IpAddr>().ok().filter(|a| !a.is_unspecified())
 }
 
-#[cfg(any(target_os = "linux", test))]
 fn unhex(text: &str) -> Option<Secret> {
     let digits = |b: &u8| matches!(b, b'0'..=b'9' | b'a'..=b'f');
     if text.len() != 64 || !text.as_bytes().iter().all(digits) {
@@ -325,7 +301,6 @@ fn unhex(text: &str) -> Option<Secret> {
 }
 
 /// Where the Mac listens, its certificate's fingerprint and what lets us in.
-#[cfg(any(target_os = "linux", test))]
 fn parse_bootstrap(line: &str) -> Option<(SocketAddr, String, Secret)> {
     let rest = line.strip_prefix("QUIC2 ")?.trim_end_matches(['\r', '\n']);
     let mut parts = rest.split(' ');
@@ -340,7 +315,6 @@ fn parse_bootstrap(line: &str) -> Option<(SocketAddr, String, Secret)> {
     Some((SocketAddr::new(ip, port), fingerprint.to_owned(), secret))
 }
 
-#[cfg(any(target_os = "macos", test))]
 pub enum ServeOutcome {
     Done,
     Fallback(StdUnixStream),
@@ -348,7 +322,6 @@ pub enum ServeOutcome {
 
 /// Only the viewer that came over SSH knows the secret. Others can be faster,
 /// but they neither get anything nor keep that viewer out.
-#[cfg(any(target_os = "macos", test))]
 async fn admit(endpoint: &Endpoint, secret: Secret) -> Option<Viewer> {
     let mut guests = tokio::task::JoinSet::new();
     loop {
@@ -367,10 +340,8 @@ async fn admit(endpoint: &Endpoint, secret: Secret) -> Option<Viewer> {
     }
 }
 
-#[cfg(any(target_os = "macos", test))]
 type Viewer = (quinn::Connection, quinn::SendStream, quinn::RecvStream);
 
-#[cfg(any(target_os = "macos", test))]
 async fn identify(incoming: quinn::Incoming, secret: Secret) -> Result<Viewer> {
     let conn = incoming.await?;
     let (send, mut recv) = conn.accept_bi().await?;
@@ -393,7 +364,6 @@ async fn identify(incoming: quinn::Incoming, secret: Secret) -> Result<Viewer> {
 /// bridge the already-open worker `UnixStream` across QUIC streams and
 /// unreliable datagrams. Returns `Fallback(socket)` if the client falls back
 /// to SSH or fails to connect over UDP within `HANDSHAKE_TIMEOUT`.
-#[cfg(target_os = "macos")]
 pub fn serve(socket: StdUnixStream) -> Result<ServeOutcome> {
     let Some(bind_ip) = ssh_server_ip() else {
         let mut out = io::stdout().lock();
@@ -410,7 +380,6 @@ pub fn serve(socket: StdUnixStream) -> Result<ServeOutcome> {
     )
 }
 
-#[cfg(any(target_os = "macos", test))]
 fn serve_with_io<R, W>(
     socket: StdUnixStream,
     advertised_ip: IpAddr,
@@ -601,7 +570,6 @@ where
     Ok(ServeOutcome::Done)
 }
 
-#[cfg(any(target_os = "linux", test))]
 pub enum ConnectOutcome {
     /// Connected over QUIC; read/write PORTAL2 on the returned local socketpair.
     Quic(StdUnixStream),
@@ -613,7 +581,6 @@ pub enum ConnectOutcome {
     NonQuic(String, StdUnixStream),
 }
 
-#[cfg(any(target_os = "linux", test))]
 fn read_line_unbuffered(sock: &mut StdUnixStream) -> io::Result<String> {
     let mut bytes = Vec::with_capacity(128);
     let mut b = [0u8; 1];
@@ -631,7 +598,6 @@ fn read_line_unbuffered(sock: &mut StdUnixStream) -> io::Result<String> {
     String::from_utf8(bytes).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "non-UTF8"))
 }
 
-#[cfg(any(target_os = "linux", test))]
 async fn dial(addr: SocketAddr, fingerprint: String) -> Result<(Endpoint, quinn::Connection)> {
     let provider = crypto_provider();
     let verifier = Arc::new(PinnedCertVerifier {
@@ -663,7 +629,6 @@ async fn dial(addr: SocketAddr, fingerprint: String) -> Result<(Endpoint, quinn:
 /// Linux viewer side: read the `QUIC2` bootstrap line from `ssh_sock`, connect
 /// directly over QUIC with exact SHA-256 certificate pinning, and return a
 /// local `UnixStream` speaking standard PORTAL2 to `view()`.
-#[cfg(any(target_os = "linux", test))]
 pub fn connect(mut ssh_sock: StdUnixStream) -> Result<ConnectOutcome> {
     let prev_timeout = ssh_sock.read_timeout().ok().flatten();
     let _ = ssh_sock.set_read_timeout(Some(Duration::from_secs(10)));
@@ -722,7 +687,6 @@ pub fn connect(mut ssh_sock: StdUnixStream) -> Result<ConnectOutcome> {
 
 /// Keeps ssh, which ends with this. The Mac closes the session along with ssh, so
 /// if that comes first, either the Mac's side died, or only ssh lost its network.
-#[cfg(any(target_os = "linux", test))]
 async fn watch_ssh(ssh: StdUnixStream, conn: quinn::Connection) -> Result<()> {
     ssh.set_nonblocking(true)?;
     let mut ssh = TokioUnixStream::from_std(ssh)?;
@@ -740,7 +704,6 @@ async fn watch_ssh(ssh: StdUnixStream, conn: quinn::Connection) -> Result<()> {
     Ok(())
 }
 
-#[cfg(any(target_os = "linux", test))]
 async fn run_client_bridge(
     conn: &quinn::Connection,
     secret: Secret,

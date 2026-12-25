@@ -120,12 +120,11 @@ mod tests {
         );
         let apps = dir.path().join("applications");
         let file = apps.join("omaportal-mirror-1234567890abcdef-org.example.App.desktop");
-        assert!(
-            std::process::Command::new("desktop-file-validate")
-                .arg(file)
-                .status()?
-                .success()
-        );
+        let validate = |file| {
+            let mut tool = std::process::Command::new("desktop-file-validate");
+            tool.arg(file).status().is_ok_and(|status| status.success())
+        };
+        assert!(cfg!(target_os = "macos") || validate(file));
         window.bundle = "../other".into();
         assert!(window.install(dir.path(), &m).is_err());
         Ok(())

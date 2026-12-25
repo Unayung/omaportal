@@ -3544,8 +3544,10 @@ dependencies = [
  "base64",
  "cairo-rs",
  "cc",
+ "icu_normalizer",
  "libc",
  "omaportal-proto",
+ "omaportal-sdl",
  "omaportal-session",
  "opusic-sys",
  "pkg-config",
@@ -3596,6 +3598,14 @@ dependencies = [
  "rustls",
  "sha2 0.10.9",
  "tokio",
+]
+
+[[package]]
+name = "omaportal-sdl"
+version = "0.4.0"
+dependencies = [
+ "cc",
+ "sdl3-src",
 ]
 
 [[package]]
@@ -4752,6 +4762,12 @@ name = "scopeguard"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
+
+[[package]]
+name = "sdl3-src"
+version = "3.4.22"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2cbd7913d7516da9b6b06701ef3b0b6f0aaba998d3ab8845c87cddd649ba30bd"
 
 [[package]]
 name = "sdl3-sys"

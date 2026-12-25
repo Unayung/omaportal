@@ -14,12 +14,15 @@ import sys
 
 PROGRAMS = {"darwin": ["omaportal-host"]}.get(
     sys.platform, ["omaportal-client", "omaportal-launcher", "omaportal-unlock"])
+# Only the build needs these, but what they bring ends up in the programs, too. Where its licenses are.
+SOURCES = {"sdl3-src": ["SDL", "SDL/src/video/yuv2rgb"]}
 TEXTS = re.compile(r"(licen[cs]e|copying|notice|copyright|unlicense)([-_.].*)?", re.I)
 
 
 def linked(metadata):
     """All packages that end up in the programs. Tests and build tools don't."""
     nodes = {node["id"]: node for node in metadata["resolve"]["nodes"]}
+    sources = {p["id"] for p in metadata["packages"] if p["name"] in SOURCES}
     todo = [p["id"] for p in metadata["packages"] if p["name"] in PROGRAMS]
     found = set()
     while todo:
@@ -27,7 +30,7 @@ def linked(metadata):
         if package not in found:
             found.add(package)
             todo += [dep["pkg"] for dep in nodes[package]["deps"]
-                     if any(kind["kind"] is None for kind in dep["dep_kinds"])]
+                     if dep["pkg"] in sources or any(kind["kind"] is None for kind in dep["dep_kinds"])]
     return [p for p in metadata["packages"] if p["id"] in found]
 
 
@@ -43,7 +46,8 @@ def main():
             continue  # Omaportal's own
         name = f"{package['name']} {package['version']}"
         folder = Path(package["manifest_path"]).parent
-        files = sorted(p for p in folder.iterdir() if p.is_file() and TEXTS.fullmatch(p.name))
+        places = [folder / place for place in SOURCES.get(package["name"], ["."])]
+        files = sorted(p for place in places for p in place.iterdir() if p.is_file() and TEXTS.fullmatch(p.name))
         if package["license_file"]:
             files.append(folder / package["license_file"])
         for text in {p.read_text(encoding="utf-8", errors="replace").strip() for p in files}:

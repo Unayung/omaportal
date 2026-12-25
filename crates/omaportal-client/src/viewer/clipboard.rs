@@ -1,7 +1,8 @@
 //! What is copied on one computer and pasted on the other.
 use super::system::{self, selection::Selection};
-use crate::protocol::MAX_TRANSFER;
+use crate::{protocol::MAX_TRANSFER, trouble};
 use anyhow::{Context, Result, bail, ensure};
+use icu_normalizer::ComposingNormalizerBorrowed;
 use omaportal_session::settings::runtime;
 use std::{
     fs,
@@ -38,6 +39,8 @@ pub fn files(paths: &[PathBuf]) -> Result<Vec<u8>> {
             .file_name()
             .and_then(|s| s.to_str())
             .context("Invalid filename")?;
+        // Macs may write accents apart from their letters. Others see the parts.
+        let name = ComposingNormalizerBorrowed::new_nfc().normalize(name);
         ensure!(
             name.len() <= 255 && !name.contains(':'),
             "Unsupported filename"
@@ -196,7 +199,7 @@ pub fn publish(packet: Vec<u8>, selection: Option<(&Selection, u64)>) -> Result<
 }
 pub fn notify(error: &str) {
     // Tests don't bother whoever runs them.
-    if cfg!(test) || !system::tell("omaportal transfer", error) {
+    if cfg!(test) || !trouble::tell("omaportal transfer", error) {
         eprintln!("Omaportal transfer failed: {error}");
     }
 }
@@ -204,7 +207,7 @@ pub fn notify(error: &str) {
 fn file_round_trip() -> Result<()> {
     let root = tempfile::tempdir()?;
     let a = root.path().join("a b#界");
-    let b = root.path().join("empty");
+    let b = root.path().join("empty e\u{301}");
     fs::write(&a, [0, 255, 2])?;
     fs::write(&b, [])?;
     let link = root.path().join("symlink");
@@ -215,6 +218,7 @@ fn file_round_trip() -> Result<()> {
     assert_eq!(staged.files.len(), 2);
     assert_eq!(fs::read(&staged.files[0])?, [0, 255, 2]);
     assert_eq!(staged.files[0].file_name(), Some("a b#界".as_ref()));
+    assert_eq!(staged.files[1].file_name(), Some("empty é".as_ref()));
     for bytes in [
         &packet[1..packet.len() - 1],
         b"\0\x03\0\0\0\0../",

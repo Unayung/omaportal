@@ -235,7 +235,7 @@ impl Display {
     pub fn shares_shortcuts(&self) -> bool {
         self.with_desktop(|_| true)
     }
-    pub fn lend_key(&self, raw: u16, held: i32) -> bool {
+    pub fn lend_key(&self, _: SDL_Keycode, raw: u16, held: i32) -> bool {
         self.with_desktop(|d| d.key(self.window, raw, held))
     }
     /// Turn a held mouse button into the desktop's. Leaves shortcuts to it.

@@ -9,7 +9,7 @@
 #endif
 void omaportal_window_icon(SDL_Window *window, const uint8_t *png, size_t len) {
 #if SDL_VERSION_ATLEAST(3, 4, 0)
-    if (!SDL_LoadPNG_IO || !len)
+    if (!&SDL_LoadPNG_IO || !len)
         return;
     SDL_IOStream *io = SDL_IOFromConstMem(png, len);
     SDL_Surface *surface = io ? SDL_LoadPNG_IO(io, true) : NULL;

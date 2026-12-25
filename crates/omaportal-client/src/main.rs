@@ -1,5 +1,6 @@
 mod clock;
 mod helper;
+#[cfg(target_os = "linux")]
 mod manager;
 mod viewer;
 
@@ -44,7 +45,7 @@ fn report_viewer_error(err: &anyhow::Error) {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or("Run the same command in a terminal for details.");
-    viewer::tell("Omaportal could not connect", body);
+    trouble::tell("Omaportal could not connect", body);
 }
 
 fn main() -> anyhow::Result<()> {
@@ -52,6 +53,7 @@ fn main() -> anyhow::Result<()> {
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     match args.first().and_then(|a| a.to_str()) {
         Some("doctor") => return exec_sibling("doctor", &args[1..]),
+        #[cfg(target_os = "linux")]
         Some("manager") => return manager::run(),
         Some(viewer::PROMPT) => viewer::ask_password(&args[1..]),
         Some("unlock") => return exec_sibling("omaportal-unlock", &args[1..]),

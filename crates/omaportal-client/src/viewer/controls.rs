@@ -537,7 +537,7 @@ impl Controls {
         // can also change it independently of our fullscreen button.
         let full = d.full();
         let wanted = match &self.shortcuts {
-            Some(s) => self.holds_shortcut(s),
+            Some(s) => system::KEEPS_SHORTCUTS && self.holds_shortcut(s),
             None => self.capture || full,
         };
         let grab = self.allowed && !self.bench && wanted;
@@ -618,6 +618,7 @@ impl Controls {
             Stroke::Key
         };
         let taken = self.shortcuts.as_ref().is_some_and(|s| s.taken(&k, flags));
+        let key = k.key;
         if self.bar.app && k.down && k.key == SDLK_Q && flags & COMMAND != 0 && !taken {
             change.action = Some(Disconnect);
         } else if self.shortcut == Some(k.key) {
@@ -633,7 +634,7 @@ impl Controls {
         } else if let Some(s) = &mut self.shortcuts
             && !self.yielded
             && s.route(&mut k, flags, Instant::now(), |raw, held| {
-                d.lend_key(raw, held)
+                d.lend_key(key, raw, held)
             }) == Verdict::Consumed
         {
             // The desktop's, unless it hands the key back.
@@ -1865,7 +1866,7 @@ mod tests {
         unsafe {
             SDL_SetHintWithPriority(
                 SDL_HINT_VIDEO_DRIVER,
-                c"offscreen".as_ptr(),
+                c"offscreen,dummy".as_ptr(),
                 SDL_HINT_OVERRIDE,
             );
             SDL_SetHintWithPriority(SDL_HINT_AUDIO_DRIVER, c"dummy".as_ptr(), SDL_HINT_OVERRIDE);

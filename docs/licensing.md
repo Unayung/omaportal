@@ -39,8 +39,8 @@ obligations.
   third-party notices intact. The launcher draws inline paths and obtains
   app icons from the connected Mac. Do not bundle users' icons, previews
   or captures with a release.
-- Review the two lockfiles on every dependency update. At this review they
-  covered 691 distinct registry package/version pairs, including optional,
+- Review the lockfile on every dependency update. At this review it
+  covered 711 distinct registry package/version pairs, including optional,
   build-only and other-platform dependencies. All had registry checksums
   and declared license metadata. This count is not a binary inventory.
 
@@ -126,8 +126,10 @@ workflow only makes a draft.
    [Opus 1.6.1](https://ftp.osuosl.org/pub/xiph/releases/opus/opus-1.6.1.tar.gz)
    COPYING byte for byte. Include that notice with binaries and reverify it
    on upgrades or custom builds. See [Opus licensing](https://opus-codec.org/license/).
-4. **Other native components.** Check [SDL3](https://www.libsdl.org/license.php)
-   (zlib), [Cairo](https://www.cairographics.org/) (LGPL 2.1 or MPL 1.1),
+4. **Other native components.** On macOS, `omaportal-sdl` compiles
+   [SDL3](https://www.libsdl.org/license.php) (zlib) into the viewer, without
+   its hidapi. Its license is in `THIRD_PARTY_LICENSES.txt`. Check
+   [Cairo](https://www.cairographics.org/) (LGPL 2.1 or MPL 1.1),
    FreeType, fontconfig, Wayland, xkbcommon, Vulkan and optional desktop
    tools separately. Distinguish system prerequisites from libraries or
    resources actually included. The excluded helper uses

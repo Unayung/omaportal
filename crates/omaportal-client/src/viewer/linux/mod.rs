@@ -44,6 +44,10 @@ pub const DESKTOPS: [&CStr; 2] = [c"wayland", c"x11"];
 #[cfg(test)]
 pub const RENDERERS: [&CStr; 3] = [c"opengl", c"opengles2", c"software"];
 
+/// The desktop acts on every shortcut it knows, and a window only gets those that
+/// it asks for.
+pub const KEEPS_SHORTCUTS: bool = true;
+
 /// What a window needs for as long as it is open.
 #[derive(Default)]
 pub struct Extras {
@@ -75,8 +79,8 @@ fn wayland(window: *mut SDL_Window) -> Option<(Connection, WlSurface)> {
     Some((connection, surface))
 }
 
-/// Before SDL starts.
-pub fn prepare() {
+/// Returns whether SDL can show windows now.
+pub fn start() -> bool {
     // Some SDL builds prefer Xwayland even when a Wayland socket is
     // advertised. Respect user driver lists and offscreen test hints.
     if ["WAYLAND_DISPLAY", "WAYLAND_SOCKET"]
@@ -92,6 +96,7 @@ pub fn prepare() {
             )
         };
     }
+    unsafe { SDL_Init(SDL_INIT_VIDEO) }
 }
 
 /// Whether keys arrive that the input method already used.
@@ -111,17 +116,6 @@ pub struct Claim(#[allow(dead_code)] UnixDatagram);
 pub fn claim(name: &str) -> Option<Claim> {
     let address = SocketAddr::from_abstract_name(format!("omaportal.{name}")).ok()?;
     UnixDatagram::bind_addr(&address).ok().map(Claim)
-}
-
-/// Says something outside of any window. Returns whether anybody can see it.
-pub fn tell(title: &str, text: &str) -> bool {
-    Command::new("timeout")
-        .args(["-k", "1", "2", "notify-send", "--", title, text])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
 }
 
 /// Where this desktop puts downloads, if it says so.

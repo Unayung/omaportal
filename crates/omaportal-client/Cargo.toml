@@ -12,22 +12,34 @@ path = "src/main.rs"
 [dependencies]
 anyhow = "1"
 base64 = "0.22"
-cairo-rs = { version = "0.22", default-features = false }
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 omaportal-proto = { path = "../omaportal-proto" }
 omaportal-session = { path = "../omaportal-session" }
 libc = "0.2"
-opusic-sys = "0.7"
 sdl3-sys = "0.7.4"
 serde_json = "1"
 tempfile = "3"
 url = "2"
+zeroize = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+cairo-rs = { version = "0.22", default-features = false }
+opusic-sys = "0.7"
 wayland-backend = { version = "0.3", features = ["client_system", "dlopen"] }
 wayland-client = { version = "0.31", features = ["system"] }
 wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
 wayland-protocols-misc = { version = "0.3", features = ["client"] }
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
-zeroize = "1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+omaportal-sdl = { path = "../omaportal-sdl" }
+# Uses the libopus that the host is built with, too.
+opusic-sys = { version = "0.7", default-features = false }
+# The crate above has SDL already.
+sdl3-sys = { version = "0.7.4", features = ["no-link"] }
 
 [build-dependencies]
 cc = "1"
+
+[target.'cfg(target_os = "linux")'.build-dependencies]
 pkg-config = "0.3"

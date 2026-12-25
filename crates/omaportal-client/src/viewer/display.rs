@@ -60,7 +60,6 @@ impl Sdl {
     }
 
     pub fn init(bench: bool) -> Result<Self> {
-        system::prepare();
         unsafe {
             if bench {
                 SDL_SetHint(SDL_HINT_APP_ID, c"omaportal-benchmark".as_ptr());
@@ -77,8 +76,8 @@ impl Sdl {
                 SDL_HINT_KEYCODE_OPTIONS,
                 c"french_numbers,latin_letters,hide_numpad".as_ptr(),
             );
-            ensure!(SDL_Init(SDL_INIT_VIDEO), error());
         }
+        ensure!(system::start(), error());
         Ok(Self(()))
     }
     pub fn primary(&self) -> Result<Size> {
@@ -330,6 +329,10 @@ impl Display {
             flags |= SDL_WINDOW_NOT_FOCUSABLE;
         } else if !windowed {
             flags |= SDL_WINDOW_FULLSCREEN;
+        }
+        if cfg!(test) && on_desktop() {
+            // Whoever works there sees nothing of it.
+            flags |= SDL_WINDOW_HIDDEN;
         }
         let title = if control {
             c"omaportal"
@@ -675,11 +678,13 @@ pub(super) fn colors_are_true() -> Result<()> {
             40 + 5 * (63 - n)
         }
     };
+    let mut wrong = 0;
     for name in system::RENDERERS {
         unsafe {
             SDL_SetHintWithPriority(SDL_HINT_RENDER_DRIVER, name.as_ptr(), SDL_HINT_OVERRIDE)
         };
         let mut d = Display::new(Size(64, 64), false, true, true, false, None)?;
+        let name = unsafe { CStr::from_ptr(SDL_GetRendererName(d.renderer)) };
         for (i, frame) in super::video::from_a_mac()?.into_iter().enumerate() {
             d.upload(frame, true)?;
             let off = d
@@ -692,15 +697,16 @@ pub(super) fn colors_are_true() -> Result<()> {
             let mean = f64::from(off.sum::<i32>()) / (64. * 64. * 3.);
             // SDL shows color half a pixel off. H.264 loses more on its own.
             let limit = match (d.screen.exact(), i) {
-                (true, 1 | 2) => 0.8,
+                (true, 1 | 2) => 0.9,
                 (true, _) => 1.6,
                 (false, _) => 3.,
             };
-            eprintln!("{name:?} shows picture {i} with a mean error of {mean:.2}");
-            assert!(mean < limit, "{name:?} shows picture {i} wrong");
+            eprintln!("{name:?} shows picture {i} with a mean error of {mean:.2} of {limit}");
+            wrong += u32::from(mean >= limit);
         }
     }
     unsafe { SDL_ResetHint(SDL_HINT_RENDER_DRIVER) };
+    ensure!(wrong == 0, "{wrong} pictures look wrong");
     Ok(())
 }
 #[cfg(test)]

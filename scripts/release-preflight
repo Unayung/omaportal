@@ -18,6 +18,7 @@ LOCKS = {
         ("omaportal-session", None),
         ("omaportal-host", None),
         ("omaportal-client", None),
+        ("omaportal-sdl", None),
         ("omaportal-launcher", None),
         ("omaportal-unlock", None),
         ("xattr", "0.2.3"),
@@ -28,6 +29,7 @@ CRATES = (
     "crates/omaportal-session/Cargo.toml",
     "crates/omaportal-host/Cargo.toml",
     "crates/omaportal-client/Cargo.toml",
+    "crates/omaportal-sdl/Cargo.toml",
     "crates/omaportal-launcher/Cargo.toml",
     "crates/omaportal-unlock/Cargo.toml",
 )

@@ -1,5 +1,5 @@
 use crate::protocol::{H264, HEVC, HEVC_444, Size, wire::VIDEO_LIMIT};
-use crate::viewer::video::{Codec, announced, restart_point};
+use crate::viewer::video::{Codec, announced, units};
 use anyhow::{Context, Result, ensure};
 use sdl3_sys::everything::{SDL_COLORSPACE_YUV_DEFAULT, SDL_Colorspace, SDL_Renderer, SDL_Texture};
 use std::{
@@ -374,6 +374,26 @@ fn software_replays_references_without_a_gpu() -> Result<()> {
     Ok(())
 }
 
+// An IDR without parameter sets is not an independent replay point. Returns the
+// set that says what kind of pictures follow.
+fn restart_point(codec: Codec, data: &[u8]) -> Option<&[u8]> {
+    let (mut sps, mut pps) = (None, false);
+    let mut units = units(data).peekable();
+    while let Some(unit) = units.next() {
+        match (codec, unit[0] & 31, unit[0] >> 1 & 63) {
+            (Codec::H264, 7, _) | (Codec::Hevc, _, 33) => {
+                let rest = units.peek().map_or(0, |next| next.len() + 3);
+                sps = Some(&unit[..unit.len() - rest]);
+            }
+            (Codec::H264, 8, _) | (Codec::Hevc, _, 34) => pps = true,
+            (Codec::H264, 5, _) | (Codec::Hevc, _, 16..=21) => return sps.filter(|_| pps),
+            (Codec::H264, 1..=4, _) | (Codec::Hevc, _, 0..=9) => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 impl Decoder {
     /// It takes nothing more from now on.
@@ -383,6 +403,26 @@ impl Decoder {
     fn kept(&self) -> Option<usize> {
         self.history.as_ref().map(Vec::len)
     }
+}
+
+#[test]
+fn replay_boundaries() {
+    let h264 = |data| restart_point(Codec::H264, data);
+    let whole = [0, 0, 0, 1, 0x67, 2, 0, 0, 1, 0x68, 3, 0, 0, 1, 0x65];
+    assert_eq!(h264(&whole), Some(&whole[4..6]));
+    assert_eq!(h264(&[0, 0, 1, 0x65]), None);
+    assert_eq!(h264(&[0, 0, 1, 0x67, 0, 0, 1, 0x68, 0, 0, 1, 0x41]), None);
+    assert_eq!(
+        h264(&[0, 0, 1, 0x67, 0, 0, 1, 0x68, 0, 0, 3, 1, 0x65]),
+        None
+    );
+    let hevc = |kinds: &[u8]| {
+        let unit = |kind| [0, 0, 1, kind << 1, 1];
+        let data = kinds.iter().copied().flat_map(unit).collect::<Vec<_>>();
+        restart_point(Codec::Hevc, &data).is_some_and(|sps| *sps == [33 << 1, 1])
+    };
+    assert!(hevc(&[32, 33, 34, 39, 19]) && hevc(&[32, 33, 34, 20]));
+    assert!(!hevc(&[19]) && !hevc(&[32, 33, 34, 1]));
 }
 
 #[test]

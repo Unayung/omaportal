@@ -5,6 +5,7 @@ members = [
     "crates/omaportal-session",
     "crates/omaportal-host",
     "crates/omaportal-client",
+    "crates/omaportal-sdl",
     "crates/omaportal-launcher",
     "crates/omaportal-unlock",
 ]

@@ -1,20 +1,21 @@
-//! Small Linux IPC client shared by the viewer and GPUI launcher.
-use crate::settings::{Machine, Machines};
+//! How the viewer and the launcher talk to the manager.
+use crate::{
+    settings::{Machine, Machines},
+    system,
+};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
     env, fs,
     io::{self, Read, Write},
     os::{
-        fd::{AsRawFd, FromRawFd},
+        fd::AsRawFd,
         unix::{
             fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt},
             net::UnixStream,
         },
     },
     path::{Path, PathBuf},
-    process::{Command, Stdio},
-    thread,
     time::{Duration, Instant},
 };
 
@@ -68,7 +69,7 @@ pub fn setup_dir(dir: &Path) -> Result<()> {
 }
 
 pub fn directory() -> Result<PathBuf> {
-    let root = crate::settings::runtime().context("Missing XDG_RUNTIME_DIR")?;
+    let root = crate::settings::runtime().context("Missing runtime directory")?;
     // ssh expands tokens in ControlPath even when specified with -S.
     ensure!(
         root.canonicalize()? == root
@@ -92,22 +93,8 @@ pub fn socket_file(path: &Path) -> Result<u64> {
 }
 
 pub fn check_peer(socket: &UnixStream) -> Result<()> {
-    let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
-    let mut len = size_of_val(&cred) as libc::socklen_t;
-    // SAFETY: the kernel writes at most len bytes to the supplied ucred.
-    let rc = unsafe {
-        libc::getsockopt(
-            socket.as_raw_fd(),
-            libc::SOL_SOCKET,
-            libc::SO_PEERCRED,
-            (&raw mut cred).cast(),
-            &mut len,
-        )
-    };
-    ensure!(
-        rc == 0 && len as usize == size_of_val(&cred) && cred.uid == unsafe { libc::geteuid() },
-        "Wrong Omaportal peer"
-    );
+    let user = system::peer(socket)?;
+    ensure!(user == unsafe { libc::geteuid() }, "Wrong Omaportal peer");
     Ok(())
 }
 
@@ -123,54 +110,17 @@ fn connect(dir: &Path) -> Result<UnixStream> {
     for (dst, src) in addr.sun_path.iter_mut().zip(bytes) {
         *dst = *src as _;
     }
-    // SAFETY: fresh fd transferred once, sockaddr_un is initialized and NUL terminated.
-    let socket = unsafe {
-        let fd = libc::socket(
-            libc::AF_UNIX,
-            libc::SOCK_STREAM | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC,
-            0,
-        );
-        if fd < 0 {
-            return Err(io::Error::last_os_error().into());
-        }
-        let socket = UnixStream::from_raw_fd(fd);
-        if libc::connect(fd, (&raw const addr).cast(), size_of_val(&addr) as _) != 0 {
-            return Err(io::Error::last_os_error().into());
-        }
-        socket
-    };
+    let socket = UnixStream::from(system::socket()?);
+    // SAFETY: sockaddr_un is initialized and NUL terminated.
+    if unsafe {
+        let size = size_of_val(&addr) as _;
+        libc::connect(socket.as_raw_fd(), (&raw const addr).cast(), size)
+    } != 0
+    {
+        return Err(io::Error::last_os_error().into());
+    }
     check_peer(&socket)?;
     Ok(socket)
-}
-
-fn start(dir: &Path) -> Result<UnixStream> {
-    ensure!(
-        crate::settings::installation().is_some(),
-        "Manager is not installed"
-    );
-    let start = Instant::now();
-    let mut ctl = Command::new("systemctl")
-        .args(["--user", "start", "--no-block", "omaportal-manager.service"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
-    let mut done = false;
-    while start.elapsed() < Duration::from_millis(500) {
-        if !done && let Ok(Some(exit)) = ctl.try_wait() {
-            ensure!(exit.success(), "Cannot start manager");
-            done = true;
-        }
-        if done && let Ok(socket) = connect(dir) {
-            return Ok(socket);
-        }
-        thread::sleep(Duration::from_millis(10));
-    }
-    if !done {
-        let _ = ctl.kill();
-        let _ = ctl.wait();
-    }
-    bail!("Manager startup timed out")
 }
 
 // Probe first, including on non-systemd desktops with a foreground manager.
@@ -186,7 +136,7 @@ pub fn open(autostart: impl FnOnce() -> bool) -> Result<UnixStream> {
                 )
             }) && autostart() =>
         {
-            start(&dir)
+            system::start_manager(|| connect(&dir))
         }
         other => other,
     }

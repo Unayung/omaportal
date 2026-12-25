@@ -1,12 +1,14 @@
 use crate::settings::{self, Machine, valid};
 use crate::trouble::{Kind, Trouble};
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use std::{
     fs,
-    io::Write,
+    io::{self, Read, Write},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
-    time::Duration,
+    process::{Command, Output, Stdio},
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
 };
 
 #[path = "manager/client.rs"]
@@ -55,12 +57,15 @@ pub fn transport(host: &str, path: Option<&Path>, master: bool) -> Command {
     ssh
 }
 
-pub const BRIDGE: &str =
-    "exec ~/Applications/Omaportal.app/Contents/MacOS/omaportal --bridge";
+pub const BRIDGE: &str = "exec ~/Applications/Omaportal.app/Contents/MacOS/omaportal --bridge";
 
 fn query_reply(host: &str, bytes: Vec<u8>) -> Result<Vec<u8>> {
     if let Some(error) = bytes.strip_prefix(b"ERROR ") {
-        bail!(Trouble::mac(host, "failed", &String::from_utf8_lossy(error)));
+        bail!(Trouble::mac(
+            host,
+            "failed",
+            &String::from_utf8_lossy(error)
+        ));
     }
     Ok(bytes)
 }
@@ -128,6 +133,43 @@ impl LaunchIntent<'_> {
     }
 }
 
+/// Everything that a program says, or nothing if it takes longer than this.
+pub fn output_within(mut command: Command, limit: Duration) -> io::Result<Option<Output>> {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let (tell, ended) = mpsc::channel();
+    let hear = |mut pipe: Box<dyn Read + Send>| {
+        let tell = tell.clone();
+        thread::spawn(move || {
+            let mut all = vec![];
+            let heard = pipe.read_to_end(&mut all).map(|_| all);
+            let _ = tell.send(());
+            heard
+        })
+    };
+    let stdout = hear(Box::new(child.stdout.take().unwrap()));
+    let stderr = hear(Box::new(child.stderr.take().unwrap()));
+    let until = Instant::now() + limit;
+    let left = || until.saturating_duration_since(Instant::now());
+    let in_time = (0..2).all(|_| ended.recv_timeout(left()).is_ok());
+    if !in_time {
+        let _ = child.kill();
+    }
+    let status = child.wait()?;
+    // Its own helpers may still hold the pipes.
+    if !in_time {
+        return Ok(None);
+    }
+    Ok(Some(Output {
+        status,
+        stdout: stdout.join().unwrap()?,
+        stderr: stderr.join().unwrap()?,
+    }))
+}
+
 /// How long to go without UDP once a firewall seems to be in its way. Trying it
 /// delays a mirror by almost a second.
 const UDP_AGAIN: Duration = Duration::from_secs(3600);
@@ -174,27 +216,21 @@ impl Machine {
         if let Some(reply) = self.managed_query(request) {
             return reply;
         }
-        let ssh = self.ssh(request)?;
-        let mut command = Command::new("timeout");
-        command
-            .args(["-k", "2", "15"])
-            .arg(ssh.get_program())
-            .args(ssh.get_args())
-            .stdin(Stdio::null());
-        let out = command.output()?;
+        let trouble = |kind| Trouble::new(kind, &self.host, "");
+        let out = match output_within(self.ssh(request)?, Duration::from_secs(15)) {
+            Ok(Some(out)) => out,
+            Ok(None) => bail!(trouble(Kind::Silent)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => bail!(trouble(Kind::Client)),
+            Err(e) => return Err(e).context("Could not start ssh"),
+        };
         let said = String::from_utf8_lossy(&out.stderr);
         // The CLI shows SSH diagnostics directly. The launcher needs one line.
         if request == "targets" {
             eprint!("{said}");
         }
         if !out.status.success() {
-            let code = out.status.code();
-            bail!(if code == Some(124) {
-                Trouble::new(Kind::Silent, &self.host, "")
-            } else {
-                Trouble::ssh(&self.host, code, &said)
-                    .unwrap_or_else(|| Trouble::new(Kind::Dropped, &self.host, ""))
-            });
+            let known = Trouble::ssh(&self.host, out.status.code(), &said);
+            bail!(known.unwrap_or_else(|| trouble(Kind::Dropped)));
         }
         query_reply(&self.host, out.stdout)
     }
@@ -256,7 +292,10 @@ mod tests {
         assert!(silent(&note));
         // Later, a single failure is enough to leave it alone again.
         let old = std::time::SystemTime::now() - UDP_AGAIN;
-        fs::File::options().append(true).open(&note)?.set_modified(old)?;
+        fs::File::options()
+            .append(true)
+            .open(&note)?
+            .set_modified(old)?;
         assert!(!silent(&note));
         note_silence(&note)?;
         assert!(silent(&note));
@@ -264,8 +303,35 @@ mod tests {
     }
 
     #[test]
+    fn waits_only_so_long_for_an_answer() -> Result<()> {
+        let shell = |script: &str| {
+            let mut command = Command::new("sh");
+            command.args(["-c", script]);
+            command
+        };
+        let long = Duration::from_secs(20);
+        let out = output_within(shell("echo yes; echo no >&2; exit 3"), long)?.unwrap();
+        assert_eq!(
+            (out.status.code(), &*out.stdout, &*out.stderr),
+            (Some(3), &b"yes\n"[..], &b"no\n"[..])
+        );
+        // More than a pipe holds.
+        let out = output_within(shell("head -c 300000 /dev/zero"), long)?.unwrap();
+        assert_eq!(out.stdout.len(), 300_000);
+        let begun = Instant::now();
+        let late = output_within(shell("echo yes; exec sleep 30"), Duration::from_millis(50))?;
+        assert!(late.is_none() && begun.elapsed() < long);
+        let missing = output_within(Command::new("/nowhere/ssh"), long).unwrap_err();
+        assert_eq!(missing.kind(), io::ErrorKind::NotFound);
+        Ok(())
+    }
+
+    #[test]
     fn queries_preserve_binary_data_and_surface_host_errors() -> Result<()> {
-        assert_eq!(query_reply("m5", b"\x89PNG\0\xff".to_vec())?, b"\x89PNG\0\xff");
+        assert_eq!(
+            query_reply("m5", b"\x89PNG\0\xff".to_vec())?,
+            b"\x89PNG\0\xff"
+        );
         let error = query_reply("m5", b"ERROR permission denied\n".to_vec()).unwrap_err();
         assert_eq!(error.to_string(), "m5 reports a problem. permission denied");
         let m = Machine::default();
@@ -356,7 +422,16 @@ mod tests {
         };
         assert_eq!(
             args(window, &m)[..8],
-            ["window", "42", "--owner", "77", "--bundle", "org.example.Mail", "--app", "Mail"]
+            [
+                "window",
+                "42",
+                "--owner",
+                "77",
+                "--bundle",
+                "org.example.Mail",
+                "--app",
+                "Mail"
+            ]
         );
         assert_eq!(
             args(window, &m)[8..],
