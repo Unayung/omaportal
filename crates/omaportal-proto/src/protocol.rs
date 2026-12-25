@@ -39,6 +39,8 @@ pub const TEXT: i32 = 1;
 pub const IMAGE: i32 = 2;
 /// A password. Clipboard managers must not record it.
 pub const CONCEALED: i32 = 4;
+/// Only for a host that says it takes them.
+pub const FILES: i32 = 8;
 
 // What Command::Picture asks for. The host falls back to a lower one if it has
 // to, so the viewer goes by what arrives.
@@ -62,7 +64,7 @@ pub const MAC: &str = concat!(
     " offer text hevc menu links drags notifications phases"
 );
 /// The same for a computer that runs Linux.
-pub const LINUX: &str = concat!(env!("CARGO_PKG_VERSION"), " offer text phases linux");
+pub const LINUX: &str = concat!(env!("CARGO_PKG_VERSION"), " offer files text phases linux");
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Abilities {
@@ -72,6 +74,8 @@ pub struct Abilities {
 impl Abilities {
     /// Command::Offer and concealed text.
     pub const OFFER: &str = "offer";
+    /// Files in Command::Offer.
+    pub const FILES: &str = "files";
     /// Command::Text and Command::Caret.
     pub const TEXT: &str = "text";
     /// Command::Picture.
@@ -268,7 +272,8 @@ impl std::str::FromStr for Command {
             Some("C") => Clipboard,
             Some("O") => {
                 let kinds = number()?;
-                ensure!(kinds & (TEXT | IMAGE) != 0 && kinds & !(TEXT | IMAGE | CONCEALED) == 0);
+                let content = TEXT | IMAGE | FILES;
+                ensure!(kinds & content != 0 && kinds & !(content | CONCEALED) == 0);
                 Offer(kinds, next(&mut fields)?, next(&mut fields)?)
             }
             Some("T") => {

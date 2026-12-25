@@ -1,7 +1,7 @@
 use super::{
     Options,
     display::{Display, Overlays},
-    keys::{Keyboard, mac_key, mods},
+    keys::{Keyboard, keypad, mac_key, mods, pc_key},
     links,
     menu::{self, Outcome},
     overlay::{Action, Action::*, Banner, BannerAction, BannerKind, Bar, List},
@@ -493,6 +493,9 @@ impl Controls {
         if self.shortcuts.is_some() && !d.shares_shortcuts() {
             self.shortcuts = None;
         }
+        if let Some(s) = &mut self.shortcuts {
+            s.linux = tx.linux();
+        }
         if self.allowed && !self.bench && self.bar.app {
             tx.ask_for_links()?;
         }
@@ -608,6 +611,7 @@ impl Controls {
         mut k: SDL_KeyboardEvent,
         change: &mut Change,
     ) -> Result<()> {
+        k.key = keypad(k.key, k.r#mod);
         let flags = self.key_modifiers(&k);
         let listening = k.down && d.listening();
         let typed = (listening && types(k.key)).then(|| d.typed()).flatten();
@@ -681,8 +685,13 @@ impl Controls {
             tx.text(&text)?;
         } else if stroke == Stroke::Taken {
             // It comes back as text, if at all.
-        } else if let Some(code) = mac_key(k.key) {
-            if k.down && k.key == SDLK_V && flags & COMMAND != 0 {
+        } else if let Some(code) = if tx.linux() {
+            pc_key(k.key)
+        } else {
+            mac_key(k.key)
+        } {
+            let pastes = COMMAND | if tx.linux() { CONTROL } else { 0 };
+            if k.down && k.key == SDLK_V && flags & pastes != 0 {
                 // Paste and match style, among others.
                 tx.offer()?;
             }
@@ -899,7 +908,7 @@ impl Controls {
             if !self.unlock_button(b.button, b.down, nx, ny) && self.allowed {
                 self.act();
                 let m = self.modifiers();
-                let menu = b.button != 1 || m & CONTROL != 0;
+                let menu = b.button != 1 || m & CONTROL != 0 || tx.linux();
                 if b.down && (menu || !self.bar.app && ny < MENU_BAR) {
                     tx.offer()?;
                 }
@@ -1498,6 +1507,41 @@ mod tests {
         Ok(())
     }
 
+    fn keys_that_macs_lack(
+        d: &Display,
+        tx: &Sender,
+        expect: &mut impl FnMut(&str) -> Result<()>,
+    ) -> Result<()> {
+        let mut c = Controls::new(true, &Options::default(), false);
+        let mut press = |key, held: SDL_Keymod| {
+            let event = SDL_KeyboardEvent {
+                r#type: SDL_EVENT_KEY_DOWN,
+                key,
+                r#mod: held,
+                down: true,
+                ..Default::default()
+            };
+            c.on_key(d, tx, event, &mut Change::default())
+        };
+        let none = SDL_KMOD_NONE;
+        press(SDLK_INSERT, none)?;
+        press(SDLK_KP_ENTER, none)?;
+        expect("I 1 K 76 1 0 0")?;
+        #[cfg(not(target_os = "macos"))]
+        {
+            press(SDLK_KP_4, none)?;
+            expect("I 1 K 123 1 0 0")?;
+        }
+        press(SDLK_KP_4, SDL_KMOD_NUM)?;
+        expect("I 1 K 86 1 0 0")?;
+        tx.able(&crate::protocol::Abilities::parse("9.0.0 linux"));
+        press(SDLK_INSERT, none)?;
+        press(SDLK_PRINTSCREEN, none)?;
+        expect("I 1 K 114 1 0 0\nI 1 K 105 1 0 0")?;
+        tx.able(&crate::protocol::Abilities::default());
+        Ok(())
+    }
+
     fn links_open_here(
         d: &mut Display,
         tx: &Sender,
@@ -1948,6 +1992,7 @@ mod tests {
         super_is_shared(&d, &tx, &mut expect)?;
         typing_becomes_keys_or_text(&d, &tx, &mut expect)?;
         menus_are_searched_here(&mut d, &tx, &mut expect)?;
+        keys_that_macs_lack(&d, &tx, &mut expect)?;
         links_open_here(&mut d, &tx, &mut expect)?;
         files_are_dragged_out(&d)?;
         fingers_scroll_the_mac(&d, &tx, &mut expect)?;

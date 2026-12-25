@@ -186,7 +186,7 @@ impl Hands {
                     // Whoever sits here may have used their keyboard since.
                     (None, true) => {
                         state.modifiers = !bits;
-                        self.hold(state, bits);
+                        self.hold(state, bits | keys::lock(code));
                     }
                     (None, false) => {}
                 }

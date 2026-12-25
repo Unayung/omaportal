@@ -86,8 +86,56 @@ pub fn mac_key(key: SDL_Keycode) -> Option<i32> {
         SDLK_RIGHT => 124,
         SDLK_DOWN => 125,
         SDLK_UP => 126,
+        SDLK_KP_PERIOD => 65,
+        SDLK_KP_MULTIPLY => 67,
+        SDLK_KP_PLUS => 69,
+        SDLK_KP_DIVIDE => 75,
+        SDLK_KP_ENTER => 76,
+        SDLK_KP_MINUS => 78,
+        SDLK_KP_EQUALS => 81,
+        SDLK_KP_0 => 82,
+        SDLK_KP_1 => 83,
+        SDLK_KP_2 => 84,
+        SDLK_KP_3 => 85,
+        SDLK_KP_4 => 86,
+        SDLK_KP_5 => 87,
+        SDLK_KP_6 => 88,
+        SDLK_KP_7 => 89,
+        SDLK_KP_8 => 91,
+        SDLK_KP_9 => 92,
         _ => return None,
     })
+}
+/// More keys of a PC. They have the numbers of what is in their place on a Mac's
+/// large keyboard.
+pub fn pc_key(key: SDL_Keycode) -> Option<i32> {
+    Some(match key {
+        SDLK_PRINTSCREEN => 105,
+        SDLK_SCROLLLOCK => 107,
+        SDLK_APPLICATION | SDLK_MENU => 110,
+        SDLK_PAUSE => 113,
+        SDLK_INSERT => 114,
+        _ => return mac_key(key),
+    })
+}
+/// What a key of the keypad is without Num Lock. Macs have none.
+pub fn keypad(key: SDL_Keycode, held: SDL_Keymod) -> SDL_Keycode {
+    if cfg!(target_os = "macos") || held.0 & SDL_KMOD_NUM.0 != 0 {
+        return key;
+    }
+    match key {
+        SDLK_KP_0 => SDLK_INSERT,
+        SDLK_KP_1 => SDLK_END,
+        SDLK_KP_2 => SDLK_DOWN,
+        SDLK_KP_3 => SDLK_PAGEDOWN,
+        SDLK_KP_4 => SDLK_LEFT,
+        SDLK_KP_6 => SDLK_RIGHT,
+        SDLK_KP_7 => SDLK_HOME,
+        SDLK_KP_8 => SDLK_UP,
+        SDLK_KP_9 => SDLK_PAGEUP,
+        SDLK_KP_PERIOD => SDLK_DELETE,
+        key => key,
+    }
 }
 pub fn mods(m: SDL_Keymod) -> i32 {
     let mut flags = 0;

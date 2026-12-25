@@ -18,6 +18,21 @@ Super with apps** turns this off.
 **Super+Q** disconnects and leaves the app open. **Shift+Insert** pastes and
 **Ctrl+Insert** copies.
 
+### If the other computer runs Linux
+
+Its apps leave Super to the desktop, as yours do. So does Omaportal, apart from
+what every app can do:
+
+| You press | Who gets it |
+| --- | --- |
+| Super + C, V, X or A | The app. It copies, pastes, cuts or selects everything, in a terminal as well |
+| Everything else with Super | Your desktop |
+| Everything without Super | The app, unless your desktop uses it |
+
+On a Mac, ⌘ takes the place of Super, and with any other letter it is Ctrl for
+the app. The shortcuts of the desktop over there do nothing in an app mirror.
+Ctrl+Alt+Delete can't close its windows, for example.
+
 ## The toolbar
 
 Move the pointer to the middle of the right edge. A tab appears there, and a
@@ -49,21 +64,21 @@ version, Ctrl+Shift+P goes to the Mac.
 
 ## Give a shortcut to the other side
 
-Add `shortcut_owners` to a Mac's `settings` in
-`~/.config/omaportal/machines.json`. This keeps Super+J and Super+K on Linux
-and sends Super+Return and Ctrl+Alt+T to the Mac:
+Add `shortcut_owners` to a computer's `settings` in
+`~/.config/omaportal/machines.json`. This keeps Super+J and Super+K for your
+desktop and sends Super+Return and Ctrl+Alt+T to the app:
 
 ```json
 "shortcut_owners": {
-  "super+j": "linux",
-  "super+k": "linux",
-  "super+return": "mac",
-  "ctrl+alt+t": "mac"
+  "super+j": "desktop",
+  "super+k": "desktop",
+  "super+return": "app",
+  "ctrl+alt+t": "app"
 }
 ```
 
 Close the launcher first and open the mirror again afterwards. A shortcut for
-the Mac needs Super, Ctrl or Alt. With `"super+q": "mac"`, Super+Q quits the app
+the app needs Super, Ctrl or Alt. With `"super+q": "app"`, Super+Q quits the app
 as on a Mac, instead of only closing the mirror.
 
 ## What your desktop has to support

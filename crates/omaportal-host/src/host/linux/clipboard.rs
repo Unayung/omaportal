@@ -3,10 +3,10 @@
 //! here pastes it, and this computer gets its own clipboard back in the end.
 use super::{super::record, mirror};
 use crate::protocol::{
-    CONCEALED, MAX_TRANSFER, TEXT,
+    CONCEALED, FILES, MAX_TRANSFER, TEXT,
     wire::{KEPT, KEPT_FOLDER, KEPT_HERE, KEPT_NOTHING, KEPT_TOO_LARGE, WANTED},
 };
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use omaportal_session::{
     formats::{self, CONCEALED as HINT, best, offered, paths},
     settings::runtime,
@@ -143,12 +143,11 @@ impl Gift {
 
     /// The viewer's answer. It has nothing to give if this is empty.
     fn arrive(&self, packet: &[u8]) {
-        let text = |kind| matches!(kind, b'T' | b'P');
-        let is_text = self.formats[0] != "image/png";
-        *self.content.lock().unwrap() = match packet.split_first() {
-            Some((kind, data)) if text(*kind) == is_text => State::Here(Arc::new(data.into())),
+        let state = match unpacked(packet) {
+            Ok((formats, data)) if formats == self.formats => State::Here(Arc::new(data)),
             _ => State::There,
         };
+        *self.content.lock().unwrap() = state;
         self.arrived.notify_all();
     }
 }
@@ -228,6 +227,8 @@ pub fn offer(kinds: u32, change: u32, heard: u32) {
     if !newer && !known {
         let formats: &[&str] = if kinds & TEXT != 0 {
             &formats::TEXT
+        } else if kinds & FILES != 0 {
+            &["text/uri-list"]
         } else {
             &["image/png"]
         };
@@ -271,6 +272,27 @@ pub fn leave() {
     if let Some((format, content)) = gift.and_then(|gift| gift.leaves()) {
         let _ = formats::serve(&format, &content);
     }
+}
+
+/// What apps here can have of a packet, and what they call it.
+fn unpacked(packet: &[u8]) -> Result<(&'static [&'static str], Vec<u8>)> {
+    let (&kind, data) = packet.split_first().context("Nothing to paste")?;
+    let mut staged = None;
+    let content = match kind {
+        b'T' | b'P' => Content::Text(str::from_utf8(data)?),
+        b'I' => Content::Image(data),
+        b'F' => {
+            let root = runtime().context("No runtime directory")?;
+            Content::Files(&staged.insert(extract(data, &root)?).files)
+        }
+        _ => bail!("Invalid clipboard data"),
+    };
+    let (formats, data) = offered(&content)?;
+    let data = data.into_owned();
+    if let Some(staged) = staged {
+        staged.keep();
+    }
+    Ok((formats, data))
 }
 
 fn earlier(before: &[u8]) -> Option<(String, Vec<u8>)> {
@@ -454,23 +476,9 @@ impl Board {
     }
 
     fn import(&self, packet: &[u8]) -> Result<()> {
-        let (&kind, data) = packet.split_first().context("Nothing to paste")?;
-        let mut staged = None;
-        let content = match kind {
-            b'T' | b'P' => Content::Text(str::from_utf8(data)?),
-            b'I' => Content::Image(data),
-            b'F' => {
-                let root = runtime().context("No runtime directory")?;
-                Content::Files(&staged.insert(extract(data, &root)?).files)
-            }
-            _ => anyhow::bail!("Invalid clipboard data"),
-        };
-        let (formats, data) = offered(&content)?;
-        let state = State::Here(Arc::new(data.into_owned()));
-        self.put(Gift::new(0, formats, kind == b'P', state));
-        if let Some(staged) = staged {
-            staged.keep();
-        }
+        let (formats, data) = unpacked(packet)?;
+        let state = State::Here(Arc::new(data));
+        self.put(Gift::new(0, formats, packet[0] == b'P', state));
         // The key takes another way to Hyprland, and must not overtake this.
         let mut queue = self.connection.new_event_queue::<Events>();
         self.connection.display().sync(&queue.handle(), ());

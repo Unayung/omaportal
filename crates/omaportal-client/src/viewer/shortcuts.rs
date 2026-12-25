@@ -41,9 +41,9 @@ struct Bind {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Owner {
-    Mac,
-    Linux,
-    /// Offer it to the desktop. The Mac gets it if it comes back.
+    App,
+    Desktop,
+    /// Offer it to the desktop. The app gets it if it comes back.
     Ask,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,6 +66,8 @@ pub struct Shortcuts {
     binds: Option<Vec<Bind>>,
     scroll_delay: Duration,
     lent: Vec<Lent>,
+    /// The app runs on Linux, too, where Super is for the desktop as it is here.
+    pub linux: bool,
 }
 
 // The Mac equivalents switch away from, hide or minimize the only window a
@@ -110,7 +112,7 @@ impl Shortcuts {
         let mut owners = BTreeMap::new();
         for (text, owner) in &settings.shortcut_owners {
             match chord(text) {
-                Some((_, held)) if *owner == ShortcutOwner::Mac && held & !SHIFT == 0 => {
+                Some((_, held)) if *owner == ShortcutOwner::App && held & !SHIFT == 0 => {
                     eprintln!("{text:?} can't be given to the app without Super, Ctrl or Alt");
                 }
                 Some(chord) => {
@@ -124,6 +126,7 @@ impl Shortcuts {
             binds: None,
             scroll_delay: Duration::ZERO,
             lent: vec![],
+            linux: false,
         };
         shortcuts.refresh();
         shortcuts
@@ -135,11 +138,12 @@ impl Shortcuts {
             binds: Some(parse_binds(&binds)),
             scroll_delay: Duration::ZERO,
             lent: vec![],
+            linux: false,
         }
     }
     #[cfg(test)]
     pub fn give(&mut self, text: &str) {
-        self.owners.insert(chord(text).unwrap(), ShortcutOwner::Mac);
+        self.owners.insert(chord(text).unwrap(), ShortcutOwner::App);
     }
     /// Pick up shortcuts changed while another window had focus.
     pub fn refresh(&mut self) {
@@ -160,7 +164,7 @@ impl Shortcuts {
     /// no such wish.
     pub fn claims(&self, held: i32) -> bool {
         let mut owners = self.owners.iter();
-        owners.any(|((_, with), owner)| *with == held && *owner == ShortcutOwner::Mac)
+        owners.any(|((_, with), owner)| *with == held && *owner == ShortcutOwner::App)
     }
     pub fn uses(&self, trigger: Trigger, held: i32) -> bool {
         self.bind(&[trigger], held).is_some()
@@ -173,15 +177,15 @@ impl Shortcuts {
     }
     /// Whether it isn't for this window, whatever it would mean here.
     pub fn taken(&self, k: &SDL_KeyboardEvent, held: i32) -> bool {
-        self.wish(k, held).is_some() || self.owner(k, held) == Owner::Linux
+        self.wish(k, held).is_some() || self.owner(k, held) == Owner::Desktop
     }
     fn wish(&self, k: &SDL_KeyboardEvent, held: i32) -> Option<ShortcutOwner> {
         self.owners.get(&(Trigger::Key(k.key.0), held)).copied()
     }
     fn owner(&self, k: &SDL_KeyboardEvent, held: i32) -> Owner {
         match self.wish(k, held) {
-            Some(ShortcutOwner::Mac) => return Owner::Mac,
-            Some(ShortcutOwner::Linux) => return Owner::Linux,
+            Some(ShortcutOwner::App) => return Owner::App,
+            Some(ShortcutOwner::Desktop) => return Owner::Desktop,
             None => {}
         }
         let bind = self.bind(&[Trigger::Key(k.key.0), Trigger::Code(k.raw)], held);
@@ -190,23 +194,30 @@ impl Shortcuts {
             // this one followed Super so closely that the shortcuts were still
             // inhibited.
             return match bind {
-                Some(bind) if !bind.passes => Owner::Linux,
+                Some(bind) if !bind.passes => Owner::Desktop,
                 None if self.binds.is_none() && self.claims(held) => Owner::Ask,
-                _ => Owner::Mac,
+                _ => Owner::App,
             };
         }
         // Without its own input method switch there would be no way to start
         // typing Chinese, whatever letter it is on.
+        if self.linux {
+            // No app takes any of these, but every app copies and pastes.
+            return match k.key {
+                SDLK_A | SDLK_C | SDLK_V | SDLK_X => Owner::App,
+                _ => Owner::Desktop,
+            };
+        }
         if window_key(k.key) || bind.is_some_and(|b| b.input_method) {
-            Owner::Linux
+            Owner::Desktop
         } else if app_key(k.key) {
-            Owner::Mac
+            Owner::App
         } else if self.binds.is_none() {
             Owner::Ask
         } else if bind.is_some() || mac_key(k.key).is_none() {
-            Owner::Linux
+            Owner::Desktop
         } else {
-            Owner::Mac
+            Owner::App
         }
     }
     pub fn route(
@@ -247,7 +258,7 @@ impl Shortcuts {
             return Verdict::Forward;
         }
         let owner = self.owner(k, held);
-        if owner == Owner::Mac || (!lend(k.raw, held) && owner == Owner::Ask) {
+        if owner == Owner::App || (!lend(k.raw, held) && owner == Owner::Ask) {
             return Verdict::Forward;
         }
         let triggers = [Trigger::Key(k.key.0), Trigger::Code(k.raw)];
@@ -374,6 +385,7 @@ mod tests {
             binds,
             scroll_delay: Duration::ZERO,
             lent: vec![],
+            linux: false,
         }
     }
     fn event(key: SDL_Keycode, raw: u16, down: bool, repeat: bool) -> SDL_KeyboardEvent {
@@ -491,6 +503,27 @@ mod tests {
     }
 
     #[test]
+    fn super_is_for_the_desktop_if_the_app_runs_on_linux() {
+        for binds in [None, Some(hyprland_binds())] {
+            let mut s = shortcuts(binds);
+            s.linux = true;
+            for key in [SDLK_A, SDLK_C, SDLK_V, SDLK_X] {
+                assert_eq!(press(&mut s, key, COMMAND, false).1, 0);
+            }
+            for key in [SDLK_W, SDLK_2, SDLK_LEFT, SDLK_RETURN, SDLK_H, SDLK_I] {
+                let (seen, _) = press(&mut s, key, COMMAND, false);
+                assert_eq!(seen, [Consumed; 3], "{:#x}", key.0);
+            }
+            // The desktop would have taken what it uses.
+            for (key, held) in [(SDLK_C, CONTROL), (SDLK_Y, COMMAND | SHIFT)] {
+                assert_eq!(press(&mut s, key, held, false).1, 0);
+            }
+            s.give("super+j");
+            assert_eq!(press(&mut s, SDLK_J, COMMAND, false).1, 0);
+        }
+    }
+
+    #[test]
     fn unlisted_shortcuts_are_offered_to_the_desktop_first() {
         let mut s = shortcuts(None);
         assert_eq!(
@@ -517,8 +550,8 @@ mod tests {
     fn owners_override_the_defaults() {
         let mut s = shortcuts(Some(hyprland_binds()));
         for (text, owner) in [
-            ("Super+J", ShortcutOwner::Linux),
-            ("cmd + right", ShortcutOwner::Mac),
+            ("Super+J", ShortcutOwner::Desktop),
+            ("cmd + right", ShortcutOwner::App),
         ] {
             s.owners.insert(chord(text).unwrap(), owner);
         }
@@ -528,7 +561,7 @@ mod tests {
         // gets back what it uses.
         let long = COMMAND | SHIFT;
         s.owners
-            .insert(chord("super+shift+j").unwrap(), ShortcutOwner::Linux);
+            .insert(chord("super+shift+j").unwrap(), ShortcutOwner::Desktop);
         assert!(!s.claims(long) && !s.claims(CONTROL | OPTION));
         s.give("super+shift+t");
         s.give("ctrl+alt+delete");
@@ -563,7 +596,7 @@ mod tests {
             assert_eq!(chord(bad), None, "{bad}");
         }
         // Without modifiers, it would be all the time.
-        let owners = [("f5", ShortcutOwner::Mac), ("shift+f6", ShortcutOwner::Mac)];
+        let owners = [("f5", ShortcutOwner::App), ("shift+f6", ShortcutOwner::App)];
         let s = Shortcuts::new(&Settings {
             shortcut_owners: owners.map(|(text, owner)| (text.into(), owner)).into(),
             ..Default::default()

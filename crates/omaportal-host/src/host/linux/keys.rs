@@ -65,6 +65,12 @@ pub fn held(modifiers: i32) -> u32 {
         .sum()
 }
 
+/// X11's bit for Num Lock. The viewer has looked at its own, and only sends these keys
+/// if they are numbers.
+pub fn lock(code: u32) -> u32 {
+    if matches!(code, 71..=83) { 16 } else { 0 }
+}
+
 /// F13 to F24 also write text that has no keys. Chromium leaves out every key that it
 /// doesn't know, and these are the ones that nobody misses.
 pub const SPARE: std::ops::RangeInclusive<u32> = 183..=194;

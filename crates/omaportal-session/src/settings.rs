@@ -74,8 +74,12 @@ fn adopt(config: &Path) -> Result<()> {
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum ShortcutOwner {
-    Mac,
-    Linux,
+    /// The app, and so the other computer.
+    #[serde(alias = "mac")]
+    App,
+    /// The desktop of this one.
+    #[serde(alias = "linux")]
+    Desktop,
 }
 
 /// Which notifications of a Mac appear here too.
@@ -284,8 +288,10 @@ mod tests {
         let own = r#"{"smart_shortcuts":false,"shortcut_owners":{"super+j":"linux","super+return":"mac"}}"#;
         let own: Settings = serde_json::from_str(own)?;
         assert!(!own.smart_shortcuts);
-        assert_eq!(own.shortcut_owners["super+j"], ShortcutOwner::Linux);
-        assert_eq!(own.shortcut_owners["super+return"], ShortcutOwner::Mac);
+        assert_eq!(own.shortcut_owners["super+j"], ShortcutOwner::Desktop);
+        assert_eq!(own.shortcut_owners["super+return"], ShortcutOwner::App);
+        let new = serde_json::to_string(&own.shortcut_owners)?;
+        assert_eq!(new, r#"{"super+j":"desktop","super+return":"app"}"#);
         Ok(())
     }
 

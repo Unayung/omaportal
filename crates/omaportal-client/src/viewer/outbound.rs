@@ -5,7 +5,8 @@ use super::{
     system::{self, selection::Selection},
 };
 use crate::protocol::{
-    Abilities, COMMAND, CONCEALED, Command, IMAGE, MAX_TRANSFER, TEXT, Typed,
+    Abilities, COMMAND, CONCEALED, CONTROL, Command, FILES, IMAGE, MAX_TRANSFER, SHIFT, TEXT,
+    Typed,
     wire::{CHUNK, KEPT_FOLDER, KEPT_NOTHING, KEPT_TOO_LARGE},
 };
 use anyhow::{Result, ensure};
@@ -139,6 +140,8 @@ struct State {
     has_links: AtomicBool,
     tells_drags: AtomicBool,
     takes_phases: AtomicBool,
+    takes_files: AtomicBool,
+    linux: AtomicBool,
 }
 pub struct Sender {
     state: Arc<State>,
@@ -212,8 +215,10 @@ impl Transfers {
                     }
                     Request::Gift(change) => {
                         // Whatever was copied in the meantime was never offered.
+                        let files = s.takes_files.load(Ordering::Relaxed);
                         let offered = |bytes: &Vec<u8>| {
-                            matches!(bytes[0], b'T' | b'P' | b'I') && newest().0 == change
+                            matches!((bytes[0], files), (b'T' | b'P' | b'I', _) | (b'F', true))
+                                && newest().0 == change
                         };
                         let bytes = read(None).ok().filter(offered).unwrap_or_default();
                         if let Some(gift) = &mut s.queue.lock().unwrap().gift
@@ -262,6 +267,8 @@ impl Transfers {
     // content of an earlier one.
     fn hear(&self, change: u32) {
         self.heard.fetch_max(change, Ordering::Release);
+        // This is the answer. From now on, it counts what is copied here.
+        *self.copying.lock().unwrap() = None;
     }
     // A paste right after a copy must not send what Linux had before it.
     fn mac_has_newest(&self) -> bool {
@@ -425,6 +432,8 @@ impl Sender {
         able(&self.state.has_links, Abilities::LINKS);
         able(&self.state.tells_drags, Abilities::DRAGS);
         able(&self.state.takes_phases, Abilities::PHASES);
+        able(&self.state.takes_files, Abilities::FILES);
+        able(&self.state.linux, Abilities::LINUX);
     }
     /// Tells a Mac that can do it to send links here, once.
     pub fn ask_for_links(&self) -> Result<()> {
@@ -432,6 +441,11 @@ impl Sender {
             self.send(Command::Link(1))?;
         }
         Ok(())
+    }
+    /// The other computer runs Linux, where Ctrl is for shortcuts and menus are in
+    /// the windows.
+    pub fn linux(&self) -> bool {
+        self.state.linux.load(Ordering::Relaxed)
     }
     pub fn has_menus(&self) -> bool {
         self.state.has_menus.load(Ordering::Relaxed)
@@ -476,9 +490,13 @@ impl Sender {
             && let heard = t.heard.load(Ordering::Acquire)
             && let Some((change, newest)) = t.selection.as_ref().map(|s| s.newest())
             && let Newest::Here { kind, concealed } = newest
-            && let Some(kind @ (b'T' | b'I')) = kind
+            && let Some(kind) = match kind {
+                Some(b'T') => Some(TEXT),
+                Some(b'I') => Some(IMAGE),
+                Some(b'F') if self.state.takes_files.load(Ordering::Relaxed) => Some(FILES),
+                _ => None,
+            }
         {
-            let kind = if kind == b'T' { TEXT } else { IMAGE };
             let kinds = kind | if concealed { CONCEALED } else { 0 };
             t.offered.store(change, Ordering::Relaxed);
             // The Mac knows whether it still has the last offer.
@@ -510,8 +528,12 @@ impl Sender {
         self.state.ready.notify_one();
     }
     pub fn send(&self, cmd: Command) -> Result<()> {
-        if let (Some(t), Command::Key(7 | 8, true, false, COMMAND)) = (&self.transfers, cmd) {
-            *t.copying.lock().unwrap() = Some(Instant::now());
+        if let (Some(t), Command::Key(7 | 8, true, false, held)) = (&self.transfers, cmd) {
+            // Ctrl alone may as well end a program in a terminal.
+            let copies = held == COMMAND || self.linux() && held == CONTROL | SHIFT;
+            if copies {
+                *t.copying.lock().unwrap() = Some(Instant::now());
+            }
         }
         self.enqueue(cmd, false)
     }
@@ -1013,7 +1035,13 @@ mod tests {
         let t = mac.tx.transfers.as_ref().unwrap();
         *t.copying.lock().unwrap() = Instant::now().checked_sub(COPYING);
         mac.tx.paste(None)?;
-        mac.expect(&["X Thi", "COMMIT 3 7"])
+        mac.expect(&["X Thi", "COMMIT 3 7"])?;
+        // Once the answer is here, whatever is copied on Linux is newer.
+        mac.tx.send(Command::Key(8, true, false, COMMAND))?;
+        mac.tx.copied(b"Tfrom the Mac".to_vec(), 3);
+        mac.linux.changed(LINUX_TEXT);
+        mac.tx.paste(None)?;
+        mac.expect(&["I 7 K 8 1 0 8", "X Thi", "COMMIT 4 7"])
     }
 
     #[test]
@@ -1106,6 +1134,17 @@ mod tests {
         release.send(())?;
         assert_eq!(mac.next()?, "I 7 O 1 3 0");
         assert_eq!(ask(&mut mac, 3)?, "GIVE 0 3");
+        // Unless it takes them, and knows that it gets some.
+        mac.tx.able(&Abilities::parse("0.4.0 offer files"));
+        mac.linux.changed(Newest::Here {
+            kind: Some(b'F'),
+            concealed: false,
+        });
+        mac.tx.offer()?;
+        assert_eq!(mac.next()?, "I 7 O 8 4 0");
+        release.send(())?;
+        assert_eq!(ask(&mut mac, 4)?, "X Fsecret");
+        assert_eq!(mac.next()?, "GIVE 2 4");
         Ok(())
     }
 
