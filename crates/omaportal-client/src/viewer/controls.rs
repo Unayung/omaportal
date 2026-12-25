@@ -493,6 +493,7 @@ impl Controls {
         if self.shortcuts.is_some() && !d.shares_shortcuts() {
             self.shortcuts = None;
         }
+        self.keyboard.pc = tx.linux() && !cfg!(target_os = "macos");
         if let Some(s) = &mut self.shortcuts {
             s.linux = tx.linux();
         }

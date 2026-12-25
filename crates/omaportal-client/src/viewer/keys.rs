@@ -177,6 +177,8 @@ pub struct Keyboard {
     pub flags: i32,
     pub hover: Option<Cap>,
     pub pressed: Option<Cap>,
+    /// Neither this computer nor the other one is a Mac.
+    pub pc: bool,
 }
 
 /// How large the keyboard is.
@@ -297,7 +299,18 @@ impl Keyboard {
         *self = Self {
             open: self.open,
             bottom: self.bottom,
+            pc: self.pc,
             ..Self::default()
+        }
+    }
+    /// What is written on this key.
+    pub fn label<'a>(&self, key: &'a Keycap) -> &'a str {
+        match key.cap {
+            Key(SDLK_BACKSPACE) if self.pc => "Backspace",
+            Key(SDLK_LALT) if self.pc => "Alt",
+            Key(SDLK_LGUI) if self.pc => "Super",
+            cap if self.shifted(cap) => &key.shifted,
+            _ => &key.normal,
         }
     }
     pub fn bounds(&self, Size(w, h): Size) -> Rect {
@@ -402,5 +415,18 @@ mod tests {
         );
         k.click(Close);
         assert!(!k.caps);
+    }
+    #[test]
+    fn a_keyboard_without_macs() {
+        let mac = Keyboard::default();
+        let mut pc = Keyboard {
+            pc: true,
+            ..Default::default()
+        };
+        pc.reset();
+        let labels = layout().iter().map(|key| (mac.label(key), pc.label(key)));
+        let differ: Vec<_> = labels.filter(|(mac, pc)| mac != pc).collect();
+        let expected = [("Delete", "Backspace"), ("Option", "Alt"), ("Cmd", "Super")];
+        assert_eq!(differ, expected);
     }
 }

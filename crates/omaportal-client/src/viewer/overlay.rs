@@ -764,11 +764,7 @@ pub fn keyboard(k: Keyboard) -> Result<Image> {
     pen.write("US keyboard", 20., 25.)?;
     for key in keys::layout() {
         let hover = k.hover == Some(key.cap);
-        let label = if k.shifted(key.cap) {
-            &key.shifted
-        } else {
-            &key.normal
-        };
+        let label = k.label(key);
         let Rect(x, y, w, h) = key.rect;
         let single = label.chars().count() == 1;
         let down = k.active(key.cap) || (hover && k.pressed == k.hover);
@@ -785,7 +781,7 @@ pub fn keyboard(k: Keyboard) -> Result<Image> {
             text
         });
         let (x, y) = (x + w / 2., y + h / 2.);
-        let angle = match label.as_str() {
+        let angle = match label {
             "↑" => -HALF,
             "↓" => HALF,
             "←" => PI,
