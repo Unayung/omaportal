@@ -1913,12 +1913,14 @@ mod tests {
     #[test]
     fn offscreen_session() -> Result<()> {
         // Never open a visible window or connect to a real user session in tests.
+        // SDL before 3.4 only takes these two when nothing else is asked for.
+        let screen = if cfg!(target_os = "macos") {
+            c"dummy"
+        } else {
+            c"offscreen"
+        };
         unsafe {
-            SDL_SetHintWithPriority(
-                SDL_HINT_VIDEO_DRIVER,
-                c"offscreen,dummy".as_ptr(),
-                SDL_HINT_OVERRIDE,
-            );
+            SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, screen.as_ptr(), SDL_HINT_OVERRIDE);
             SDL_SetHintWithPriority(SDL_HINT_AUDIO_DRIVER, c"dummy".as_ptr(), SDL_HINT_OVERRIDE);
         }
         let _sdl = Sdl::init(false)?;
