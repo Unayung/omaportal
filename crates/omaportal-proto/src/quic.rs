@@ -10,6 +10,11 @@
 // first and names it in the question, and the host sends something there before it
 // says where it listens. For the firewall, the viewer then answers that.
 //
+// The firewall of a Mac is about programs instead. If a host reaches the viewer there
+// first, it asks the user about that, and what the viewer sends meanwhile gets lost.
+// So a viewer on a Mac names no port yet. It sends something itself, says from which
+// port over SSH, and only then the host does its part.
+//
 // Audio uses unreliable QUIC datagrams; video, control/input, ACKs and bulk
 // clipboard transfers use separate prioritized QUIC streams. Streams can
 // overtake each other, which nobody has to expect who reads the other end, so
@@ -372,7 +377,7 @@ async fn identify(incoming: quinn::Incoming, secret: Secret) -> Result<Viewer> {
 /// bridge the already-open worker `UnixStream` across QUIC streams and
 /// unreliable datagrams. Returns `Fallback(socket)` if the client falls back
 /// to SSH or fails to connect over UDP within `HANDSHAKE_TIMEOUT`. The port is
-/// the one that the viewer comes from.
+/// the one that the viewer comes from, or 0 if it says so later.
 pub fn serve(socket: StdUnixStream, port: u16) -> Result<ServeOutcome> {
     let connection = std::env::var("SSH_CONNECTION").unwrap_or_default();
     let Some((bind_ip, viewer)) = ssh_ends(&connection) else {
@@ -425,16 +430,26 @@ where
         .map_err(|_| anyhow!("Could not get random numbers"))?;
 
     let rt = build_runtime()?;
+    // Whatever comes from there is an answer now. Nobody has to get this, and a
+    // single byte is no QUIC packet.
+    let reach = move |udp: &UdpSocket, port| {
+        let _ = udp.send_to(&[0], (viewer.ip(), port));
+    };
     // Only on the network that SSH came from.
     let listen = async || {
         let udp = UdpSocket::bind((advertised_ip, 0))?;
-        // Whatever comes from there is an answer now. Nobody has to get this, and a
-        // single byte is no QUIC packet.
-        let _ = udp.send_to(&[0], viewer);
+        let later = match viewer.port() {
+            0 => Some(udp.try_clone()?),
+            port => {
+                reach(&udp, port);
+                None
+            }
+        };
         let (config, runtime) = (EndpointConfig::default(), Arc::new(TokioRuntime));
-        Endpoint::new(config, Some(server_config), udp, runtime)
+        let endpoint = Endpoint::new(config, Some(server_config), udp, runtime)?;
+        io::Result::Ok((endpoint, later))
     };
-    let Ok(endpoint) = rt.block_on(listen()) else {
+    let Ok((endpoint, mut later)) = rt.block_on(listen()) else {
         writeln!(ctrl_out, "QUIC_UNAVAILABLE")?;
         ctrl_out.flush()?;
         return Ok(ServeOutcome::Fallback(socket));
@@ -448,7 +463,7 @@ where
     )?;
     ctrl_out.flush()?;
 
-    // Watch SSH stdin for FALLBACK or early disconnect.
+    // Watch SSH stdin for the viewer's port, FALLBACK or early disconnect.
     let (ssh_tx, mut ssh_rx) = tokio::sync::mpsc::unbounded_channel::<bool>();
     std::thread::spawn(move || {
         let mut reader = BufReader::new(&mut ctrl_in);
@@ -461,9 +476,14 @@ where
                     return;
                 }
                 Ok(_) => {
-                    if line.trim_end_matches(['\r', '\n']) == "FALLBACK" {
+                    let line = line.trim_end_matches(['\r', '\n']);
+                    if line == "FALLBACK" {
                         let _ = ssh_tx.send(true);
                         return;
+                    }
+                    let port = line.strip_prefix("PORT ").and_then(|port| port.parse().ok());
+                    if let (Some(port), Some(udp)) = (port, later.take()) {
+                        reach(&udp, port);
                     }
                 }
             }
@@ -644,24 +664,53 @@ async fn dial(
 /// The viewer's end, which exists before the host gets the question.
 pub struct Caller {
     rt: tokio::runtime::Runtime,
-    endpoint: Endpoint,
+    /// There is none yet if the viewer has to send something first.
+    endpoint: Option<Endpoint>,
 }
 impl Caller {
     pub fn new() -> Result<Self> {
+        Self::open(cfg!(target_os = "macos"))
+    }
+
+    fn open(speaks_first: bool) -> Result<Self> {
         let rt = build_runtime()?;
         let open = async || {
             // This can do IPv4, too. Only SSH knows which one it is going to be.
             let both = Endpoint::client((Ipv6Addr::UNSPECIFIED, 0).into());
             both.or_else(|_| Endpoint::client((Ipv4Addr::UNSPECIFIED, 0).into()))
         };
-        let endpoint = rt.block_on(open())?;
+        let endpoint = match speaks_first {
+            true => None,
+            false => Some(rt.block_on(open())?),
+        };
         Ok(Self { rt, endpoint })
+    }
+
+    fn port(&self) -> io::Result<u16> {
+        let own = self.endpoint.as_ref().map(Endpoint::local_addr);
+        Ok(own.transpose()?.map_or(0, |own| own.port()))
     }
 
     /// What a question for QUIC begins with.
     pub fn prefix(&self) -> Result<String> {
-        Ok(format!("quic {}", self.endpoint.local_addr()?.port()))
+        Ok(format!("quic {}", self.port()?))
     }
+}
+
+/// Opens the viewer's port by sending something, and waits until the host has done so,
+/// too. If that gets lost, QUIC may still get through.
+fn speak_first(host: SocketAddr, mut ssh: &StdUnixStream) -> io::Result<UdpSocket> {
+    let any: IpAddr = match host {
+        SocketAddr::V4(_) => Ipv4Addr::UNSPECIFIED.into(),
+        SocketAddr::V6(_) => Ipv6Addr::UNSPECIFIED.into(),
+    };
+    let udp = UdpSocket::bind((any, 0))?;
+    udp.send_to(&[0], host)?;
+    ssh.write_all(format!("PORT {}\n", udp.local_addr()?.port()).as_bytes())?;
+    udp.set_read_timeout(Some(CONNECT_TIMEOUT / 2))?;
+    let _ = udp.recv_from(&mut [0]);
+    udp.set_read_timeout(None)?;
+    Ok(udp)
 }
 
 /// Viewer side: read the `QUIC2` bootstrap line from `ssh_sock`, connect
@@ -681,10 +730,20 @@ pub fn connect(caller: Caller, mut ssh_sock: StdUnixStream) -> Result<ConnectOut
     };
 
     let Caller { rt, endpoint } = caller;
-    let dialled =
-        async { tokio::time::timeout(CONNECT_TIMEOUT, dial(&endpoint, addr, fingerprint)).await };
-    let conn = match rt.block_on(dialled) {
-        Ok(Ok(conn)) => conn,
+    let dialled = async {
+        let endpoint = match endpoint {
+            Some(endpoint) => endpoint,
+            None => {
+                let udp = speak_first(addr, &ssh_sock)?;
+                let (config, runtime) = (EndpointConfig::default(), Arc::new(TokioRuntime));
+                Endpoint::new(config, None, udp, runtime)?
+            }
+        };
+        let conn = tokio::time::timeout(CONNECT_TIMEOUT, dial(&endpoint, addr, fingerprint));
+        anyhow::Ok(conn.await.map(|conn| conn.map(|conn| (endpoint, conn))))
+    };
+    let (endpoint, conn) = match rt.block_on(dialled).unwrap_or_else(|e| Ok(Err(e))) {
+        Ok(Ok(both)) => both,
         problem => {
             let _ = ssh_sock.write_all(b"FALLBACK\n");
             let _ = ssh_sock.flush();
@@ -1150,18 +1209,41 @@ mod tests {
     }
 
     #[test]
+    fn the_host_waits_for_a_viewer_that_speaks_first() -> Result<()> {
+        let udp = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let (_worker, mut ssh, server) = host_for((Ipv4Addr::LOCALHOST, 0).into())?;
+        let host = parse_bootstrap(&read_line_unbuffered(&mut ssh)?).unwrap().0;
+        udp.send_to(&[0], host)?;
+        writeln!(ssh, "PORT {}", udp.local_addr()?.port())?;
+        udp.set_read_timeout(Some(Duration::from_secs(5)))?;
+        assert_eq!(udp.recv_from(&mut [0; 9])?, (1, host));
+        ssh.write_all(b"FALLBACK\n")?;
+        assert!(matches!(server.join().unwrap()?, ServeOutcome::Fallback(_)));
+
+        // That is all it takes.
+        let (worker, ssh, server) = host_for((Ipv4Addr::LOCALHOST, 0).into())?;
+        let outcome = connect(Caller::open(true)?, ssh)?;
+        assert!(matches!(outcome, ConnectOutcome::Quic(_)));
+        drop((outcome, worker));
+        assert!(matches!(server.join().unwrap()?, ServeOutcome::Done));
+        Ok(())
+    }
+
+    #[test]
     #[ignore = "tests/firewall runs it behind one"]
     fn gets_through_a_firewall() -> Result<()> {
-        let caller = Caller::new()?;
-        let port = caller.endpoint.local_addr()?.port();
-        let (worker, ssh, _server) = host_for((Ipv4Addr::LOCALHOST, port).into())?;
-        let ConnectOutcome::Quic(viewer) = connect(caller, ssh)? else {
-            bail!("The viewer didn't get in");
-        };
-        (&worker).write_all(b"PORTAL2 1280 800 1 640 400 0\n")?;
-        let mut greeting = String::new();
-        BufReader::new(viewer).read_line(&mut greeting)?;
-        assert_eq!(greeting, "PORTAL2 1280 800 1 640 400 0\n");
+        for speaks_first in [false, true] {
+            let caller = Caller::open(speaks_first)?;
+            let port = caller.port()?;
+            let (worker, ssh, _server) = host_for((Ipv4Addr::LOCALHOST, port).into())?;
+            let ConnectOutcome::Quic(viewer) = connect(caller, ssh)? else {
+                bail!("The viewer didn't get in ({speaks_first})");
+            };
+            (&worker).write_all(b"PORTAL2 1280 800 1 640 400 0\n")?;
+            let mut greeting = String::new();
+            BufReader::new(viewer).read_line(&mut greeting)?;
+            assert_eq!(greeting, "PORTAL2 1280 800 1 640 400 0\n");
+        }
         // From another port, nothing gets there. So there was a firewall.
         let (_worker, ssh, _server) = host()?;
         let shut = connect(Caller::new()?, ssh)?;

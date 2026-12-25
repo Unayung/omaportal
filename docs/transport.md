@@ -22,6 +22,8 @@ A request that begins with `quic PORT` can stream over QUIC, with SSH open besid
 QUIC2 address port fingerprint secret
 ```
 
+The firewall of a Mac is about programs. If the host's byte gets to a viewer there first, macOS may ask the user whether others can reach it, and it loses what the viewer sends meanwhile. So a viewer on a Mac asks with `quic 0`. When it knows the address, it opens its port, sends a byte to the host and writes `PORT n` to SSH. Only then does the host send its own byte. The viewer goes on when that arrives, and after 400 ms in any case.
+
 The viewer connects with TLS 1.3 and accepts only the certificate with that SHA-256 fingerprint. It opens a bidirectional stream with `Q` and the 32 bytes of the secret, both of which the line has in hexadecimal digits. Before that the host sends nothing and takes in no more than a kilobyte. After that it answers to nobody else. Certificate and secret are new for each session. A viewer that isn't connected within 800 ms writes `FALLBACK` to SSH, and both go on there. After two such attempts in a row it asks for SSH right away, for an hour. `QUIC_UNAVAILABLE` means that the host can't listen.
 
 | Stream | From the Mac | From the viewer |
