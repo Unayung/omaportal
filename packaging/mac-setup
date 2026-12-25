@@ -209,8 +209,11 @@ install() {
         tccutil reset ScreenCapture io.github.unayung.omaportal >/dev/null 2>&1 || true
         tccutil reset Accessibility io.github.unayung.omaportal >/dev/null 2>&1 || true
     fi
-    # The next window that opens starts the new one.
-    "$app/Contents/MacOS/omaportal-viewer" manager stop >/dev/null 2>&1 || true
+    # The next window that opens starts the new one. Apps in other folders are for
+    # packages and other Macs, so the one in use here goes on.
+    if [[ $apps == "$HOME/Applications" ]]; then
+        "$app/Contents/MacOS/omaportal-viewer" manager stop >/dev/null 2>&1 || true
+    fi
     echo "permissions=$permissions"
 }
 

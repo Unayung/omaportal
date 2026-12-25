@@ -390,6 +390,9 @@ class Macs(Lab):
         # Each has a signature of its own, so either can build the next one.
         self.assertEqual(self.app(), (self.id, CERTIFICATE))
         self.assertEqual(self.app(attic), (self.id, certificate("attic")))
+        # The one that somebody uses there restarts only for its own update.
+        for home in (self.studio, attic):
+            self.assertEqual((home / "restarted").read_text(), f"{home}/Applications/Omaportal.app\n")
         self.assertFalse((attic / "Library/Caches/omaportal/build").exists())
         self.assertFalse((attic / "cargo").exists())
         # A new one gets the same help.

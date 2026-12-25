@@ -38,6 +38,7 @@ case "$*" in
     '--bridge unlock-console') [ -e "$HOME/sharing" ] && echo '{"sharing": true}' || echo '{"sharing": false}' ;;
     '--bridge links') [ -e "$HOME/links" ] && echo on || echo off ;;
     '--bridge links on') touch "$HOME/links" ;;
+    'manager stop') echo "${0%/Contents/*}" >> "$HOME/restarted" ;;
     '--bridge status') [ -e "$HOME/allowed" ] && echo 'capture=1 input=1 AX=1' || echo 'capture=0 input=0 AX=0' ;;
     *) exit 1 ;;
 esac
