@@ -2,6 +2,10 @@
 use anyhow::{Context, Result, anyhow};
 use omaportal_session::hyprland;
 use serde_json::Value;
+use std::{
+    io::{BufRead, BufReader},
+    os::unix::net::UnixStream,
+};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Window {
@@ -99,6 +103,16 @@ pub fn action(name: &str, address: &str, settings: &str) -> String {
 
 pub fn run(lua: &str) -> Result<()> {
     hyprland::eval(lua).map_err(|error| anyhow!("Hyprland refuses: {error}"))
+}
+
+/// What happens from now on, and what Hyprland says about it.
+pub fn events(socket: UnixStream) -> impl Iterator<Item = (String, String)> {
+    let lines = BufReader::new(socket).split(b'\n').map_while(Result::ok);
+    lines.filter_map(|line| {
+        let line = String::from_utf8_lossy(&line);
+        let (event, of) = line.split_once(">>")?;
+        Some((event.to_owned(), of.to_owned()))
+    })
 }
 
 /// Gives the keyboard to this window.

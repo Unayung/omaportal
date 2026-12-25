@@ -12,16 +12,12 @@ use links::Links;
 use output::{OUTPUT, Output};
 
 use crate::protocol::{Command, Phase, Size, line};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Result, bail, ensure};
 use std::{
     env,
     io::{self, BufReader},
     net::Shutdown,
-    os::unix::{
-        net::{UnixListener, UnixStream},
-        process::CommandExt,
-    },
-    process,
+    os::unix::net::{UnixListener, UnixStream},
     sync::{
         Mutex, OnceLock, TryLockError,
         atomic::{AtomicBool, Ordering},
@@ -502,16 +498,6 @@ pub fn run() -> Result<()> {
         }
         _ => system::run(&args),
     }
-}
-
-/// Goes on as a program that opens windows of other computers. None if this
-/// is a build without them.
-fn other_half(name: &str, args: &[String]) -> Option<Result<()>> {
-    let program = env::current_exe().ok()?.with_file_name(name);
-    program.is_file().then(|| {
-        let error = process::Command::new(&program).args(args).exec();
-        Err(error).with_context(|| format!("Could not start {}", program.display()))
-    })
 }
 
 #[cfg(test)]

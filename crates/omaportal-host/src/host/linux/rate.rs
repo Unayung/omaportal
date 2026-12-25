@@ -1,6 +1,7 @@
 //! How many pictures the connection and the viewer can take, and how large they
 //! may be. mac/Rate.h does the same for a Mac, and docs/adaptive.md explains it.
 use super::super::output::Feedback;
+use crate::protocol::{LIMIT, Size};
 
 /// Pictures on their way to the viewer.
 pub const CREDITS: usize = 4;
@@ -17,6 +18,19 @@ pub fn fit(w: i32, h: i32) -> (i32, i32) {
     let scale = (f64::from(MAX_BLOCKS) / f64::from(blocks(w, h))).sqrt();
     let part = |x: i32| (f64::from((x + 15) / 16 * 16) * scale) as i32 / 16 * 16;
     (part(w), part(h))
+}
+
+/// What the viewer gets of a picture in this size. Some screens have more than H.264
+/// or a decoder can take.
+pub fn possible(w: i32, h: i32) -> Size {
+    let even = Size(w & !1, h & !1);
+    let size = if w.max(h) > LIMIT {
+        Size(w, h).fit().unwrap_or(even)
+    } else {
+        even
+    };
+    let (w, h) = fit(size.0, size.1);
+    Size(w, h)
 }
 
 /// Bytes that hold up everything behind them, on a connection that is as fast as
@@ -237,6 +251,20 @@ mod tests {
         }
     }
     const FAST: [u64; 3] = [12_000, 4000, 0];
+
+    #[test]
+    fn screens_that_are_too_large() {
+        for (w, h, expected) in [
+            (1511, 982, Size(1510, 982)),
+            (3840, 2160, Size(3840, 2160)),
+            (5120, 1440, Size(4096, 1152)),
+            (5120, 2880, Size(4096, 2304)),
+            (2160, 5120, Size(1728, 4096)),
+            (300, 200, Size(300, 200)),
+        ] {
+            assert_eq!(possible(w, h), expected);
+        }
+    }
 
     #[test]
     fn sizes_that_h264_can_take() {

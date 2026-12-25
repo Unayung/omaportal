@@ -13,19 +13,22 @@ mod mirror;
 mod pattern;
 mod picture;
 mod rate;
+mod screens;
 mod stage;
 mod still;
 mod video;
+mod whole;
 mod windows;
 
-use super::{Desktop, output::Feedback};
+use super::output::Feedback;
 use crate::protocol::{LINUX, Size};
 use anyhow::{Result, bail};
 use std::{path::PathBuf, process, sync::Mutex, thread, time::Duration};
 
 pub use catalog::answer as query;
 pub use desktop::launch;
-pub use mirror::{mirror, resize, window};
+pub use mirror::{mirror, window};
+pub use whole::show as desktop;
 
 pub const ABILITIES: &str = LINUX;
 
@@ -60,7 +63,9 @@ pub fn exit(code: i32) -> ! {
     };
     super::release();
     clipboard::leave();
+    capture::close();
     mirror::end();
+    whole::end();
     process::exit(code);
 }
 
@@ -84,9 +89,6 @@ pub fn pattern(size: Size, rate: i32, _sound: bool) -> Result<()> {
     pattern::play(size);
     Ok(())
 }
-pub fn desktop(_: Desktop) -> Result<()> {
-    desktop::check()
-}
 pub fn notifications() -> Result<()> {
     bail!("Notifications of a Linux computer don't come along yet")
 }
@@ -108,19 +110,23 @@ pub fn test_input() -> bool {
 pub fn admit_blocked() {}
 pub fn close() {}
 pub fn post(_screen: u32, kind: u8, a: i32, b: i32, c: i32, m: i32) -> bool {
-    mirror::post(kind, a, b, c, m)
+    whole::post(kind, a, b, c, m).unwrap_or_else(|| mirror::post(kind, a, b, c, m))
 }
 pub fn text(_screen: u32, text: &[u8]) -> bool {
-    str::from_utf8(text).is_ok_and(mirror::text)
+    let write = |text| whole::text(text).unwrap_or_else(|| mirror::text(text));
+    str::from_utf8(text).is_ok_and(write)
 }
 pub fn caret(_screen: u32, _wait_ms: i32) {}
 pub fn menu(_row: u32) {}
 /// Whether keys get to what the viewer sees. They do if that can have the focus.
 pub fn focused() -> bool {
-    mirror::focus()
+    whole::focus().is_some() || mirror::focus()
 }
 pub fn focus() {
-    mirror::focus();
+    focused();
+}
+pub fn resize(size: Size) {
+    whole::resize(size).unwrap_or_else(|| mirror::resize(size));
 }
 
 /// The key that pastes, and what is held with it.

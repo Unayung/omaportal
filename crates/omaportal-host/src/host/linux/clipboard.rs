@@ -1,7 +1,7 @@
 //! The clipboards of both computers act as one. What the viewer's user copies in a
 //! mirror goes over there at once. What they copied over there only comes when an app
 //! here pastes it, and this computer gets its own clipboard back in the end.
-use super::{super::record, mirror};
+use super::{super::record, mirror, whole};
 use crate::protocol::{
     CONCEALED, FILES, MAX_TRANSFER, TEXT,
     wire::{KEPT, KEPT_FOLDER, KEPT_HERE, KEPT_NOTHING, KEPT_TOO_LARGE, WANTED},
@@ -348,9 +348,9 @@ impl Board {
         }
         now.change = next(now.change);
         let change = now.change;
-        let copied = now.pressed.is_some_and(|at| at.elapsed() < SOON);
+        let pressed = now.pressed.is_some_and(|at| at.elapsed() < SOON);
         drop(now);
-        if copied && mirror::focused() {
+        if pressed && whole::focused().unwrap_or_else(mirror::focused) {
             thread::spawn(move || self.publish(change));
         } else {
             tell(KEPT_HERE, change);

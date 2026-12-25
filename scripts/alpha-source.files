@@ -132,9 +132,11 @@ crates/omaportal-host/src/host/linux/mod.rs
 crates/omaportal-host/src/host/linux/pattern.rs
 crates/omaportal-host/src/host/linux/picture.rs
 crates/omaportal-host/src/host/linux/rate.rs
+crates/omaportal-host/src/host/linux/screens.rs
 crates/omaportal-host/src/host/linux/stage.rs
 crates/omaportal-host/src/host/linux/still.rs
 crates/omaportal-host/src/host/linux/video.rs
+crates/omaportal-host/src/host/linux/whole.rs
 crates/omaportal-host/src/host/linux/windows.rs
 crates/omaportal-host/src/host/mac.rs
 crates/omaportal-host/src/host/output.rs
@@ -194,6 +196,7 @@ docs/compatibility.md
 docs/decoder.md
 docs/install.md
 docs/licensing.md
+docs/linux-computers.md
 docs/manager.md
 docs/pacing.md
 docs/protocol-assessment.md

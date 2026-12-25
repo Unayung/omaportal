@@ -7,7 +7,7 @@ use super::{
     capture::{Camera, GONE, Subject},
     clipboard, desktop, exit, fail, greet,
     hands::Hands,
-    keys, rate,
+    keys, rate, screens,
     stage::{SCALE, Stage, lua},
     video,
     windows::{self, Window},
@@ -19,7 +19,6 @@ use crate::protocol::{
 use anyhow::{Context, Result, anyhow, bail};
 use omaportal_session::hyprland;
 use std::{
-    io::{BufRead, BufReader},
     os::unix::net::UnixStream,
     sync::{
         Mutex, MutexGuard, OnceLock,
@@ -35,7 +34,8 @@ struct Session {
     hands: Option<Hands>,
     /// What the viewer asked for, or what followed when that closed.
     window: Mutex<Window>,
-    /// Keys get to a window on the stage.
+    /// Keys get to a window on the stage, or to the program that locked this computer.
+    /// The viewer sees that one instead.
     focused: AtomicBool,
 }
 static SESSION: OnceLock<Session> = OnceLock::new();
@@ -130,14 +130,13 @@ fn show(mut stage: Stage, window: Window, rate: i32, allowed: bool) -> Result<()
         stage: Mutex::new(stage),
         hands,
         window: Mutex::new(window),
-        focused: AtomicBool::new(false),
+        focused: AtomicBool::new(screens::locked()),
     });
     greet(size, Size(size.0 / SCALE, size.1 / SCALE), 0, allowed);
     video::start(rate, |error| fail(&error));
     audio::start(app);
     thread::spawn(|| session.follow(events));
-    let Err(error) = camera.film();
-    fail(&error)
+    camera.film().inspect_err(|error| fail(error))
 }
 
 /// Nothing went wrong, so the viewer doesn't try again.
@@ -156,14 +155,10 @@ impl Session {
 
     /// Everything that Hyprland does concerns the stage as well.
     fn follow(&self, events: UnixStream) -> ! {
-        for line in BufReader::new(events).split(b'\n').map_while(Result::ok) {
-            let line = String::from_utf8_lossy(&line);
-            let Some((event, data)) = line.split_once(">>") else {
-                continue;
-            };
+        for (event, of) in windows::events(events) {
             // An address, and then what else there is to say.
-            let address = format!("0x{}", data.split(',').next().unwrap_or_default());
-            match event {
+            let address = format!("0x{}", of.split(',').next().unwrap_or_default());
+            match event.as_str() {
                 "activewindowv2" => self.look(&address),
                 "openwindow" => self.opened(&address),
                 "closewindow" => self.closed(&address),
@@ -180,9 +175,13 @@ impl Session {
         windows.into_iter().find(|w| w.address == address)
     }
 
-    /// Whether the window with the focus is here.
+    /// Whether the window with the focus is here. There is none while this computer
+    /// is locked.
     fn look(&self, address: &str) {
-        let here = self.find(address).is_some_and(|w| self.stage().shows(&w));
+        let here = match self.find(address) {
+            Some(window) => self.stage().shows(&window),
+            None => screens::locked(),
+        };
         self.focused.store(here, Ordering::Release);
     }
 

@@ -67,6 +67,67 @@ impl Picture {
     }
 }
 
+/// The same in another size. Every pixel counts for as much as is inside of a new one.
+pub fn scale(from: Screen, (w, h): (usize, usize)) -> Vec<u8> {
+    let (columns, rows) = (shares(from.width, w), shares(from.height, h));
+    let mut scaled = vec![0; 4 * w * h];
+    let some = h.div_ceil(THREADS);
+    thread::scope(|scope| {
+        for (rows, lines) in rows.chunks(some).zip(scaled.chunks_mut(some * 4 * w)) {
+            let columns = &columns;
+            scope.spawn(move || {
+                let mut sums = vec![[0u32; 3]; w];
+                for ((top, shares), line) in rows.iter().zip(lines.chunks_exact_mut(4 * w)) {
+                    sums.fill([0; 3]);
+                    for (y, part) in shares.iter().enumerate() {
+                        let source = &from.pixels[(top + y) * from.stride..][..4 * from.width];
+                        let source = source.as_chunks::<4>().0;
+                        for (sum, (left, shares)) in sums.iter_mut().zip(columns) {
+                            for (pixel, share) in source[*left..].iter().zip(shares) {
+                                for (sum, color) in sum.iter_mut().zip(pixel) {
+                                    *sum += part * share * u32::from(*color);
+                                }
+                            }
+                        }
+                    }
+                    for (pixel, sum) in line.as_chunks_mut::<4>().0.iter_mut().zip(&sums) {
+                        for (color, sum) in pixel.iter_mut().zip(sum) {
+                            *color = ((sum + WHOLE * WHOLE / 2) / (WHOLE * WHOLE)) as u8;
+                        }
+                    }
+                }
+            });
+        }
+    });
+    scaled
+}
+
+const WHOLE: u32 = 1 << 8;
+
+/// The first of the old ones that each new one covers, and how much of it every one
+/// of them makes up.
+fn shares(from: usize, to: usize) -> Vec<(usize, Vec<u32>)> {
+    // Every old one is `to` long, and every new one `from`.
+    let share = |i: usize| {
+        let (begin, end) = (i * from, (i + 1) * from);
+        let covered = begin / to..end.div_ceil(to);
+        let upto = |old: usize| {
+            let part = ((old + 1) * to).min(end) - begin;
+            (part * WHOLE as usize / from) as u32
+        };
+        let before = |old: usize| {
+            if old == covered.start {
+                0
+            } else {
+                upto(old - 1)
+            }
+        };
+        let parts = covered.clone().map(|old| upto(old) - before(old));
+        (covered.start, parts.collect())
+    };
+    (0..to).map(share).collect()
+}
+
 /// Brightness and colors after BT.709, in the range that video uses.
 fn convert(source: &[u8], stride: usize, w: usize, y: &mut [u8], u: &mut [u8], v: &mut [u8]) {
     let lines = y.chunks_exact_mut(2 * w);
@@ -162,6 +223,30 @@ mod tests {
                 }
             }
             assert_eq!(picture.planes().map(<[u8]>::len), [1600, 400, 400]);
+        }
+    }
+
+    #[test]
+    fn another_size_keeps_the_average() {
+        for (from, to) in [(3, 2), (5120, 4096), (7, 7), (2, 3), (1000, 1)] {
+            let shares = shares(from, to);
+            assert!(shares.iter().all(|(_, s)| s.iter().sum::<u32>() == WHOLE));
+            let ends: Vec<_> = shares.iter().map(|(first, s)| first + s.len()).collect();
+            assert_eq!((shares.len(), ends[to - 1]), (to, from));
+            assert!(ends.is_sorted());
+        }
+        let pixels = filled(6, 40, |x, _| [30 * x as u8, 7, 255]);
+        let smaller = scale(screen(&pixels, 6, 40), (4, 30));
+        assert_eq!(smaller.len(), 4 * 4 * 30);
+        for line in smaller.as_chunks::<16>().0 {
+            let red: Vec<_> = line.as_chunks::<4>().0.iter().map(|p| p[2]).collect();
+            assert_eq!(red, [10, 50, 100, 140]);
+            assert!(
+                line.as_chunks()
+                    .0
+                    .iter()
+                    .all(|[b, g, _, _]| (*b, *g) == (255, 7))
+            );
         }
     }
 

@@ -6,7 +6,7 @@ use anyhow::{Context, Result, ensure};
 use opusic_sys::*;
 use serde_json::Value;
 use std::{
-    collections::{BTreeMap, BTreeSet, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque, btree_map::Entry},
     fs,
     io::{BufRead, BufReader, Read},
     os::unix::process::CommandExt,
@@ -159,20 +159,22 @@ impl Streams {
             stays
         });
         for name in wanted {
-            if !self.0.contains_key(&name) {
-                let format = [
-                    "--raw",
-                    "--format=float32le",
-                    "--rate=48000",
-                    "--channels=2",
-                ];
-                let mut listener = tool("parec", &format);
-                listener.args(["--latency-msec=10", "--client-name=Omaportal", &name]);
-                let mut child = listener.stdout(Stdio::piped()).spawn().context("parec")?;
-                let (pcm, stream) = (child.stdout.take().unwrap(), name.clone());
-                thread::spawn(move || hear(&stream, pcm));
-                self.0.insert(name, child);
-            }
+            let Entry::Vacant(place) = self.0.entry(name) else {
+                continue;
+            };
+            let name = place.key().clone();
+            let format = [
+                "--raw",
+                "--format=float32le",
+                "--rate=48000",
+                "--channels=2",
+            ];
+            let mut listener = tool("parec", &format);
+            listener.args(["--latency-msec=10", "--client-name=Omaportal", &name]);
+            let mut child = listener.stdout(Stdio::piped()).spawn().context("parec")?;
+            let pcm = child.stdout.take().unwrap();
+            thread::spawn(move || hear(&name, pcm));
+            place.insert(child);
         }
         Ok(())
     }

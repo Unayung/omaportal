@@ -675,7 +675,13 @@ impl Controls {
                     self.send(tx, Command::Key(code, down, false, COMMAND))?;
                 }
             }
-        } else if tx.transfers() && k.key == SDLK_V && k.down && flags == COMMAND {
+        } else if k.key == SDLK_V
+            && k.down
+            && flags == COMMAND
+            && tx.transfers()
+            && (self.bar.app || !tx.linux())
+        {
+            // The whole desktop of a Linux computer has its own idea of Super+V.
             self.shortcut = Some(k.key);
             if !k.repeat {
                 tx.paste(None)?;
@@ -1917,7 +1923,7 @@ mod tests {
         }
         let _sdl = Sdl::init(false)?;
         crate::viewer::display::colors_are_true()?;
-        crate::viewer::display::sizes_are_checked()?;
+        crate::viewer::display::follows_the_size()?;
         let mut d = Display::new(Size(2880, 1864), true, true, false, false, None)?;
         let mut c = Controls::new(true, &Options::default(), false);
         let (socket, mut peer) = UnixStream::pair()?;

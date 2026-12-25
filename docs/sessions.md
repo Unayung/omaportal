@@ -23,6 +23,9 @@ directly to your Mac's active graphical login session:
 Because both computers share one macOS login, closing a Linux viewer disconnects
 the stream without logging out or locking the Mac.
 
+This page is about Macs. A computer with Linux shows its windows [in another
+way](linux-computers.md).
+
 A mirror doesn't keep your Linux computer from locking or sleeping, unless the
 Mac app plays a video or is in a call. The app has to keep the Mac's own
 display on for that, as most do.

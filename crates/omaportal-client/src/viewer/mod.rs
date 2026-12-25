@@ -772,7 +772,7 @@ fn render(
         d.update_cursor(update.cursor, c.local_cursor, o.machine.settings.cursor);
         let new_frame = update.frame.is_some();
         if let Some(frame) = update.frame {
-            d.upload(frame, follows || o.target.window().is_some())?;
+            d.upload(frame)?;
             frames.start.get_or_insert(now);
             frames.count += 1;
             last = now;

@@ -1,15 +1,22 @@
 //! Asks the compositor for pictures of a screen or a window. It sends one whenever
 //! something changed, and tells the shape of the pointer apart from it.
-use super::video::{self, Shot};
+use super::{
+    picture, rate,
+    video::{self, Pixels, Shot},
+};
 use crate::{
     host::{output, record},
-    protocol::wire::CURSOR,
+    protocol::{Size, wire::CURSOR},
 };
 use anyhow::{Context, Result, anyhow, bail};
 use std::{
     os::fd::AsFd,
     ptr, slice,
-    sync::Arc,
+    sync::{
+        Arc, Condvar, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
     time::{Duration, Instant},
 };
 use wayland_client::{
@@ -17,6 +24,7 @@ use wayland_client::{
     globals::{GlobalList, GlobalListContents, registry_queue_init},
     protocol::{
         wl_buffer::WlBuffer,
+        wl_callback::WlCallback,
         wl_output::{self, WlOutput},
         wl_pointer::{self, WlPointer},
         wl_registry,
@@ -47,6 +55,10 @@ use wayland_protocols::ext::{
             self as session, ExtImageCopyCaptureSessionV1 as Session,
         },
     },
+};
+use wayland_protocols::xdg::xdg_output::zv1::client::{
+    zxdg_output_manager_v1::ZxdgOutputManagerV1 as Descriptions,
+    zxdg_output_v1::{self as description, ZxdgOutputV1 as Description},
 };
 
 /// Pixels that the compositor writes to.
@@ -134,6 +146,8 @@ struct State {
     windows: Vec<(Toplevel, Option<u32>)>,
     scene: Status,
     pointer: Status,
+    /// What the screen measures in points.
+    points: (i32, i32),
     inside: bool,
     hot: (i32, i32),
     /// The shape or its hot spot changed.
@@ -177,12 +191,14 @@ impl Take {
 
     /// Asks for the next picture, unless it is on its way.
     fn ask(&mut self, shm: &WlShm, handle: &QueueHandle<State>, status: &mut Status) -> Result<()> {
-        let (size, Some(format)) = (status.size, status.format) else {
-            return Ok(());
-        };
+        let size = status.size;
         if self.frame.is_some() || !status.ready || size.0 == 0 || size.1 == 0 {
             return Ok(());
         }
+        // It would take misc.screencopy_force_8b = false for that.
+        let format = status
+            .format
+            .context("The colors of this screen are too fine")?;
         self.spare.retain(|m| (m.width, m.height) == size);
         let free = |m: &Arc<Memory>| Arc::strong_count(m) == 1;
         let memory = match self.spare.iter().find(|m| free(m)) {
@@ -209,6 +225,56 @@ impl Take {
         frame.destroy();
         worked.then_some(memory)
     }
+
+    fn end(&mut self) {
+        if let Some((frame, _)) = self.frame.take() {
+            frame.destroy();
+        }
+        self.session.destroy();
+    }
+}
+
+/// Ends a film from another thread.
+struct Shutter {
+    connection: Connection,
+    handle: QueueHandle<State>,
+    closed: Mutex<bool>,
+    news: Condvar,
+}
+static SHUTTER: Mutex<Option<Arc<Shutter>>> = Mutex::new(None);
+/// This film ends, or the next one if there is none.
+static STOPPED: AtomicBool = AtomicBool::new(false);
+/// There is no other film after this one.
+static OVER: AtomicBool = AtomicBool::new(false);
+
+/// A screen may not go away while someone films it. Hyprland has ended because of
+/// that, and everything on this desktop with it. So this only comes back when
+/// Hyprland knows that it is over.
+pub fn close() {
+    OVER.store(true, Ordering::Release);
+    stop();
+}
+
+/// Ends this film, so that another one can begin.
+pub fn stop() {
+    STOPPED.store(true, Ordering::Release);
+    let Some(shutter) = SHUTTER.lock().unwrap().clone() else {
+        return;
+    };
+    // The answer to this wakes the camera up.
+    shutter.connection.display().sync(&shutter.handle, ());
+    let _ = shutter.connection.flush();
+    let closed = shutter.closed.lock().unwrap();
+    let patience = Duration::from_secs(1);
+    let _ = shutter
+        .news
+        .wait_timeout_while(closed, patience, |closed| !*closed);
+}
+
+/// The pointer, apart from everything else.
+struct Tip {
+    take: Take,
+    session: Pointing,
 }
 
 pub struct Camera {
@@ -217,7 +283,7 @@ pub struct Camera {
     state: State,
     shm: WlShm,
     scene: Take,
-    pointer: Option<Take>,
+    pointer: Option<Tip>,
     /// The last shape that the viewer got.
     shape: Vec<u8>,
 }
@@ -235,8 +301,11 @@ impl Camera {
                 bind(&globals, &handle, &mut state);
                 queue.roundtrip(&mut state)?;
                 let screen = state.screens.iter().find(|s| s.name == *name);
+                let screen = &screen.context("The screen is gone")?.output;
+                let descriptions: Descriptions = globals.bind(&handle, 2..=3, ())?;
+                descriptions.get_xdg_output(screen, &handle, ());
                 let sources: ScreenSources = globals.bind(&handle, 1..=1, ())?;
-                sources.create_source(&screen.context("The screen is gone")?.output, &handle, ())
+                sources.create_source(screen, &handle, ())
             }
             Subject::Window(id) => {
                 let _list: Toplevels = globals.bind(&handle, 1..=1, ())?;
@@ -253,13 +322,16 @@ impl Camera {
         } else {
             Options::PaintCursors
         };
-        let session = copies.create_session(&source, options, &handle, Of::Scene);
+        let film = copies.create_session(&source, options, &handle, Of::Scene);
         let pointer = if apart {
             let seat: WlSeat = globals.bind(&handle, 1..=1, ())?;
             let pointer = seat.get_pointer(&handle, ());
-            let pointing = copies.create_pointer_cursor_session(&source, &pointer, &handle, ());
-            let session = pointing.get_capture_session(&handle, Of::Pointer);
-            Some(Take::new(Of::Pointer, session))
+            let session = copies.create_pointer_cursor_session(&source, &pointer, &handle, ());
+            let take = Take::new(
+                Of::Pointer,
+                session.get_capture_session(&handle, Of::Pointer),
+            );
+            Some(Tip { take, session })
         } else {
             None
         };
@@ -269,7 +341,7 @@ impl Camera {
             queue,
             state,
             shm,
-            scene: Take::new(Of::Scene, session),
+            scene: Take::new(Of::Scene, film),
             pointer,
             shape: vec![],
         })
@@ -278,8 +350,8 @@ impl Camera {
     fn step(&mut self) -> Result<Option<Arc<Memory>>> {
         let handle = self.queue.handle();
         self.scene.ask(&self.shm, &handle, &mut self.state.scene)?;
-        if let Some(pointer) = &mut self.pointer {
-            pointer.ask(&self.shm, &handle, &mut self.state.pointer)?;
+        if let Some(Tip { take, .. }) = &mut self.pointer {
+            take.ask(&self.shm, &handle, &mut self.state.pointer)?;
         }
         self.connection.flush()?;
         self.queue.blocking_dispatch(&mut self.state)?;
@@ -303,33 +375,84 @@ impl Camera {
         }
     }
 
-    /// Sends every change to the viewer, until there is nothing left to show.
-    pub fn film(mut self) -> Result<std::convert::Infallible> {
+    /// Sends every change to the viewer, until someone stops it or there is nothing
+    /// left to show.
+    pub fn film(mut self) -> Result<()> {
+        let shutter = Arc::new(Shutter {
+            connection: self.connection.clone(),
+            handle: self.queue.handle(),
+            closed: Mutex::new(false),
+            news: Condvar::new(),
+        });
+        *SHUTTER.lock().unwrap() = Some(shutter.clone());
         let mut last = None;
-        loop {
-            if let Some(memory) = self.step()? {
-                let size = (memory.width as usize, memory.height as usize);
-                // Everything is somewhere else now.
-                if last.replace(size).is_some_and(|last| last != size) {
-                    output::geometry_changed();
+        let result = loop {
+            if STOPPED.swap(false, Ordering::AcqRel) {
+                break Ok(());
+            }
+            match self.step() {
+                Err(error) => break Err(error),
+                Ok(None) => {}
+                Ok(Some(memory)) => {
+                    let size = (memory.width, memory.height);
+                    // Everything is somewhere else now.
+                    if last.replace(size).is_some_and(|last| last != size) {
+                        output::geometry_changed();
+                    }
+                    self.show(memory);
                 }
-                let (width, height) = size;
-                video::show(Shot {
-                    pixels: memory,
-                    stride: 4 * width,
-                    width: width & !1,
-                    height: height & !1,
-                    time_us: self.state.scene.time.as_micros() as u64,
-                    geometry: output::geometry(),
-                });
             }
             self.point();
+        };
+        self.end();
+        *SHUTTER.lock().unwrap() = None;
+        *shutter.closed.lock().unwrap() = true;
+        shutter.news.notify_all();
+        while OVER.load(Ordering::Acquire) {
+            // The one that waited for this also ends the process.
+            thread::park();
         }
+        result
+    }
+
+    fn show(&self, memory: Arc<Memory>) {
+        let (w, h) = (memory.width as usize, memory.height as usize);
+        let Size(width, height) = rate::possible(w as i32, h as i32);
+        let (width, height) = (width as usize, height as usize);
+        let (pixels, stride): (Pixels, _) = if (width, height) == (w & !1, h & !1) {
+            (memory, 4 * w)
+        } else {
+            let screen = picture::Screen {
+                pixels: (*memory).as_ref(),
+                stride: 4 * w,
+                width: w,
+                height: h,
+            };
+            let smaller = picture::scale(screen, (width, height));
+            (Arc::new(smaller), 4 * width)
+        };
+        video::show(Shot {
+            pixels,
+            stride,
+            width,
+            height,
+            time_us: self.state.scene.time.as_micros() as u64,
+            geometry: output::geometry(),
+        });
+    }
+
+    fn end(&mut self) {
+        self.scene.end();
+        if let Some(pointer) = &mut self.pointer {
+            pointer.take.end();
+            pointer.session.destroy();
+        }
+        let _ = self.queue.roundtrip(&mut self.state);
     }
 
     /// Tells the viewer what its pointer looks like now.
     fn point(&mut self) {
-        let Some(pointer) = &mut self.pointer else {
+        let Some(Tip { take: pointer, .. }) = &mut self.pointer else {
             return;
         };
         if let Some(memory) = pointer.finish(&mut self.state.pointer) {
@@ -345,7 +468,14 @@ impl Camera {
         };
         let (width, height) = (memory.width as usize, memory.height as usize);
         let screen = self.state.scene.size;
-        let shape = shape((**memory).as_ref(), (width, height), self.state.hot, screen);
+        let pixels = (**memory).as_ref();
+        let shape = shape(
+            pixels,
+            (width, height),
+            self.state.hot,
+            screen,
+            self.state.points,
+        );
         if let Some(shape) = shape.filter(|shape| *shape != self.shape) {
             record(CURSOR, &shape);
             self.shape = shape;
@@ -364,16 +494,18 @@ fn shape(
     (width, height): (usize, usize),
     hot: (i32, i32),
     screen: (u32, u32),
+    points: (i32, i32),
 ) -> Option<Vec<u8>> {
-    let scale = super::stage::SCALE as usize;
-    let (w, h) = (width.div_ceil(scale), height.div_ceil(scale));
+    let scale = f64::from(screen.0) / f64::from(points.0.max(1));
+    let size = |pixels: usize| (pixels as f64 / scale).ceil() as usize;
+    let (w, h) = (size(width), size(height));
     if !(1..=LARGEST).contains(&w) || !(1..=LARGEST).contains(&h) {
         return None;
     }
-    let spot = |at: i32, size: usize| (at / scale as i32).clamp(0, size as i32 - 1) as usize;
+    let spot = |at: i32, size: usize| ((f64::from(at) / scale) as usize).min(size - 1);
     let numbers = [
-        screen.0 as usize / scale,
-        screen.1 as usize / scale,
+        points.0 as usize,
+        points.1 as usize,
         w,
         h,
         spot(hot.0, w),
@@ -385,7 +517,8 @@ fn shape(
         .collect();
     for y in 0..2 * h {
         for x in 0..2 * w {
-            let (x, y) = (x * scale / 2, y * scale / 2);
+            let pixel = |half: usize| (half as f64 * scale / 2.) as usize;
+            let (x, y) = (pixel(x), pixel(y));
             let pixel = if x < width && y < height {
                 pixels[4 * (y * width + x)..].first_chunk().copied()
             } else {
@@ -438,6 +571,20 @@ impl Dispatch<WlOutput, usize> for State {
     ) {
         if let wl_output::Event::Name { name } = event {
             state.screens[*index].name = name;
+        }
+    }
+}
+impl Dispatch<Description, ()> for State {
+    fn event(
+        state: &mut Self,
+        _: &Description,
+        event: description::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let description::Event::LogicalSize { width, height } = event {
+            state.points = (width, height);
         }
     }
 }
@@ -556,10 +703,12 @@ impl Dispatch<WlPointer, ()> for State {
     ) {
     }
 }
+delegate_noop!(State: ignore WlCallback);
 delegate_noop!(State: ignore WlSeat);
 delegate_noop!(State: ignore WlShm);
 delegate_noop!(State: ignore WlBuffer);
 delegate_noop!(State: WlShmPool);
+delegate_noop!(State: Descriptions);
 delegate_noop!(State: Source);
 delegate_noop!(State: ScreenSources);
 delegate_noop!(State: WindowSources);
@@ -574,7 +723,7 @@ mod tests {
         // Half transparent red with its color multiplied, and a hole.
         let mut pixels = vec![0; 4 * 4 * 2];
         pixels[..4].copy_from_slice(&[0, 0, 128, 128]);
-        let made = shape(&pixels, (4, 2), (3, 1), (2400, 1600)).unwrap();
+        let made = shape(&pixels, (4, 2), (3, 1), (2400, 1600), (1200, 800)).unwrap();
         let numbers: Vec<_> = made[..12]
             .as_chunks()
             .0
@@ -586,10 +735,17 @@ mod tests {
         assert_eq!(made[12..20], [255, 0, 0, 128, 0, 0, 0, 0]);
         // One that is odd, and those that no viewer takes.
         assert_eq!(
-            shape(&pixels, (3, 1), (9, 9), (20, 20)).unwrap()[4..8],
+            shape(&pixels, (3, 1), (9, 9), (20, 20), (10, 10)).unwrap()[4..8],
             [0, 2, 0, 1]
         );
-        assert!(shape(&pixels, (0, 1), (0, 0), (20, 20)).is_none());
-        assert!(shape(&[0; 4 * 300], (300, 1), (0, 0), (20, 20)).is_none());
+        assert!(shape(&pixels, (0, 1), (0, 0), (20, 20), (10, 10)).is_none());
+        assert!(shape(&[0; 4 * 300], (300, 1), (0, 0), (20, 20), (10, 10)).is_none());
+        // Nobody has said how large the screen is.
+        assert!(shape(&pixels, (4, 2), (3, 1), (20, 20), (0, 0)).is_some());
+        // Where a point is one pixel, it still has two rows here.
+        let made = shape(&pixels, (4, 2), (3, 1), (20, 10), (20, 10)).unwrap();
+        assert_eq!(made[..12], [0, 20, 0, 10, 0, 4, 0, 2, 0, 3, 0, 1]);
+        assert_eq!(made.len(), 12 + 16 * 8);
+        assert_eq!(made[12..20], [255, 0, 0, 128, 255, 0, 0, 128]);
     }
 }

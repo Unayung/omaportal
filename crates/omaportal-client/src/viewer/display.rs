@@ -270,7 +270,6 @@ pub struct Display {
     screen: Screen,
     pub size: Size,
     /// What the Mac said when the session began.
-    announced: Size,
     /// The screen holds a picture of the Mac.
     pub live: bool,
     /// How many there were.
@@ -341,7 +340,6 @@ impl Display {
                 renderer,
                 screen: Screen::new(renderer),
                 size,
-                announced: size,
                 live: false,
                 pictures: 0,
                 floating,
@@ -377,7 +375,6 @@ impl Display {
                 CStr::from_ptr(SDL_GetCurrentVideoDriver()).to_string_lossy(),
                 CStr::from_ptr(SDL_GetRendererName(self.renderer)).to_string_lossy()
             );
-            self.announced = size;
             // The last picture stays until the next one arrives.
             if self.size == size {
                 return Ok(());
@@ -408,16 +405,14 @@ impl Display {
         self.size = size;
         unsafe { set_letterbox(self.renderer, size) }
     }
-    pub fn upload(&mut self, f: Frame, follow: bool) -> Result<()> {
+    pub fn upload(&mut self, f: Frame) -> Result<()> {
         if self.size != f.size {
-            // The Mac may have to scale a picture down to compress it, but only
-            // for as long as it uses the same encoder.
-            let smaller = f.size.0 <= self.announced.0 && f.size.1 <= self.announced.1;
+            // A window has another size, or a picture was too large to compress.
+            // The desktop may go on with another display.
             ensure!(
-                (follow || smaller)
-                    && [f.size.0, f.size.1]
-                        .iter()
-                        .all(|n| (2..=crate::protocol::LIMIT).contains(n) && n % 2 == 0),
+                [f.size.0, f.size.1]
+                    .iter()
+                    .all(|n| (2..=crate::protocol::LIMIT).contains(n) && n % 2 == 0),
                 "Unexpected video dimensions {:?}",
                 f.size
             );
@@ -640,24 +635,20 @@ fn make_cursor(shape: &mut Shape, percent: u32) -> *mut SDL_Cursor {
 }
 
 #[cfg(test)]
-pub(super) fn sizes_are_checked() -> Result<()> {
+pub(super) fn follows_the_size() -> Result<()> {
     let mut d = Display::new(Size(320, 200), false, true, true, false, None)?;
-    let mut show = |announced, frame| {
-        d.expect(announced)?;
-        d.upload(frame, false)?;
-        Ok::<_, anyhow::Error>(d.size)
-    };
     let small = super::video::tiny;
     let large = || Ok::<_, anyhow::Error>(super::video::from_a_mac()?.remove(1));
-    assert_eq!(show(Size(64, 64), large()?)?, Size(64, 64));
-    assert_eq!(show(Size(64, 64), small()?)?, Size(16, 16));
-    // An encoder with another limit takes over.
-    d.upload(large()?, false)?;
-    assert_eq!(d.size, Size(64, 64));
-    d.upload(small()?, false)?;
+    d.expect(Size(64, 64))?;
+    for (frame, size) in [(small()?, 16), (large()?, 64), (small()?, 16)] {
+        d.upload(frame)?;
+        assert_eq!(d.size, Size(size, size));
+    }
+    // It goes on with a larger display than the one it began with.
     d.expect(Size(32, 32))?;
-    assert!(d.upload(large()?, false).is_err());
-    d.upload(large()?, true)
+    d.upload(large()?)?;
+    assert_eq!(d.size, Size(64, 64));
+    Ok(())
 }
 
 /// Whatever draws the pictures, they look like on the Mac.
@@ -678,7 +669,7 @@ pub(super) fn colors_are_true() -> Result<()> {
         let mut d = Display::new(Size(64, 64), false, true, true, false, None)?;
         let name = unsafe { CStr::from_ptr(SDL_GetRendererName(d.renderer)) };
         for (i, frame) in super::video::from_a_mac()?.into_iter().enumerate() {
-            d.upload(frame, true)?;
+            d.upload(frame)?;
             let off = d
                 .copy()?
                 .into_iter()

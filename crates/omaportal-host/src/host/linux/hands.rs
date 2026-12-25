@@ -7,17 +7,17 @@ use omaportal_session::hyprland;
 use std::{
     io::Write,
     os::fd::AsFd,
-    sync::Mutex,
+    sync::{Arc, Condvar, Mutex},
     thread,
     time::{Duration, Instant},
 };
 use wayland_client::{
     Connection, Dispatch, QueueHandle, delegate_noop,
-    globals::{GlobalList, GlobalListContents, registry_queue_init},
+    globals::{GlobalListContents, registry_queue_init},
     protocol::{
         wl_output::{self, WlOutput},
         wl_pointer::{Axis, AxisSource, ButtonState},
-        wl_registry,
+        wl_registry::{self, WlRegistry},
         wl_seat::WlSeat,
     },
 };
@@ -30,15 +30,41 @@ use wayland_protocols_wlr::virtual_pointer::v1::client::{
     zwlr_virtual_pointer_v1::ZwlrVirtualPointerV1 as Pointer,
 };
 
-/// Finds a screen by its name.
+/// The screens that there are at the moment.
 #[derive(Default)]
-struct State {
-    screens: Vec<(WlOutput, String)>,
+struct Screens {
+    all: Mutex<Vec<Screen>>,
+    news: Condvar,
 }
+struct Screen {
+    /// What the compositor calls it.
+    number: u32,
+    output: WlOutput,
+    name: String,
+}
+impl Screens {
+    fn find(&self, name: &str) -> Option<WlOutput> {
+        let all = self.all.lock().unwrap();
+        let unknown = |all: &mut Vec<Screen>| !all.iter().any(|s| s.name == name);
+        // Hyprland may have told others about a new one first.
+        let patience = Duration::from_secs(1);
+        let (all, _) = self
+            .news
+            .wait_timeout_while(all, patience, unknown)
+            .unwrap();
+        Some(all.iter().find(|s| s.name == name)?.output.clone())
+    }
+}
+#[derive(Default)]
+struct State(Arc<Screens>);
 
 pub struct Hands {
     connection: Connection,
-    pointer: Pointer,
+    handle: QueueHandle<State>,
+    screens: Arc<Screens>,
+    seat: WlSeat,
+    pointers: Pointers,
+    pointer: Mutex<Pointer>,
     keyboard: Keyboard,
     /// What Hyprland calls the keyboard.
     names: Vec<String>,
@@ -80,20 +106,33 @@ impl Hands {
         let (globals, mut queue) = registry_queue_init::<State>(&connection)?;
         let handle = queue.handle();
         let mut state = State::default();
-        bind(&globals, &handle, &mut state);
+        for global in globals.contents().clone_list() {
+            let (number, interface) = (global.name, &global.interface);
+            state.add(
+                globals.registry(),
+                number,
+                interface,
+                global.version,
+                &handle,
+            );
+        }
         let seat: WlSeat = globals.bind(&handle, 1..=1, ())?;
         let pointers: Pointers = globals.bind(&handle, 2..=2, ())?;
         let keyboards: Keyboards = globals.bind(&handle, 1..=1, ())?;
         queue.roundtrip(&mut state)?;
-        let output = state.screens.iter().find(|(_, name)| name == screen);
-        let (output, _) = output.context("The screen is gone")?;
+        let screens = state.0.clone();
+        let output = screens.find(screen).context(GONE)?;
         let pointer =
-            pointers.create_virtual_pointer_with_output(Some(&seat), Some(output), &handle, ());
+            pointers.create_virtual_pointer_with_output(Some(&seat), Some(&output), &handle, ());
         let others = plugged();
         let mut hands = Self {
-            pointer,
+            pointer: Mutex::new(pointer),
             keyboard: keyboards.create_virtual_keyboard(&seat, &handle, ()),
             connection,
+            handle,
+            screens,
+            seat,
+            pointers,
             names: vec![],
             shortcuts,
             begin: Instant::now(),
@@ -104,9 +143,22 @@ impl Hands {
         hands.names = plugged();
         hands.names.retain(|name| !others.contains(name));
         hands.rule();
-        // Nothing comes, but somebody has to look.
         thread::spawn(move || while queue.blocking_dispatch(&mut state).is_ok() {});
         Ok(hands)
+    }
+
+    /// The pointer moves on this screen from now on.
+    pub fn aim(&self, screen: &str) -> Result<()> {
+        let output = self.screens.find(screen).context(GONE)?;
+        let pointer = self.pointers.create_virtual_pointer_with_output(
+            Some(&self.seat),
+            Some(&output),
+            &self.handle,
+            (),
+        );
+        std::mem::replace(&mut *self.pointer.lock().unwrap(), pointer).destroy();
+        self.connection.flush()?;
+        Ok(())
     }
 
     /// Tells Hyprland whose shortcuts these are. After a new configuration, it has
@@ -144,15 +196,15 @@ impl Hands {
     /// Does what the viewer did, in the words of the protocol.
     pub fn post(&self, kind: u8, a: i32, b: i32, c: i32, modifiers: i32) -> bool {
         let state = &mut *self.state.lock().unwrap();
+        let pointer = &*self.pointer.lock().unwrap();
         let bits = keys::held(modifiers);
         let time = self.now();
         match kind {
             b'M' => {
                 self.hold(state, bits);
                 let place = |x: i32| x.clamp(0, 65535) as u32;
-                self.pointer
-                    .motion_absolute(time, place(a), place(b), 65535, 65535);
-                self.pointer.frame();
+                pointer.motion_absolute(time, place(a), place(b), 65535, 65535);
+                pointer.frame();
             }
             b'B' => {
                 self.hold(state, bits);
@@ -163,8 +215,8 @@ impl Hands {
                 } else {
                     ButtonState::Released
                 };
-                self.pointer.button(time, button, pressed);
-                self.pointer.frame();
+                pointer.button(time, button, pressed);
+                pointer.frame();
             }
             b'K' => {
                 let Some(code) = keys::code(a) else {
@@ -200,43 +252,11 @@ impl Hands {
                 let Ok(phase) = Phase::try_from(c) else {
                     return false;
                 };
-                self.scroll(state, [a, b], phase, time);
+                scroll(pointer, &mut state.rest, [a, b], phase, time);
             }
             _ => return false,
         }
         self.connection.flush().is_ok()
-    }
-
-    fn scroll(&self, state: &mut Held, by: [i32; 2], phase: Phase, time: u32) {
-        let axes = [Axis::VerticalScroll, Axis::HorizontalScroll];
-        let source = match phase {
-            Phase::Wheel => AxisSource::Wheel,
-            // The app sees for itself that they rest.
-            Phase::Rests => return,
-            _ => AxisSource::Finger,
-        };
-        self.pointer.axis_source(source);
-        for ((axis, points), rest) in axes.into_iter().zip(by).zip(&mut state.rest) {
-            // Linux counts down and to the right.
-            let distance = f64::from(-points) * DISTANCE / f64::from(STEP);
-            match phase {
-                Phase::Wheel if points != 0 => {
-                    let steps = steps(rest, points);
-                    if steps != 0 {
-                        self.pointer.axis_discrete(time, axis, distance, -steps);
-                    } else {
-                        self.pointer.axis(time, axis, distance);
-                    }
-                }
-                // From here on, the app decides how far it goes.
-                Phase::Ended => self.pointer.axis_stop(time, axis),
-                Phase::Began | Phase::Moved if points != 0 => {
-                    self.pointer.axis(time, axis, distance * FINGERS);
-                }
-                _ => {}
-            }
-        }
-        self.pointer.frame();
     }
 
     /// Writes characters that may not have a key.
@@ -263,6 +283,40 @@ impl Hands {
     }
 }
 
+const GONE: &str = "The screen is gone";
+
+fn scroll(pointer: &Pointer, rest: &mut [i32; 2], by: [i32; 2], phase: Phase, time: u32) {
+    let axes = [Axis::VerticalScroll, Axis::HorizontalScroll];
+    let source = match phase {
+        Phase::Wheel => AxisSource::Wheel,
+        // The app sees for itself that they rest.
+        Phase::Rests => return,
+        _ => AxisSource::Finger,
+    };
+    pointer.axis_source(source);
+    for ((axis, points), rest) in axes.into_iter().zip(by).zip(rest) {
+        // Linux counts down and to the right.
+        let distance = f64::from(-points) * DISTANCE / f64::from(STEP);
+        match phase {
+            Phase::Wheel if points != 0 => {
+                let steps = steps(rest, points);
+                if steps != 0 {
+                    pointer.axis_discrete(time, axis, distance, -steps);
+                } else {
+                    pointer.axis(time, axis, distance);
+                }
+            }
+            // From here on, the app decides how far it goes.
+            Phase::Ended => pointer.axis_stop(time, axis),
+            Phase::Began | Phase::Moved if points != 0 => {
+                pointer.axis(time, axis, distance * FINGERS);
+            }
+            _ => {}
+        }
+    }
+    pointer.frame();
+}
+
 /// The viewer counts a tenth of what fingers do on Linux as a step.
 const FINGERS: f64 = 10. / DISTANCE;
 
@@ -278,39 +332,63 @@ fn steps(rest: &mut i32, points: i32) -> i32 {
     steps
 }
 
-fn bind(globals: &GlobalList, handle: &QueueHandle<State>, state: &mut State) {
-    let registry = globals.registry();
-    for global in globals.contents().clone_list() {
+impl State {
+    fn add(
+        &mut self,
+        registry: &WlRegistry,
+        number: u32,
+        interface: &str,
+        version: u32,
+        handle: &QueueHandle<Self>,
+    ) {
         // The name comes with the fourth version.
-        if global.interface == "wl_output" && global.version >= 4 {
-            let output = registry.bind(global.name, 4, handle, state.screens.len());
-            state.screens.push((output, String::new()));
+        if interface == "wl_output" && version >= 4 {
+            self.0.all.lock().unwrap().push(Screen {
+                number,
+                output: registry.bind(number, 4, handle, number),
+                name: String::new(),
+            });
         }
     }
 }
 
-impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
+impl Dispatch<WlRegistry, GlobalListContents> for State {
     fn event(
-        _: &mut Self,
-        _: &wl_registry::WlRegistry,
-        _: wl_registry::Event,
+        state: &mut Self,
+        registry: &WlRegistry,
+        event: wl_registry::Event,
         _: &GlobalListContents,
         _: &Connection,
-        _: &QueueHandle<Self>,
+        handle: &QueueHandle<Self>,
     ) {
+        match event {
+            wl_registry::Event::Global {
+                name,
+                interface,
+                version,
+            } => state.add(registry, name, &interface, version, handle),
+            wl_registry::Event::GlobalRemove { name } => {
+                state.0.all.lock().unwrap().retain(|s| s.number != name);
+            }
+            _ => {}
+        }
     }
 }
-impl Dispatch<WlOutput, usize> for State {
+impl Dispatch<WlOutput, u32> for State {
     fn event(
         state: &mut Self,
         _: &WlOutput,
         event: wl_output::Event,
-        index: &usize,
+        number: &u32,
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
         if let wl_output::Event::Name { name } = event {
-            state.screens[*index].1 = name;
+            let mut all = state.0.all.lock().unwrap();
+            if let Some(screen) = all.iter_mut().find(|s| s.number == *number) {
+                screen.name = name;
+                state.0.news.notify_all();
+            }
         }
     }
 }

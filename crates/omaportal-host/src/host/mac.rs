@@ -1,11 +1,12 @@
 //! What is different on macOS. Objective-C does the work, and Bridge.h says what
 //! both sides promise each other.
-use super::{Desktop, other_half, output::Feedback, service};
+use super::{Desktop, output::Feedback, service};
 use crate::protocol::{COMMAND, MAC, Size};
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     env,
     ffi::{CString, OsStr, c_char, c_void},
+    os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{self, Command},
 };
@@ -132,6 +133,16 @@ pub fn run(args: &[String]) -> Result<()> {
         _ => other_half("omaportal-viewer", args)
             .unwrap_or_else(|| bail!("Expected a PORTAL2 worker request")),
     }
+}
+
+/// Goes on as a program that opens windows of other computers. None if this
+/// is a build without them.
+fn other_half(name: &str, args: &[String]) -> Option<Result<()>> {
+    let program = env::current_exe().ok()?.with_file_name(name);
+    program.is_file().then(|| {
+        let error = Command::new(&program).args(args).exec();
+        Err(error).with_context(|| format!("Could not start {}", program.display()))
+    })
 }
 
 /// What others need to open windows of this Mac.
