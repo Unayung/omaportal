@@ -282,8 +282,9 @@ Also, what the Mac doesn't show can't come here:
   notifications when mirroring or sharing the display** on the Mac.
 - The app needs a style other than **None** in the same place.
 
-On Linux, they need the same Python packages as the [tray](tray.md) and a
-desktop that shows notifications.
+After you allowed Accessibility on the Mac, it can take half a minute until the
+first one arrives. On Linux, they need the same Python packages as the
+[tray](tray.md) and a desktop that shows notifications.
 
 ## Upgrade, roll back or uninstall
 
