@@ -71,6 +71,8 @@ says so and begins as soon as that has happened.
   from a mirror with `--view-only`.
 - Hyprland has one keyboard focus and one pointer for everyone. If someone uses the
   other computer while you type in a mirror, you get in each other's way.
+- Your own input method writes into a mirror. If the other computer has one, too, and it
+  is switched on, it composes what you type as it does for someone in front of it.
 - An app only plays its sound here if the mirror shows that app. The whole desktop
   brings the sound of everything along. It also keeps playing over there.
 - Omarchy takes a hidden screen for an external display. With the lid closed, the

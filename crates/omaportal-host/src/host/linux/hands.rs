@@ -5,6 +5,7 @@ use crate::protocol::Phase;
 use anyhow::{Context, Result};
 use omaportal_session::hyprland;
 use std::{
+    collections::BTreeMap,
     io::Write,
     os::fd::AsFd,
     sync::{Arc, Condvar, Mutex},
@@ -65,8 +66,10 @@ pub struct Hands {
     seat: WlSeat,
     pointers: Pointers,
     pointer: Mutex<Pointer>,
-    keyboard: Keyboard,
-    /// What Hyprland calls the keyboard.
+    /// They take turns with new symbols. Hyprland only tells an input method about those
+    /// of a keyboard if another one was used before.
+    keyboards: [Keyboard; 2],
+    /// What Hyprland calls the keyboards.
     names: Vec<String>,
     /// Whether the shortcuts of this desktop are for the viewer, too.
     shortcuts: bool,
@@ -81,8 +84,33 @@ struct Held {
     down: u32,
     /// Some keys write characters instead of what they usually do.
     writes: bool,
+    /// The keyboard with the symbols of the moment.
+    keyboard: usize,
+    /// The one that something came from last.
+    used: usize,
+    /// Which keyboard each key is down on.
+    keys: BTreeMap<u32, usize>,
     /// What is left of a step of the wheel, up and to the left.
     rest: [i32; 2],
+}
+
+impl Held {
+    /// Which keyboard gets new symbols.
+    fn turn(&mut self) -> usize {
+        self.keyboard = 1 - self.used;
+        self.keyboard
+    }
+
+    /// Which keyboard this key belongs to. It comes up where it went down.
+    fn place(&mut self, code: u32, down: bool) -> usize {
+        self.used = if down {
+            self.keys.insert(code, self.keyboard);
+            self.keyboard
+        } else {
+            self.keys.remove(&code).unwrap_or(self.keyboard)
+        };
+        self.used
+    }
 }
 
 /// Points for a step of the wheel, as the viewer counts them.
@@ -127,7 +155,7 @@ impl Hands {
         let others = plugged();
         let mut hands = Self {
             pointer: Mutex::new(pointer),
-            keyboard: keyboards.create_virtual_keyboard(&seat, &handle, ()),
+            keyboards: [0; 2].map(|_| keyboards.create_virtual_keyboard(&seat, &handle, ())),
             connection,
             handle,
             screens,
@@ -138,7 +166,9 @@ impl Hands {
             begin: Instant::now(),
             state: Mutex::default(),
         };
-        hands.connect(&keys::keymap(&[]))?;
+        for keyboard in &hands.keyboards {
+            hands.plug(keyboard, &keys::keymap(&[]))?;
+        }
         queue.roundtrip(&mut state)?;
         hands.names = plugged();
         hands.names.retain(|name| !others.contains(name));
@@ -171,15 +201,27 @@ impl Hands {
     }
 
     /// Plugs in a keyboard with these symbols.
-    fn connect(&self, keymap: &str) -> Result<()> {
+    fn plug(&self, keyboard: &Keyboard, keymap: &str) -> Result<()> {
         let mut file = tempfile::tempfile()?;
         file.write_all(keymap.as_bytes())?;
         file.write_all(&[0])?;
         // Its only format is X11's.
-        self.keyboard
-            .keymap(1, file.as_fd(), keymap.len() as u32 + 1);
+        keyboard.keymap(1, file.as_fd(), keymap.len() as u32 + 1);
         self.connection.flush()?;
         Ok(())
+    }
+
+    /// Goes on with these symbols.
+    fn change(&self, state: &mut Held, keymap: &str) -> Result<()> {
+        let modifiers = state.modifiers;
+        self.hold(state, 0);
+        self.plug(&self.keyboards[state.turn()], keymap)?;
+        self.hold(state, modifiers);
+        Ok(())
+    }
+
+    fn key(&self, state: &mut Held, code: u32, down: bool) {
+        self.keyboards[state.place(code, down)].key(self.now(), code, down as u32);
     }
 
     fn now(&self) -> u32 {
@@ -189,7 +231,8 @@ impl Hands {
     fn hold(&self, state: &mut Held, modifiers: u32) {
         if state.modifiers != modifiers {
             state.modifiers = modifiers;
-            self.keyboard.modifiers(modifiers, 0, 0, 0);
+            state.used = state.keyboard;
+            self.keyboards[state.keyboard].modifiers(modifiers, 0, 0, 0);
         }
     }
 
@@ -228,7 +271,7 @@ impl Hands {
                 }
                 if keys::SPARE.contains(&code)
                     && std::mem::take(&mut state.writes)
-                    && self.connect(&keys::keymap(&[])).is_err()
+                    && self.change(state, &keys::keymap(&[])).is_err()
                 {
                     return false;
                 }
@@ -242,7 +285,7 @@ impl Hands {
                     }
                     (None, false) => {}
                 }
-                self.keyboard.key(time, code, b as u32);
+                self.key(state, code, b != 0);
                 if b == 0 || keys::modifier(a).is_some() {
                     self.hold(state, state.down);
                 }
@@ -265,12 +308,12 @@ impl Hands {
         for (keymap, codes) in keys::typed(text) {
             self.hold(state, 0);
             state.writes = true;
-            if self.connect(&keymap).is_err() {
+            if self.change(state, &keymap).is_err() {
                 return false;
             }
             for code in codes {
-                for down in [1, 0] {
-                    self.keyboard.key(self.now(), code, down);
+                for down in [true, false] {
+                    self.key(state, code, down);
                 }
             }
             if self.connection.flush().is_err() {
@@ -405,4 +448,17 @@ fn a_wheel_with_fine_steps() {
         .map(|points| steps(&mut rest, points))
         .into();
     assert_eq!(taken, [0, 0, 1, 1, 2, 0, -1]);
+}
+
+#[test]
+fn keyboards_take_turns() {
+    let mut held = Held::default();
+    // Nothing came from the second one yet, so it can change once more.
+    assert_eq!([held.turn(), held.turn()], [1, 1]);
+    assert_eq!(held.place(30, true), 1);
+    assert_eq!(held.turn(), 0);
+    assert_eq!(held.place(183, true), 0);
+    assert_eq!(held.place(30, false), 1);
+    assert_eq!(held.place(183, false), 0);
+    assert_eq!(held.turn(), 1);
 }
