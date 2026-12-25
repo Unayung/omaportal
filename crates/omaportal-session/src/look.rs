@@ -71,6 +71,15 @@ impl Color {
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
     }
 
+    /// Comes closer to the color of text until it can be read on this background.
+    /// The yellow of light themes can't, nor can the red of some dark ones.
+    fn readable(self, background: Self, text: Self) -> Self {
+        let mix = |i: u8| text.fade(f32::from(i) / 10.).over(self);
+        let mut mixes = (0..=10).map(mix);
+        let enough = mixes.find(|color| color.contrast(background) >= 3.5);
+        enough.unwrap_or(self)
+    }
+
     fn parse(text: &str) -> Option<Self> {
         let hex = |digits: &str| {
             let valid = digits.bytes().all(|c| c.is_ascii_hexdigit());
@@ -338,8 +347,9 @@ impl Look {
             foreground,
             background: theme.background,
             accent: theme.accent,
-            urgent: theme.urgent,
-            warning: color(&["yellow", "color3"], 0xc4a35a, 0xe0af68),
+            urgent: theme.urgent.readable(theme.background, foreground),
+            warning: color(&["yellow", "color3"], 0xc4a35a, 0xe0af68)
+                .readable(theme.background, foreground),
             menu: theme.surface("menu", foreground),
             selected: theme.color("menu.selected-background", foreground, 0.08),
             selected_text: theme.color("menu.selected-text", theme.accent, 1.),
@@ -620,6 +630,10 @@ base-size = 12
         assert_eq!(l.background, Color::rgb(0x0b0c16));
         assert_eq!(l.foreground, Color::rgb(0xddf7ff));
         assert_eq!(l.warning, Color::rgb(0xc4a35a));
+        let light = "background = \"#eff1f5\"\nforeground = \"#4c4f69\"\nyellow = \"#df8e1d\"";
+        let light = look(light, &[]);
+        assert!(light.warning.contrast(light.background) >= 3.5);
+        assert!(light.warning.red > light.warning.blue);
         assert_eq!(l.menu.background, l.background.fade(0.5));
         let stop = |rgb| Color::rgb(rgb).fade(0xee as f32 / 255.).fade(0.5);
         assert_eq!(l.menu.border.colors, [stop(0x26a269), stop(0x2ec27e)]);

@@ -99,7 +99,7 @@ def main():
         note.unlink()
     if not os.getenv("WAYLAND_DISPLAY"):
         print("No Wayland display here. Run the launcher from your Linux desktop.")
-    print(f"Run omaportal launcher and choose or add {host} in Machines.")
+    print(f"Run omaportal launcher and choose or add {host} under Computers.")
 
 
 if __name__ == "__main__":

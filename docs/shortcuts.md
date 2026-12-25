@@ -2,7 +2,7 @@
 
 Super is your desktop's modifier and also the Mac's Command key. In an app
 mirror, Omaportal shares it, in a window or fullscreen. **Settings → Share
-Super with Mac apps** turns this off.
+Super with apps** turns this off.
 
 | You press | Who gets it |
 | --- | --- |

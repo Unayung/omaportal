@@ -49,9 +49,9 @@ had it. Your settings, Macs and pinned apps stay.
 | [Tray](tray.md) and [Mac notifications](#mac-notifications-on-linux) | `python3-gi` | `python3-gobject` | `python-gobject` |
 | [Unlocking](#remote-unlock-optional), in addition | `gir1.2-gtk-3.0` | `gtk3` | `gtk3` |
 | A word when files have arrived | `libnotify-bin` | `libnotify` | `libnotify` |
-| The launcher’s palette | `mesa-vulkan-drivers` | `mesa-vulkan-drivers` | `vulkan-driver` |
+| The launcher | `mesa-vulkan-drivers` | `mesa-vulkan-drivers` | `vulkan-driver` |
 
-Without Vulkan, a simpler window picker takes the place of the palette. Video
+Without Vulkan, a simpler window picker takes the place of the launcher. Video
 decoding uses your graphics chip if its VAAPI driver is there, else your
 [processor](decoder.md).
 
@@ -264,7 +264,7 @@ a new mail, a message, a finished download. A click opens the app here, or
 brings its window to the front. If the Mac still shows the notification, that
 very message opens in it. macOS hides most of them after a few seconds.
 
-Only apps that you opened or pinned here count. **Settings → Mac notifications**
+Only apps that you opened or pinned here count. **Settings → Notifications**
 in the launcher changes that to all apps, or turns them off for this Mac.
 
 Omaportal connects to a Mac when you first use it. For notifications from the
@@ -422,13 +422,13 @@ means invalid arguments. A successful check doesn't test streaming or Vulkan.
 - To isolate an SSH issue, run
   `ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes studio true`.
 
-Run `omaportal launcher` and enter the same destination. In **Apps**, select
-**TextEdit** and press Enter. **Ctrl+P** pins or unpins an app in the Linux
-app menu.
+Run `omaportal launcher` and enter the same destination. Then type
+**TextEdit** and press Enter. **Ctrl+P** adds an app to your app menu or
+removes it.
 
 The default `OMAPORTAL_LAUNCHER=auto` can fall back to the SDL picker if
-the palette fails at startup. Use `gpui` to require the palette. To use SDL
-directly, open TextEdit on the Mac first, then save the destination once
+the launcher's own window can't start. In a terminal, it prints the reason.
+Use `gpui` to do without the fallback. To use SDL directly, open TextEdit on the Mac first, then save the destination once
 if necessary and choose the window.
 
 ```sh

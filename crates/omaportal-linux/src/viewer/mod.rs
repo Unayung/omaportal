@@ -128,7 +128,7 @@ pub fn run() -> Result<()> {
         return Ok(());
     }
     if o.floating {
-        crate::hyprland_window_rule("omaportal-floating", "^omaportal-floating$", None);
+        omaportal_session::hyprland::float("omaportal-floating", "^omaportal-floating$", None);
         Sdl::app_id("omaportal-floating");
     } else {
         Sdl::app_id(&o.target.app_id(&o.machine));

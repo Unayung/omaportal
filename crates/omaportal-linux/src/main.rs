@@ -6,25 +6,6 @@ mod viewer;
 use omaportal_proto::{protocol, quic};
 use omaportal_session::{connection, settings, trouble, versions};
 
-pub(crate) fn hyprland_window_rule(name: &str, class: &str, size: Option<&str>) {
-    if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_none() {
-        return;
-    }
-    let size = size.map_or(String::new(), |s| format!(",size=\"{s}\""));
-    let rule = format!(
-        "hl.window_rule({{name=\"{name}\",enabled=true,match={{class=\"{class}\"}},float=true,center=true{size}}})"
-    );
-    if let Ok(child) = std::process::Command::new("hyprctl")
-        .args(["eval", &rule])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-    {
-        let _ = helper::reap_within(child, std::time::Duration::from_secs(1));
-    }
-}
-
 /// Where another program of this installation is.
 pub(crate) fn sibling(name: &str) -> std::path::PathBuf {
     if let Ok(exe) = std::env::current_exe()
@@ -44,18 +25,6 @@ fn exec_sibling(name: &str, args: &[std::ffi::OsString]) -> anyhow::Result<()> {
     let path = sibling(name);
     let err = std::process::Command::new(&path).args(args).exec();
     Err(err).with_context(|| format!("Could not start {}", path.display()))
-}
-
-fn run_launcher(args: &[std::ffi::OsString]) -> anyhow::Result<()> {
-    let first = args.first().and_then(|a| a.to_str());
-    let cli_only = matches!(
-        first,
-        Some("--help" | "-h" | "--add-machine" | "--pin-desktop")
-    );
-    if !cli_only && std::env::var_os("OMAPORTAL_LAUNCHER").as_deref() != Some("sdl".as_ref()) {
-        hyprland_window_rule("omaportal-palette", "^omaportal-launcher$", Some("768 488"));
-    }
-    exec_sibling("omaportal-launcher", args)
 }
 
 /// Leaves a problem where people look for it: the terminal and the log.
@@ -95,12 +64,12 @@ fn main() -> anyhow::Result<()> {
         Some(viewer::KEEPER) => return viewer::keep_clipboard(&args[1..]),
         Some("unlock") => return exec_sibling("omaportal-unlock", &args[1..]),
         Some("setup" | "update") => return exec_sibling("omaportal-setup", &args),
-        Some("launcher") => return run_launcher(&args[1..]),
-        Some("pick") if args.len() == 1 => return run_launcher(&["--windows".into()]),
+        Some("launcher") => return exec_sibling("omaportal-launcher", &args[1..]),
+        Some("pick") if args.len() == 1 => return exec_sibling("omaportal-launcher", &["--windows".into()]),
         Some("--machine") if args.get(2).and_then(|a| a.to_str()) == Some("launcher") => {
             let mut forwarded = vec!["--machine".into(), args[1].clone()];
             forwarded.extend_from_slice(&args[3..]);
-            return run_launcher(&forwarded);
+            return exec_sibling("omaportal-launcher", &forwarded);
         }
         Some("--machine") if args.get(2).and_then(|a| a.to_str()) == Some("unlock") => {
             let mut forwarded = vec!["--machine".into(), args[1].clone()];

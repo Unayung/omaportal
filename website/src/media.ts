@@ -37,9 +37,9 @@ export const SCREENSHOTS: ScreenshotItem[] = [
   },
   {
     id: "launcher",
-    title: "GPUI app & window palette",
+    title: "One launcher for every window",
     caption:
-      "Fuzzy-search installed Mac apps and live windows, pin favorites into your Linux desktop menu with Ctrl+P, and manage multiple Macs over a single multiplexed SSH connection.",
+      "Search open windows, apps, computers and settings in one list that follows your Omarchy theme. See the selected window live, and pin apps to your app menu with Ctrl+P.",
     badge: "GPUI · Vulkan",
   },
 ];

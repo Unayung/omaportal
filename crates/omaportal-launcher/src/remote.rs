@@ -1,14 +1,17 @@
+//! What a computer offers, as its host tells it.
 use crate::settings::{Machine, valid};
 use crate::trouble::{Kind, Trouble};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use gpui::{Image, ImageFormat};
 use serde::Deserialize;
 use std::{
     collections::HashMap,
+    fs,
+    path::PathBuf,
     process::{Command, Stdio},
     sync::Arc,
-    time::Duration,
+    time::Instant,
 };
 
 fn icon<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Arc<Image>>, D::Error> {
@@ -52,9 +55,9 @@ pub fn catalog(m: &Machine) -> Result<Catalog> {
         .map_err(|e| Trouble::new(Kind::Mismatch, &m.host, &e.to_string()).into())
 }
 
-fn parse_catalog(bytes: &[u8]) -> Result<Catalog> {
+pub fn parse_catalog(bytes: &[u8]) -> Result<Catalog> {
     let mut catalog: Catalog =
-        serde_json::from_slice(bytes).context("Could not read the Mac app list")?;
+        serde_json::from_slice(bytes).context("Could not read the list of apps")?;
     catalog.apps.retain(|b, _| valid(b));
     catalog
         .windows
@@ -72,53 +75,78 @@ pub fn preview(m: &Machine, w: &RemoteWindow) -> Result<Vec<u8>> {
     Ok(data)
 }
 
-pub fn status(m: &Machine) -> Result<String> {
-    let start = std::time::Instant::now();
-    let bytes = m.query("status")?;
-    permissions(std::str::from_utf8(&bytes)?, start.elapsed())
+/// How quickly it answers, and what its system lets Omaportal do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Status {
+    pub ms: u128,
+    pub capture: bool,
+    pub input: bool,
+    pub accessibility: bool,
 }
 
-fn permissions(raw: &str, elapsed: Duration) -> Result<String> {
-    let mut fields = raw.split_whitespace();
-    let mut flag = |key: &str| match fields.next().and_then(|s| s.strip_prefix(key)) {
-        Some("1") => Ok("on"),
-        Some("0") => Ok("off"),
-        _ => bail!("Unexpected omaportal status"),
-    };
-    Ok(format!(
-        "{} ms · Capture {}\nInput {} · Accessibility {}",
-        elapsed.as_millis(),
-        flag("capture=")?,
-        flag("input=")?,
-        flag("AX=")?
-    ))
-}
-
-impl Catalog {
-    pub fn target<'a>(&'a self, bundle: &'a str) -> Option<crate::LaunchTarget<'a>> {
-        use crate::LaunchTarget::*;
-        Some(match self.apps.get(bundle)?.windows.as_slice() {
-            [] => Mirror(bundle),
-            &[index] => self.window(&self.windows[index]),
-            _ => Choose(bundle),
+impl Status {
+    pub fn parse(raw: &str, ms: u128) -> Result<Self> {
+        let mut fields = raw.split_whitespace();
+        let mut flag = |key: &str| match fields.next().and_then(|s| s.strip_prefix(key)) {
+            Some("1") => Ok(true),
+            Some("0") => Ok(false),
+            _ => Err(anyhow::anyhow!("Unexpected omaportal status")),
+        };
+        Ok(Self {
+            ms,
+            capture: flag("capture=")?,
+            input: flag("input=")?,
+            accessibility: flag("AX=")?,
         })
     }
 
-    pub fn window<'a>(&'a self, window: &'a RemoteWindow) -> crate::LaunchTarget<'a> {
-        let app = self.apps.get(&window.bundle).map(|app| app.name.as_str());
-        crate::LaunchTarget::Window {
-            id: window.id,
-            pid: window.pid,
-            bundle: &window.bundle,
-            app: app
-                .filter(|name| !name.is_empty())
-                .unwrap_or(&window.bundle),
-            title: &window.title,
+    pub fn takes_input(&self) -> bool {
+        self.input && self.accessibility
+    }
+}
+
+pub fn status(m: &Machine) -> Result<Status> {
+    let start = Instant::now();
+    let bytes = m.query("status")?;
+    let ms = start.elapsed().as_millis();
+    Status::parse(std::str::from_utf8(&bytes)?, ms)
+        .map_err(|e| Trouble::new(Kind::Mismatch, &m.host, &e.to_string()).into())
+}
+
+/// How many mirrors of this computer are open, and what they receive.
+pub fn streams(id: &str) -> String {
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+    let folder = runtime.filter(|p| p.is_absolute());
+    let folder = folder.and_then(|p| fs::read_dir(p.join("omaportal").join(id)).ok());
+    let mut streams = 0;
+    let (mut fps, mut mbps) = (0., 0.);
+    for item in folder.into_iter().flatten().flatten() {
+        let fresh = || {
+            let age = item.metadata().ok()?.modified().ok()?.elapsed().ok()?;
+            Some(age.as_secs() <= 3)
+        };
+        if item.path().extension().is_some_and(|x| x == "stats")
+            && fresh() == Some(true)
+            && let Ok(text) = fs::read_to_string(item.path())
+            && let Some((a, b)) = text.split_once(' ')
+            && let (Ok(a), Ok(b)) = (a.parse::<f64>(), b.trim().parse::<f64>())
+        {
+            streams += 1;
+            fps += a;
+            mbps += b;
+        }
+    }
+    match streams {
+        0 => String::new(),
+        n => {
+            let windows = if n == 1 { "window" } else { "windows" };
+            let fps = fps / f64::from(n);
+            format!("{n} open {windows} · {fps:.0} fps · {mbps:.1} Mbps")
         }
     }
 }
 
-pub fn connect(machine: &Machine, intent: crate::LaunchIntent) -> Result<()> {
+pub fn connect(machine: &Machine, intent: crate::connection::LaunchIntent) -> Result<()> {
     Command::new(crate::settings::command())
         .args(intent.args(machine))
         // A palette token belongs to the palette, not a later user action.
@@ -127,7 +155,8 @@ pub fn connect(machine: &Machine, intent: crate::LaunchIntent) -> Result<()> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .spawn()?;
+        .spawn()
+        .context("Could not start Omaportal. Installing it again may help.")?;
     Ok(())
 }
 
@@ -137,11 +166,11 @@ mod tests {
 
     #[test]
     fn bridge_permissions() -> Result<()> {
-        let line = permissions("capture=1 input=0 AX=1\n", Duration::from_millis(37))?;
-        for text in ["37 ms", "Capture on", "Input off", "Accessibility on"] {
-            assert!(line.contains(text))
-        }
-        assert!(permissions("capture=0 input=garbage AX=1", Duration::ZERO).is_err());
+        let status = Status::parse("capture=1 input=0 AX=1\n", 37)?;
+        assert_eq!((status.ms, status.capture, status.input), (37, true, false));
+        assert!(status.accessibility && !status.takes_input());
+        assert!(Status::parse("capture=1 input=1 AX=1", 0)?.takes_input());
+        assert!(Status::parse("capture=0 input=garbage AX=1", 0).is_err());
         Ok(())
     }
 
@@ -158,18 +187,8 @@ mod tests {
                  {"id":5,"pid":2,"bundle":"org.Mail","title":"Last"}]
     }"#,
         )?;
-        use crate::LaunchTarget::*;
-        assert_eq!(catalog.target("org.Cold"), Some(Mirror("org.Cold")));
-        let chat = Window {
-            id: 3,
-            pid: 3,
-            bundle: "org.Chat",
-            app: "Chat",
-            title: "Chat",
-        };
-        assert_eq!(catalog.target("org.Chat"), Some(chat));
-        assert_eq!(catalog.target("org.Mail"), Some(Choose("org.Mail")));
-        assert_eq!(catalog.target("org.Unknown"), None);
+        assert!(catalog.apps["org.Cold"].windows.is_empty());
+        assert_eq!(catalog.apps["org.Chat"].windows, [1]);
         let mail = &catalog.apps["org.Mail"];
         assert!(mail.icon.is_none());
         assert!(catalog.apps["org.Chat"].icon.is_some());

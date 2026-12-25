@@ -88,7 +88,7 @@ def interface(name, properties, methods, signals):
 
 
 def command(args, callback, timeout=5, detached=False):
-    # Neither a slow SSH check nor a long-lived palette should block D-Bus.
+    # Neither a slow SSH check nor a long-lived launcher should block D-Bus.
     def run():
         try:
             result = subprocess.run(args, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,

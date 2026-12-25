@@ -13,8 +13,8 @@ fn connect(socket: &str) -> Option<UnixStream> {
     UnixStream::connect(runtime.join("hypr").join(instance).join(socket)).ok()
 }
 
-/// Asks what `hyprctl` could ask, and doesn't wait long for the answer.
-pub fn ask(request: &str) -> Option<serde_json::Value> {
+/// Sends what `hyprctl` could send, and doesn't wait long for the answer.
+fn request(request: &str) -> Option<Vec<u8>> {
     let mut socket = connect(".socket.sock")?;
     let patience = Some(Duration::from_millis(500));
     socket.set_read_timeout(patience).ok()?;
@@ -22,7 +22,22 @@ pub fn ask(request: &str) -> Option<serde_json::Value> {
     socket.write_all(request.as_bytes()).ok()?;
     let mut reply = vec![];
     socket.read_to_end(&mut reply).ok()?;
-    serde_json::from_slice(&reply).ok()
+    Some(reply)
+}
+
+pub fn ask(what: &str) -> Option<serde_json::Value> {
+    serde_json::from_slice(&request(what)?).ok()
+}
+
+/// Windows of this class float in the middle from now on, in this size or
+/// the one that they ask for. The user's configuration stays as it is.
+pub fn float(name: &str, class: &str, size: Option<(f32, f32)>) {
+    let size = size.map_or(String::new(), |(width, height)| {
+        format!(",size=\"{width:.0} {height:.0}\"")
+    });
+    let _ = request(&format!(
+        "/eval hl.window_rule({{name=\"{name}\",enabled=true,match={{class=\"{class}\"}},float=true,center=true{size}}})"
+    ));
 }
 
 pub fn option(name: &str) -> Option<serde_json::Value> {

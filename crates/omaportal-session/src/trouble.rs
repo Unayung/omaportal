@@ -63,6 +63,12 @@ impl Trouble {
         }
     }
 
+    /// What is wrong, whatever it is.
+    pub fn of(error: &anyhow::Error, host: &str) -> Self {
+        let known = error.downcast_ref::<Self>().cloned();
+        known.unwrap_or_else(|| Self::new(Other, host, &error.to_string()))
+    }
+
     /// Reads what ssh, the Mac's shell or Omaportal on the Mac left behind.
     /// ssh itself always exits with 255 and never translates its messages.
     pub fn ssh(host: &str, code: Option<i32>, said: &str) -> Option<Self> {
@@ -135,6 +141,18 @@ impl Trouble {
             Unlock => format!("Couldn’t unlock {mac}"),
             Other => format!("{mac} reports a problem"),
             Failed => "This mirror stopped working".into(),
+        }
+    }
+
+    /// The title in a word or two.
+    pub fn word(&self) -> &'static str {
+        match self.kind {
+            Offline | Unknown | Silent | Dropped => "offline",
+            Locked => "locked",
+            Asleep => "asleep",
+            Missing => "not installed",
+            Mismatch => "other version",
+            _ => "needs attention",
         }
     }
 

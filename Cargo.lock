@@ -3541,12 +3541,14 @@ name = "omaportal-launcher"
 version = "0.4.0"
 dependencies = [
  "anyhow",
+ "async-channel 2.5.0",
  "base64",
  "gpui",
  "omaportal-session",
  "serde",
  "serde_json",
  "tempfile",
+ "unicode-segmentation",
 ]
 
 [[package]]

@@ -1,7 +1,7 @@
 // Desktop entry pinning for both main displays and individual Mac apps.
 use crate::{
     remote::ApplicationInfo,
-    rows::RowAction,
+    rows::Row,
     settings::{
         Machine, Machines, atomic_write, atomic_write_new, command, data, desktop_exec,
         desktop_name, home, valid,
@@ -35,12 +35,12 @@ pub fn desktop_pinned(base: &Path, m: &Machine) -> bool {
     read_desktop_owned(&desktop_entry(base, m), &m.id).is_some()
 }
 
-pub fn is_pinned(m: &Machine, action: RowAction, bundle: &str) -> bool {
+pub fn is_pinned(m: &Machine, row: &Row) -> bool {
     let base = data();
-    if action.main_display() {
+    if row.bundle.is_empty() {
         desktop_pinned(&base, m)
     } else {
-        app_entry(&base, m, bundle).is_file()
+        app_entry(&base, m, &row.bundle).is_file()
     }
 }
 
@@ -110,27 +110,23 @@ fn pin_app_in(
     Ok(true)
 }
 
+/// Adds an app or the whole desktop to the app menu, or removes it.
 pub fn toggle(
     m: &Machine,
-    multiple: bool,
-    action: RowAction,
-    bundle: &str,
+    several: bool,
+    row: &Row,
     app: Option<&ApplicationInfo>,
 ) -> Result<Option<bool>> {
     let base = data();
-    if action.main_display() {
-        return Ok(Some(set_desktop(
-            &base,
-            m,
-            multiple,
-            !desktop_pinned(&base, m),
-        )?));
+    if row.bundle.is_empty() {
+        let pinned = desktop_pinned(&base, m);
+        return set_desktop(&base, m, several, !pinned).map(Some);
     }
     let Some(app) = app else {
         return Ok(None);
     };
     let icon = app.icon.as_ref().map_or(&[][..], |i| i.bytes.as_slice());
-    Ok(Some(pin_app_in(&base, m, bundle, &app.name, icon)?))
+    pin_app_in(&base, m, &row.bundle, &app.name, icon).map(Some)
 }
 
 /// Pins outlive a move of Omaportal, such as from ~/.local to a package.

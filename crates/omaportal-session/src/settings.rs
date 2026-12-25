@@ -231,7 +231,7 @@ impl Machines {
                 None => self.machines.iter().find(|m| m.host == s),
             },
         }
-        .context("Mac not configured. Open omaportal → Machines to add it.")
+        .context("This computer isn’t saved yet. Add it under Computers in omaportal launcher.")
     }
 }
 
@@ -293,6 +293,10 @@ pub fn atomic_write_new(path: PathBuf, bytes: &[u8]) -> Result<()> {
 }
 
 impl Machine {
+    /// As people call it, without the user.
+    pub fn name(&self) -> &str {
+        crate::trouble::name(&self.host)
+    }
     pub fn selector(&self) -> String {
         format!("id:{}", self.id)
     }

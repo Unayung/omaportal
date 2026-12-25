@@ -67,9 +67,9 @@ omaportal update
 For this walkthrough, leave the Mac unlocked with a blank TextEdit document
 open.
 
-**With the app palette**, run `omaportal launcher`. In **Apps**, search for **TextEdit** and press **Enter**.
-Select the window if prompted. Use **Ctrl+P** on an app in **Apps** to
-add or remove its Linux menu shortcut.
+**With the launcher**, run `omaportal launcher`, type **TextEdit** and press
+**Enter**. If it has several windows, choose one. **Ctrl+P** adds an app to
+your app menu or removes it. **F1** shows all keys.
 
 **With the SDL picker**, for desktops without Vulkan, select the open TextEdit window.
 
@@ -92,14 +92,14 @@ change it. Your Linux input method and keyboard layout
 
 | To do this | Use |
 | --- | --- |
-| Pick an existing window | **Windows** in the launcher or `omaportal pick` |
+| Pick an existing window | The launcher lists them first. `omaportal pick` lists nothing else |
 | See the menu bar, system dialogs or multiple apps | `omaportal desktop` |
 | Use a command from the Mac's menu bar | **Ctrl+Shift+P**, then type its name ([more](docs/shortcuts.md#find-a-menu-command)) |
 | View without remote input, resize or clipboard | `omaportal desktop --view-only` |
 | Show colored text as crisp as on the Mac | **Settings → Sharp colors** or `--sharp` ([more](docs/decoder.md#which-format-a-mirror-uses)) |
 | Toggle fullscreen or audio | **Ctrl+Shift+Enter** or **Ctrl+Shift+M** |
 | Disconnect if your desktop reserves Escape | **Ctrl+Shift+F12** |
-| Add another Mac or test its connection | **Machines** in the launcher |
+| Add another Mac or test its connection | **Computers** in the launcher |
 | Target a saved Mac explicitly | `omaportal --machine studio list` |
 
 Copy and paste work both ways, with shortcuts, the right-click menu or an

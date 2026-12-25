@@ -88,7 +88,7 @@ app, just as they can run anything else in your Mac account.
   the notifications that it shows, over SSH. Linux shows those of apps that you
   used from there, drops the others unless you chose all apps, and stores none.
   Your desktop may keep a history or show them on its lock screen, and they can
-  contain sign-in codes. **Settings → Mac notifications** turns them off for a
+  contain sign-in codes. **Settings → Notifications** turns them off for a
   Mac.
 - **Physical access.** Anyone at the Mac can see or interfere with the shared
   login session. Closing a viewer does not lock the Mac.

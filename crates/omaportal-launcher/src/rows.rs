@@ -1,359 +1,901 @@
-use super::{Palette, RemoteWindow, Settings, Tab};
-use crate::settings::Notifications;
+//! What the list offers in each place, and what a search finds.
+use crate::{
+    Machines, State,
+    preferences::{self, Value},
+    remote::RemoteWindow,
+    settings::Machine,
+};
+use std::collections::HashMap;
 
-#[derive(Clone, Copy)]
-pub(super) enum RowAction {
+/// Machines go by their ID here, since others may be removed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Place {
+    /// What is open on every computer, and what is used often.
+    #[default]
+    Home,
+    /// Everything that is installed.
+    Apps,
+    /// Of one computer or all of them, and of one app or all of them.
+    Windows {
+        machine: Option<String>,
+        bundle: Option<String>,
+    },
+    Settings(String),
+    Computers,
+    Computer(String),
+    /// Where a computer is. None adds another one.
+    Address(Option<String>),
+    Remove(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Action {
     App {
-        multiple: bool,
+        windows: usize,
     },
     Window,
     Desktop {
         virtual_display: bool,
     },
-    Setting {
-        help: &'static str,
-        change: fn(&mut Settings),
-    },
-    Manage(super::Manage),
+    Go(Place),
+    Preference(usize),
+    /// Settings are for one computer at a time.
+    NextComputer,
+    /// Nothing can be done until it answers.
+    Wait,
+    /// Does what helps, or tries again.
+    Trouble,
+    Test,
+    Save(String),
+    MakeDefault,
+    Forget,
+    Back,
 }
-impl RowAction {
-    pub(super) fn main_display(self) -> bool {
-        matches!(
-            self,
-            Self::Desktop {
-                virtual_display: false,
-            }
-        )
-    }
-    pub(super) fn can_pin(self) -> bool {
-        self.main_display() || matches!(self, Self::App { .. } | Self::Window)
-    }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Heading {
+    pub name: String,
+    pub note: String,
+    pub bad: bool,
 }
 
 #[derive(Clone)]
-pub(super) struct Row {
-    pub(super) machine: usize,
-    pub(super) name: String,
-    pub(super) detail: String,
-    pub(super) bundle: String,
-    pub(super) window: Option<RemoteWindow>,
-    pub(super) action: RowAction,
+pub struct Row {
+    /// The computer that it is about, as an index.
+    pub machine: Option<usize>,
+    pub action: Action,
+    pub name: String,
+    /// Less important, right behind the name.
+    pub note: String,
+    pub bundle: String,
+    pub window: Option<RemoteWindow>,
+    pub heading: Option<Heading>,
+    /// Separated from what is above.
+    pub line: bool,
 }
+
 impl Row {
-    fn main_display() -> Self {
-        Self::simple(
-            "Main display",
-            "Mirror the Mac’s primary display",
-            RowAction::Desktop {
-                virtual_display: false,
-            },
-        )
-    }
-    fn desktop_result(query: &str) -> Option<Self> {
-        // Keep favorites and the initial app selection intact.
-        if query.trim().is_empty() {
-            return None;
-        }
-        let mut desktop = Self::main_display();
-        desktop.name = "Desktop (Mac)".into();
-        desktop.detail = "Main display".into();
-        Some(desktop)
-    }
-    fn matches(&self, query: &str) -> bool {
-        let text = format!("{} {}", self.name, self.detail).to_lowercase();
-        query.split_whitespace().all(|word| text.contains(word))
-    }
-    pub(super) fn key(&self, saved: &super::Machines) -> Option<super::PreviewKey> {
-        self.window
-            .as_ref()
-            .map(|w| (saved.machines[self.machine].id.clone(), w.id, w.pid))
-    }
-    pub(super) fn simple(name: &str, detail: &str, action: RowAction) -> Self {
+    pub fn new(machine: Option<usize>, action: Action, name: &str, note: &str) -> Self {
         Self {
-            machine: 0,
+            machine,
+            action,
             name: name.into(),
-            detail: detail.into(),
+            note: note.into(),
             bundle: String::new(),
             window: None,
-            action,
+            heading: None,
+            line: false,
         }
     }
-}
-impl Palette {
-    pub(super) fn rows(&self) -> Vec<Row> {
-        if self.tab == Tab::Machines {
-            return self.machine_rows();
-        }
-        let mut rows = vec![];
-        for (i, m) in self.saved.machines.iter().enumerate() {
-            if self.scope.as_ref().is_some_and(|id| id != &m.id) {
-                continue;
-            }
-            let state = &self.states[&m.id];
-            let catalog = &state.catalog;
-            let mut group: Vec<Row> = match self.tab {
-                Tab::Apps => {
-                    let mut apps: Vec<_> = catalog.apps.iter().collect();
-                    apps.sort_by_key(|(b, a)| {
-                        (
-                            !m.settings.favorites.contains(*b),
-                            !a.running,
-                            a.name.to_lowercase(),
-                        )
-                    });
-                    let mut group: Vec<_> = apps
-                        .into_iter()
-                        .map(|(b, a)| {
-                            let count = a.windows.len();
-                            let detail = match count {
-                                0 if a.running => "Running".into(),
-                                0 => "Installed".into(),
-                                1 => "1 window".into(),
-                                n => format!("{n} windows"),
-                            };
-                            Row {
-                                machine: 0,
-                                name: a.name.clone(),
-                                detail,
-                                bundle: b.clone(),
-                                window: a.windows.first().map(|&i| catalog.windows[i].clone()),
-                                action: RowAction::App {
-                                    multiple: count > 1,
-                                },
-                            }
-                        })
-                        .collect();
-                    group.extend(Row::desktop_result(&self.query));
-                    group
-                }
-                Tab::Windows => catalog
-                    .windows
-                    .iter()
-                    .filter(|w| {
-                        self.filter
-                            .as_ref()
-                            .is_none_or(|(id, b)| *id == m.id && *b == w.bundle)
-                    })
-                    .map(|w| Row {
-                        machine: 0,
-                        name: w.title.clone(),
-                        detail: catalog.apps[&w.bundle].name.clone(),
-                        bundle: w.bundle.clone(),
-                        window: Some(w.clone()),
-                        action: RowAction::Window,
-                    })
-                    .collect(),
-                Tab::Desktop => vec![
-                    Row::main_display(),
-                    Row::simple(
-                        "Virtual display",
-                        "Create a separate, resizable display",
-                        RowAction::Desktop {
-                            virtual_display: true,
-                        },
-                    ),
-                ],
 
-                Tab::Settings if self.settings_id == m.id => {
-                    let mut settings = settings_rows(&m.settings);
-                    if self.saved.machines.len() > 1 {
-                        settings.insert(
-                            0,
-                            Row::simple(
-                                "Stream defaults for",
-                                &m.host,
-                                RowAction::Manage(super::Manage::Cycle),
-                            ),
-                        );
-                    }
-                    settings
+    pub fn can_pin(&self) -> bool {
+        matches!(
+            self.action,
+            Action::App { .. }
+                | Action::Window
+                | Action::Desktop {
+                    virtual_display: false
                 }
-                Tab::Settings => continue,
-                Tab::Machines => unreachable!(),
-            };
-            for r in &mut group {
-                r.machine = i;
-                if self.saved.machines.len() > 1 && self.tab != Tab::Settings {
-                    if self.tab == Tab::Desktop {
-                        r.name = format!("{} · {}", m.host, r.name)
-                    } else {
-                        r.detail = format!("{} · {}", m.host, r.detail)
-                    }
-                }
+        )
+    }
+
+    /// Something that opens a window here.
+    pub fn opens(&self) -> bool {
+        matches!(
+            self.action,
+            Action::App { .. } | Action::Window | Action::Desktop { .. }
+        )
+    }
+
+    /// Whether it is the same thing in an updated list.
+    pub fn same(&self, other: &Self) -> bool {
+        let id = |row: &Self| row.window.as_ref().map(|w| (w.id, w.pid));
+        // An app stays the same when one of its windows opens.
+        let app = matches!(self.action, Action::App { .. });
+        self.machine == other.machine
+            && self.bundle == other.bundle
+            && match (&self.action, &other.action) {
+                (Action::App { .. }, Action::App { .. }) => app,
+                (Action::Window, Action::Window) => id(self) == id(other),
+                (a, b) => a == b,
             }
-            rows.extend(group);
+    }
+}
+
+/// How long the list of windows of one computer gets before the others follow.
+fn limit(computers: usize) -> usize {
+    match computers {
+        0 | 1 => 8,
+        2 => 4,
+        _ => 3,
+    }
+}
+
+fn windows(count: usize) -> String {
+    match count {
+        1 => "1 window".into(),
+        n => format!("{n} windows"),
+    }
+}
+
+/// The part of an app's identifier that people may know, such as "mail" of
+/// com.apple.mail, whatever the app is called in their language.
+fn known_as(bundle: &str) -> String {
+    let words = bundle.split_once('.').map_or(bundle, |(_, rest)| rest);
+    words.replace(['.', '-', '_'], " ")
+}
+
+/// Lower is better. None doesn't fit at all.
+fn rank(query: &str, name: &str, rest: &str) -> Option<u8> {
+    let (name, rest) = (name.to_lowercase(), rest.to_lowercase());
+    let mut words = query.split_whitespace();
+    if !words
+        .clone()
+        .all(|word| name.contains(word) || rest.contains(word))
+    {
+        return None;
+    }
+    let starts = |text: &str, word: &str| {
+        text.split(|c: char| !c.is_alphanumeric())
+            .any(|part| part.starts_with(word))
+    };
+    Some(if name == query {
+        0
+    } else if name.starts_with(query) {
+        1
+    } else if words.clone().all(|word| starts(&name, word)) {
+        2
+    } else if words.clone().all(|word| name.contains(word)) {
+        3
+    } else if words.all(|word| starts(&name, word) || starts(&rest, word)) {
+        4
+    } else {
+        5
+    })
+}
+
+/// Everything that decides what the list shows.
+pub struct View<'a> {
+    pub saved: &'a Machines,
+    pub states: &'a HashMap<String, State>,
+    /// Only this computer, if one was asked for.
+    pub scope: Option<&'a str>,
+    pub place: &'a Place,
+    pub query: &'a str,
+    /// The names in the user's SSH configuration.
+    pub hosts: &'a [String],
+}
+
+impl<'a> View<'a> {
+    fn machines(&self) -> impl Iterator<Item = (usize, &'a Machine, &'a State)> + use<'a> {
+        let (scope, states) = (self.scope, self.states);
+        let all = self.saved.machines.iter().enumerate();
+        all.filter(move |(_, m)| scope.is_none_or(|id| id == m.id))
+            .map(move |(i, m)| (i, m, &states[&m.id]))
+    }
+
+    fn index(&self, id: &str) -> Option<usize> {
+        self.saved.machines.iter().position(|m| m.id == id)
+    }
+
+    fn several(&self) -> bool {
+        self.machines().count() > 1
+    }
+
+    pub fn rows(&self) -> Vec<Row> {
+        let query = self.query.trim().to_lowercase();
+        let rows = match self.place {
+            Place::Home if query.is_empty() => return self.home(),
+            Place::Home => self.everything(),
+            Place::Apps => self.apps(),
+            Place::Windows { machine, bundle } => {
+                self.windows(machine.as_deref(), bundle.as_deref())
+            }
+            Place::Settings(id) => self.settings(id),
+            Place::Computers => self.computers(),
+            Place::Computer(id) => self.computer(id),
+            // Here, what is typed is the address.
+            Place::Address(id) => return self.address(id.as_deref()),
+            Place::Remove(id) => return self.remove(id),
+        };
+        if query.is_empty() {
+            rows
+        } else {
+            self.found(rows, &query)
         }
-        if !self.query.is_empty() {
-            let query = self.query.to_lowercase();
-            rows.retain(|r| r.matches(&query));
-            rows.sort_by_key(|r| !r.name.to_lowercase().starts_with(&query));
+    }
+
+    fn heading(&self, machine: &Machine, state: &State) -> Heading {
+        let status = state.status.as_ref();
+        let (note, bad) = match (&state.trouble, status) {
+            (Some(trouble), _) => (trouble.word().into(), true),
+            (None, None) => ("connecting…".into(), false),
+            (None, Some(status)) if state.older.is_some() => {
+                (format!("update available · {} ms", status.ms), true)
+            }
+            (None, Some(status)) if !status.capture => ("needs attention".into(), true),
+            (None, Some(status)) if !status.takes_input() => {
+                (format!("view only · {} ms", status.ms), true)
+            }
+            (None, Some(status)) => (format!("{} ms", status.ms), false),
+        };
+        Heading {
+            name: machine.name().into(),
+            note,
+            bad,
+        }
+    }
+
+    /// Puts the computer's name above its rows, if there is more than one.
+    fn group(&self, rows: &mut Vec<Row>, mut group: Vec<Row>, machine: &Machine, state: &State) {
+        if let Some(first) = group.first_mut().filter(|_| self.several()) {
+            first.heading = Some(self.heading(machine, state));
+        }
+        rows.append(&mut group);
+    }
+
+    /// What stands for a computer that has nothing to show.
+    fn pending(&self, i: usize, machine: &Machine, state: &State) -> Row {
+        match &state.trouble {
+            Some(trouble) => {
+                let help = trouble.remedy().map_or("Try again", |(label, _)| label);
+                Row::new(Some(i), Action::Trouble, &trouble.title(), help)
+            }
+            None => {
+                let name = format!("Connecting to {}…", machine.name());
+                Row::new(Some(i), Action::Wait, &name, "")
+            }
+        }
+    }
+
+    fn window(&self, i: usize, state: &State, index: usize) -> Row {
+        let window = &state.catalog.windows[index];
+        let app = &state.catalog.apps[&window.bundle].name;
+        // Many windows are only called like their app.
+        let (name, note) = match window.title.trim() {
+            "" => (app.as_str(), ""),
+            title if title == app => (title, ""),
+            title => (title, app.as_str()),
+        };
+        let mut row = Row::new(Some(i), Action::Window, name, note);
+        row.bundle = window.bundle.clone();
+        row.window = Some(window.clone());
+        row
+    }
+
+    fn app(&self, i: usize, state: &State, bundle: &str) -> Row {
+        let app = &state.catalog.apps[bundle];
+        let count = app.windows.len();
+        let note = match count {
+            0 => String::new(),
+            count => windows(count),
+        };
+        let mut row = Row::new(Some(i), Action::App { windows: count }, &app.name, &note);
+        row.bundle = bundle.into();
+        row.window = app
+            .windows
+            .first()
+            .map(|w| state.catalog.windows[*w].clone());
+        row
+    }
+
+    fn desktop(&self, i: usize, virtual_display: bool) -> Row {
+        let name = if virtual_display {
+            "Virtual display"
+        } else {
+            "Desktop"
+        };
+        Row::new(Some(i), Action::Desktop { virtual_display }, name, "")
+    }
+
+    fn home(&self) -> Vec<Row> {
+        let mut rows = vec![];
+        let computers = self.machines().count();
+        let mut machines: Vec<_> = self.machines().collect();
+        // Those that can't be used now shouldn't be in the way.
+        machines.sort_by_key(|(_, _, state)| state.trouble.is_some());
+        for (i, m, state) in machines {
+            let catalog = &state.catalog;
+            let mut group = vec![];
+            if catalog.apps.is_empty() {
+                group.push(self.pending(i, m, state));
+            } else {
+                let count = catalog.windows.len();
+                // One more fits in place of the row that only says so.
+                let most = limit(computers);
+                let shown = if count > most + 1 { most } else { count };
+                group.extend((0..shown).map(|w| self.window(i, state, w)));
+                if count > shown {
+                    let place = Place::Windows {
+                        machine: Some(m.id.clone()),
+                        bundle: None,
+                    };
+                    let name = format!("{} more windows", count - shown);
+                    group.push(Row::new(Some(i), Action::Go(place), &name, ""));
+                }
+                let mut favorites: Vec<_> = catalog
+                    .apps
+                    .iter()
+                    .filter(|(bundle, _)| m.settings.favorites.contains(*bundle))
+                    .filter(|(_, app)| !app.windows.iter().any(|w| *w < shown))
+                    .collect();
+                favorites.sort_by_key(|(_, app)| app.name.to_lowercase());
+                group.extend(favorites.iter().map(|(b, _)| self.app(i, state, b)));
+                group.push(self.desktop(i, false));
+            }
+            self.group(&mut rows, group, m, state);
+        }
+        rows.extend(self.places());
+        rows
+    }
+
+    fn places(&self) -> Vec<Row> {
+        let settings = Place::Settings(self.scope.unwrap_or(&self.saved.default).into());
+        let mut rows = vec![
+            Row::new(None, Action::Go(Place::Apps), "All apps", ""),
+            Row::new(None, Action::Go(settings), "Settings", ""),
+            Row::new(None, Action::Go(Place::Computers), "Computers", ""),
+        ];
+        rows[0].line = true;
+        rows
+    }
+
+    /// What a search in the first place goes through.
+    fn everything(&self) -> Vec<Row> {
+        let mut rows = vec![];
+        for (i, _, state) in self.machines() {
+            let catalog = &state.catalog;
+            let mut apps: Vec<_> = catalog.apps.iter().collect();
+            apps.sort_by_key(|(_, app)| (!app.running, app.name.to_lowercase()));
+            rows.extend(apps.iter().map(|(b, _)| self.app(i, state, b)));
+            rows.extend((0..catalog.windows.len()).map(|w| self.window(i, state, w)));
+            rows.extend([self.desktop(i, false), self.desktop(i, true)]);
+        }
+        rows.extend(self.places());
+        rows.extend(self.machines().map(|(i, m, _)| {
+            Row::new(
+                Some(i),
+                Action::Go(Place::Computer(m.id.clone())),
+                m.name(),
+                "Computer",
+            )
+        }));
+        let main = self.scope.unwrap_or(&self.saved.default);
+        rows.extend(
+            self.settings(main)
+                .into_iter()
+                .filter(|row| matches!(row.action, Action::Preference(_))),
+        );
+        rows
+    }
+
+    fn found(&self, rows: Vec<Row>, query: &str) -> Vec<Row> {
+        const MOST: usize = 80;
+        let several = self.several();
+        let mut found: Vec<_> = rows
+            .into_iter()
+            .filter_map(|mut row| {
+                (row.heading, row.line) = (None, false);
+                let host = row.machine.map_or("", |i| self.saved.machines[i].name());
+                let known = known_as(&row.bundle);
+                let rest = format!("{} {known} {host}", row.note);
+                let rank = rank(query, &row.name, &rest)?;
+                let alone = match row.action {
+                    Action::Window => {
+                        let state = &self.states[&self.saved.machines[row.machine?].id];
+                        state.catalog.apps[&row.bundle].windows.len() == 1
+                    }
+                    _ => false,
+                };
+                // The app opens its only window already.
+                if alone && rank > 3 && *self.place == Place::Home {
+                    return None;
+                }
+                if several && (row.opens() || matches!(row.action, Action::Preference(_))) {
+                    let note = [row.note.as_str(), host].join(" · ");
+                    row.note = note.trim_start_matches(" · ").into();
+                }
+                let kind = match row.action {
+                    Action::App { .. } => 0,
+                    Action::Window => 1,
+                    Action::Desktop { .. } => 2,
+                    Action::Go(_) => 3,
+                    _ => 4,
+                };
+                Some((rank, kind, row))
+            })
+            .collect();
+        found.sort_by_key(|(rank, kind, _)| (*rank, *kind));
+        found
+            .into_iter()
+            .map(|(_, _, row)| row)
+            .take(MOST)
+            .collect()
+    }
+
+    fn apps(&self) -> Vec<Row> {
+        let mut rows = vec![];
+        for (i, m, state) in self.machines() {
+            let mut apps: Vec<_> = state.catalog.apps.iter().collect();
+            apps.sort_by_key(|(bundle, app)| (app.name.to_lowercase(), bundle.as_str()));
+            let mut group: Vec<_> = apps.iter().map(|(b, _)| self.app(i, state, b)).collect();
+            if group.is_empty() {
+                group.push(self.pending(i, m, state));
+            }
+            self.group(&mut rows, group, m, state);
         }
         rows
     }
+
+    fn windows(&self, machine: Option<&str>, bundle: Option<&str>) -> Vec<Row> {
+        let mut rows = vec![];
+        for (i, m, state) in self.machines() {
+            if machine.is_some_and(|id| id != m.id) {
+                continue;
+            }
+            let catalog = &state.catalog;
+            let wanted = |w: &usize| bundle.is_none_or(|b| catalog.windows[*w].bundle == b);
+            let shown = (0..catalog.windows.len()).filter(wanted);
+            let mut group: Vec<_> = shown.map(|w| self.window(i, state, w)).collect();
+            if catalog.apps.is_empty() {
+                group.push(self.pending(i, m, state));
+            }
+            if bundle.is_some() {
+                // They all belong to this app.
+                group.iter_mut().for_each(|row| row.note.clear());
+            }
+            match machine {
+                Some(_) => rows.append(&mut group),
+                None => self.group(&mut rows, group, m, state),
+            }
+        }
+        rows
+    }
+
+    fn settings(&self, id: &str) -> Vec<Row> {
+        let Some(i) = self.index(id) else {
+            return vec![];
+        };
+        let machine = &self.saved.machines[i];
+        let mut rows = vec![];
+        if self.saved.machines.len() > 1 {
+            rows.push(Row::new(
+                Some(i),
+                Action::NextComputer,
+                "Computer",
+                machine.name(),
+            ));
+        }
+        let mut group = "";
+        for (index, preference) in preferences::ALL.iter().enumerate() {
+            let note = match (preference.value)(&machine.settings) {
+                Value::Choice(choice) => choice,
+                Value::Switch(_) => String::new(),
+            };
+            let mut row = Row::new(Some(i), Action::Preference(index), preference.name, &note);
+            if group != preference.group {
+                group = preference.group;
+                row.heading = Some(Heading {
+                    name: group.into(),
+                    note: String::new(),
+                    bad: false,
+                });
+            }
+            rows.push(row);
+        }
+        rows
+    }
+
+    fn computers(&self) -> Vec<Row> {
+        let mut rows: Vec<Row> = vec![];
+        for (i, m) in self.saved.machines.iter().enumerate() {
+            let state = &self.states[&m.id];
+            let mut note = self.heading(m, state).note;
+            if m.id == self.saved.default && self.saved.machines.len() > 1 {
+                note.push_str(" · default");
+            }
+            let place = Place::Computer(m.id.clone());
+            rows.push(Row::new(Some(i), Action::Go(place), m.name(), &note));
+        }
+        let mut add = Row::new(None, Action::Go(Place::Address(None)), "Add a computer", "");
+        add.line = !rows.is_empty();
+        rows.push(add);
+        rows
+    }
+
+    fn computer(&self, id: &str) -> Vec<Row> {
+        let Some(i) = self.index(id) else {
+            return vec![];
+        };
+        let machine = &self.saved.machines[i];
+        let state = &self.states[&machine.id];
+        let mut rows = vec![];
+        let mut add = |action, name: &str, note: &str| {
+            rows.push(Row::new(Some(i), action, name, note));
+        };
+        if let Some((label, command)) = state.fix(machine) {
+            add(
+                Action::Trouble,
+                label,
+                &command[..command.len().min(2)].join(" "),
+            );
+        }
+        add(Action::Test, "Test the connection", "");
+        add(Action::Go(Place::Settings(id.into())), "Settings", "");
+        add(
+            Action::Go(Place::Address(Some(id.into()))),
+            "Change the address",
+            &machine.host,
+        );
+        if machine.id != self.saved.default {
+            add(Action::MakeDefault, "Make it the default", "");
+        }
+        add(Action::Go(Place::Remove(id.into())), "Remove", "");
+        rows
+    }
+
+    fn address(&self, id: Option<&str>) -> Vec<Row> {
+        let typed = self.query.trim();
+        let current = id.and_then(|id| self.index(id));
+        let saved = |host: &str| self.saved.machines.iter().any(|m| m.host == host);
+        let mut rows = vec![];
+        if !typed.is_empty() && crate::connection::destination(typed) && !saved(typed) {
+            let name = match current {
+                Some(_) => format!("Change to {typed}"),
+                None => format!("Add {typed}"),
+            };
+            rows.push(Row::new(current, Action::Save(typed.into()), &name, ""));
+        }
+        // The old address is only there to be changed.
+        let same = current.is_some_and(|i| self.saved.machines[i].host == typed);
+        let query = if same {
+            String::new()
+        } else {
+            typed.to_lowercase()
+        };
+        let hosts = self
+            .hosts
+            .iter()
+            .filter(|h| h.to_lowercase().contains(&query) && h.as_str() != typed && !saved(h));
+        let mut hosts: Vec<_> = hosts
+            .map(|host| Row::new(current, Action::Save(host.clone()), host, ""))
+            .collect();
+        if let Some(first) = hosts.first_mut() {
+            first.heading = Some(Heading {
+                name: "From your SSH configuration".into(),
+                note: String::new(),
+                bad: false,
+            });
+        }
+        rows.append(&mut hosts);
+        rows
+    }
+
+    fn remove(&self, id: &str) -> Vec<Row> {
+        let Some(i) = self.index(id) else {
+            return vec![];
+        };
+        let name = self.saved.machines[i].name();
+        vec![
+            Row::new(Some(i), Action::Back, "Keep it", ""),
+            Row::new(Some(i), Action::Forget, &format!("Remove {name}"), ""),
+        ]
+    }
 }
 
-fn next(values: &[u32], current: u32) -> u32 {
-    values
-        .iter()
-        .copied()
-        .find(|x| *x > current)
-        .unwrap_or(values[0])
-}
-
-fn settings_rows(settings: &Settings) -> Vec<Row> {
-    let toggle = |on| if on { "On" } else { "Off" };
-    let setting = |name: &str, value: &str, help, change: fn(&mut Settings)| {
-        Row::simple(name, value, RowAction::Setting { help, change })
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        remote::{Status, parse_catalog},
+        trouble::{Kind, Trouble},
     };
-    vec![
-        setting(
-            "Maximum bitrate",
-            &format!("{} Mbps", settings.mbps),
-            "omaportal reduces bitrate when frames back up and recovers up to this limit.",
-            |s| s.mbps = next(&[4, 8, 12, 20, 32, 50], s.mbps),
-        ),
-        setting(
-            "Sharp colors",
-            toggle(settings.sharp),
-            "Show colored text as crisp as on the Mac. Keeps this computer's processor busier.",
-            |s| s.sharp = !s.sharp,
-        ),
-        setting(
-            "Cursor size",
-            &format!("{}%", settings.cursor),
-            "Scale the Mac pointer independently of window size.",
-            |s| s.cursor = next(&[50, 65, 80, 100, 120], s.cursor),
-        ),
-        setting(
-            "Audio",
-            toggle(!settings.muted),
-            "Play the selected app or desktop audio when connecting.",
-            |s| s.muted = !s.muted,
-        ),
-        setting(
-            "Resize on Mac",
-            toggle(settings.resize),
-            "Match the Mac window or virtual display to the viewer.",
-            |s| s.resize = !s.resize,
-        ),
-        setting(
-            "Desktop mode",
-            if settings.windowed {
-                "Windowed"
-            } else {
-                "Fullscreen"
-            },
-            "Choose whether a desktop session starts fullscreen or in a window.",
-            |s| s.windowed = !s.windowed,
-        ),
-        setting(
-            "On-screen keyboard",
-            toggle(settings.keyboard),
-            "Show the US keyboard when a new session opens.",
-            |s| s.keyboard = !s.keyboard,
-        ),
-        setting(
-            "Linux input method",
-            toggle(settings.input_method),
-            "Compose Chinese, Japanese or Korean here and type the result on the Mac.",
-            |s| s.input_method = !s.input_method,
-        ),
-        setting(
-            "Share Super with Mac apps",
-            toggle(settings.smart_shortcuts),
-            "Super+letters go to the Mac app. Workspaces, launchers and longer shortcuts stay with Linux.",
-            |s| s.smart_shortcuts = !s.smart_shortcuts,
-        ),
-        setting(
-            "App shortcuts",
-            if settings.omarchy_shortcuts {
-                "Omarchy"
-            } else {
-                "Standard"
-            },
-            "Omarchy restores Super+A/C/X/V remapped by the compositor. Standard forwards received modifiers.",
-            |s| s.omarchy_shortcuts = !s.omarchy_shortcuts,
-        ),
-        setting(
-            "Capture app shortcuts",
-            toggle(settings.capture_shortcuts),
-            "Ask the compositor to forward shortcuts in windowed mirrors. Ctrl+Shift+Esc disconnects.",
-            |s| s.capture_shortcuts = !s.capture_shortcuts,
-        ),
-        setting(
-            "View only",
-            toggle(settings.view_only),
-            "Disable pointer and keyboard input for new sessions.",
-            |s| s.view_only = !s.view_only,
-        ),
-        setting(
-            "Live previews",
-            toggle(settings.previews),
-            "Show the selected window in this palette. Previews stay in memory.",
-            |s| s.previews = !s.previews,
-        ),
-        setting(
-            "Clipboard and files",
-            toggle(settings.clipboard),
-            "Share text, images and files on copy, paste or drop. Off in view-only mode.",
-            |s| s.clipboard = !s.clipboard,
-        ),
-        setting(
-            "Mac notifications",
-            match settings.notifications {
-                Notifications::Used => "Apps used here",
-                Notifications::All => "All apps",
-                Notifications::Off => "Off",
-            },
-            "Show here what the Mac shows, while Omaportal is connected. A click opens the app.",
-            |s| {
-                s.notifications = match s.notifications {
-                    Notifications::Used => Notifications::All,
-                    Notifications::All => Notifications::Off,
-                    Notifications::Off => Notifications::Used,
-                }
-            },
-        ),
-    ]
-}
 
-#[test]
-fn settings_actions_follow_the_row() {
-    let mut settings = Settings::default();
-    let rows = settings_rows(&settings);
-    for row in rows.iter().rev() {
-        let RowAction::Setting { change, .. } = row.action else {
+    const FIRST: &str = "0123456789abcdef";
+    const SECOND: &str = "fedcba9876543210";
+
+    struct Desk {
+        saved: Machines,
+        states: HashMap<String, State>,
+    }
+    impl Desk {
+        fn new(machines: &[(&str, &str, &str)]) -> Self {
+            let mut desk = Self {
+                saved: Machines {
+                    default: machines[0].0.into(),
+                    machines: vec![],
+                },
+                states: HashMap::new(),
+            };
+            for (id, host, catalog) in machines {
+                desk.saved.machines.push(Machine {
+                    id: (*id).into(),
+                    host: (*host).into(),
+                    ..Default::default()
+                });
+                let state = State {
+                    catalog: parse_catalog(catalog.as_bytes()).unwrap(),
+                    status: Some(Status::parse("capture=1 input=1 AX=1", 12).unwrap()),
+                    ..State::default()
+                };
+                desk.states.insert((*id).into(), state);
+            }
+            desk
+        }
+        fn rows(&self, place: Place, query: &str) -> Vec<Row> {
+            let view = View {
+                saved: &self.saved,
+                states: &self.states,
+                scope: None,
+                place: &place,
+                query,
+                hosts: &["desk".into(), "studio".into()],
+            };
+            view.rows()
+        }
+        fn names(&self, place: Place, query: &str) -> Vec<String> {
+            let rows = self.rows(place, query);
+            rows.into_iter().map(|row| row.name).collect()
+        }
+    }
+
+    fn catalog(windows: usize) -> String {
+        let windows: Vec<_> = (1..=windows)
+            .map(|i| {
+                let bundle = if i % 2 == 0 {
+                    "com.apple.mail"
+                } else {
+                    "com.apple.Notes"
+                };
+                format!(r#"{{"id":{i},"pid":7,"bundle":"{bundle}","title":"Title {i}"}}"#)
+            })
+            .collect();
+        format!(
+            r#"{{"apps":{{"com.apple.mail":{{"name":"信箱","running":true,"icon":""}},
+            "com.apple.Notes":{{"name":"Notes","running":true,"icon":""}},
+            "com.apple.Music":{{"name":"Music","running":false,"icon":""}},
+            "us.zoom.xos":{{"name":"zoom.us","running":false,"icon":""}}}},
+            "windows":[{}]}}"#,
+            windows.join(",")
+        )
+    }
+
+    #[test]
+    fn home_starts_with_what_is_open() {
+        let mut desk = Desk::new(&[(FIRST, "me@studio.local", &catalog(3))]);
+        let places = ["All apps", "Settings", "Computers"];
+        let mut expected = vec!["Title 1", "Title 2", "Title 3", "Desktop"];
+        expected.extend(places);
+        let rows = desk.rows(Place::Home, "");
+        assert_eq!(
+            rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
+            expected
+        );
+        // One computer needs no heading.
+        assert!(rows.iter().all(|row| row.heading.is_none()));
+        assert_eq!(
+            (rows[0].note.as_str(), rows[1].note.as_str()),
+            ("Notes", "信箱")
+        );
+        assert!(rows[4].line && !rows[5].line);
+
+        // A favorite that is already there isn't there twice.
+        let favorites = &mut desk.saved.machines[0].settings.favorites;
+        favorites.extend(["com.apple.Notes", "com.apple.Music", "gone.App"].map(String::from));
+        let names = desk.names(Place::Home, "");
+        assert_eq!(names[3..5], ["Music", "Desktop"]);
+    }
+
+    #[test]
+    fn many_windows_leave_room_for_other_computers() {
+        let mut desk = Desk::new(&[
+            (FIRST, "studio", &catalog(7)),
+            (SECOND, "book", &catalog(5)),
+        ]);
+        desk.saved.machines[0]
+            .settings
+            .favorites
+            .insert("com.apple.Notes".into());
+        let rows = desk.rows(Place::Home, "");
+        let names: Vec<_> = rows.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(
+            names[3..7],
+            ["Title 4", "3 more windows", "Desktop", "Title 1"]
+        );
+        // A row that says that there is one more takes as much room.
+        assert_eq!(names[10..12], ["Title 5", "Desktop"]);
+        let headings = rows.iter().filter_map(|r| r.heading.as_ref());
+        let headings: Vec<_> = headings
+            .map(|h| (h.name.as_str(), h.note.as_str()))
+            .collect();
+        assert_eq!(headings, [("studio", "12 ms"), ("book", "12 ms")]);
+        let Action::Go(place) = &rows[4].action else {
             panic!()
         };
-        change(&mut settings);
+        assert_eq!(desk.rows(place.clone(), "").len(), 7);
     }
-    assert_eq!((settings.mbps, settings.cursor), (32, 100));
-    assert!(settings.muted && settings.windowed && settings.keyboard && settings.view_only);
-    assert!(settings.sharp);
-    assert!(settings.omarchy_shortcuts && settings.capture_shortcuts);
-    assert!(!settings.smart_shortcuts && !settings.input_method);
-    assert!(!settings.resize && !settings.previews && !settings.clipboard);
-    assert_eq!(settings.notifications, Notifications::All);
-}
 
-#[test]
-fn desktop_search_and_pin_actions() {
-    assert!(Row::desktop_result("").is_none());
-    assert!(Row::desktop_result("  ").is_none());
-    for query in ["desktop", "mac desktop", "main display"] {
-        let r = Row::desktop_result(query).unwrap();
-        assert!(r.matches(query));
-        assert!(!r.matches("messages"));
-        assert!(r.action.main_display() && r.action.can_pin());
-        assert!(r.window.is_none() && r.bundle.is_empty());
-        assert!(!matches!(r.action, RowAction::App { .. }));
-    }
-    assert!(
-        !RowAction::Desktop {
-            virtual_display: true,
+    #[test]
+    fn computers_that_do_not_answer_come_last() {
+        let mut desk = Desk::new(&[
+            (FIRST, "studio", r#"{"apps":{},"windows":[]}"#),
+            (SECOND, "book", &catalog(1)),
+        ]);
+        let first = desk.states.get_mut(FIRST).unwrap();
+        first.status = None;
+        let rows = desk.rows(Place::Home, "");
+        assert_eq!(rows[0].action, Action::Wait);
+        assert_eq!(rows[0].heading.as_ref().unwrap().note, "connecting…");
+        let first = desk.states.get_mut(FIRST).unwrap();
+        first.trouble = Some(Trouble::new(Kind::Missing, "studio", ""));
+        let rows = desk.rows(Place::Home, "");
+        let names: Vec<_> = rows
+            .iter()
+            .map(|r| (r.name.as_str(), r.note.as_str()))
+            .collect();
+        let missing = ("Omaportal isn’t installed on studio", "Install…");
+        assert_eq!(names[..3], [("Title 1", "Notes"), ("Desktop", ""), missing]);
+        assert!(rows[2].heading.as_ref().unwrap().bad);
+        // Everywhere else, it says so, too.
+        for place in [
+            Place::Apps,
+            Place::Windows {
+                machine: None,
+                bundle: None,
+            },
+        ] {
+            assert_eq!(desk.rows(place, "")[0].action, Action::Trouble);
         }
-        .can_pin()
-    );
-    assert!(RowAction::App { multiple: true }.can_pin());
-    assert!(RowAction::Window.can_pin());
+    }
+
+    #[test]
+    fn finds_everything_from_the_first_place() {
+        let desk = Desk::new(&[
+            (FIRST, "studio", &catalog(2)),
+            (
+                SECOND,
+                "book",
+                r#"{"apps":{"com.apple.Notes":{"name":"Notes","running":false,"icon":""}},"windows":[]}"#,
+            ),
+        ]);
+        let found = |query: &str| -> Vec<(String, String)> {
+            let rows = desk.rows(Place::Home, query).into_iter();
+            rows.map(|r| (r.name, r.note)).collect()
+        };
+        let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+        // Apple's name for it, not the user's. Its only window would do the same.
+        assert_eq!(found("mail"), [pair("信箱", "1 window · studio")]);
+        assert_eq!(found("信"), [pair("信箱", "1 window · studio")]);
+        assert_eq!(
+            found("NOTES"),
+            [pair("Notes", "1 window · studio"), pair("Notes", "book")]
+        );
+        assert_eq!(found("notes book"), [pair("Notes", "book")]);
+        assert_eq!(found("title 2"), [pair("Title 2", "信箱 · studio")]);
+        assert_eq!(found("zoom"), [pair("zoom.us", "studio")]);
+        assert_eq!(found("desktop studio")[0], pair("Desktop", "studio"));
+        assert_eq!(found("virtual")[0], pair("Virtual display", "studio"));
+        assert_eq!(found("audio"), [pair("Audio", "studio")]);
+        assert_eq!(found("studio")[0], pair("studio", "Computer"));
+        assert_eq!(found("sett")[0], pair("Settings", ""));
+        // The beginning of every identifier says nothing.
+        let com = found("com");
+        assert!(
+            com.iter()
+                .all(|(name, note)| name == "Computers" || note == "Computer")
+        );
+        assert!(found("nothing like that").is_empty());
+    }
+
+    #[test]
+    fn ranks_what_is_meant() {
+        assert_eq!(rank("mail", "Mail", ""), Some(0));
+        assert_eq!(rank("mai", "Mail", ""), Some(1));
+        assert_eq!(rank("mail", "Air Mail", ""), Some(2));
+        assert_eq!(rank("mail", "Webmail", ""), Some(3));
+        assert_eq!(rank("mail", "信箱", "apple mail"), Some(4));
+        assert_eq!(rank("mail", "信箱", "webmail"), Some(5));
+        assert_eq!(rank("mail web", "信箱", "webmail"), Some(5));
+        assert_eq!(rank("mail x", "Mail", "studio"), None);
+        assert_eq!(known_as("com.google.Chrome"), "google Chrome");
+        assert_eq!(known_as("Chrome"), "Chrome");
+    }
+
+    #[test]
+    fn a_chooser_only_has_what_was_asked_for() {
+        let desk = Desk::new(&[
+            (FIRST, "studio", &catalog(4)),
+            (SECOND, "book", &catalog(4)),
+        ]);
+        let place = Place::Windows {
+            machine: Some(SECOND.into()),
+            bundle: Some("com.apple.mail".into()),
+        };
+        let rows = desk.rows(place.clone(), "");
+        assert_eq!(
+            rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
+            ["Title 2", "Title 4"]
+        );
+        assert!(
+            rows.iter()
+                .all(|row| row.machine == Some(1) && row.heading.is_none())
+        );
+        // A choice must be made, even if the search leaves only one.
+        assert_eq!(desk.names(place, "mail 4"), ["Title 4"]);
+    }
+
+    #[test]
+    fn addresses_come_from_the_keyboard_or_ssh() {
+        let desk = Desk::new(&[(FIRST, "studio", &catalog(0))]);
+        let address = || Place::Address(None);
+        assert_eq!(desk.names(address(), ""), ["desk"]);
+        assert_eq!(desk.names(address(), "me@m5.local"), ["Add me@m5.local"]);
+        assert_eq!(desk.names(address(), "des"), ["Add des", "desk"]);
+        // It is there already.
+        assert!(desk.names(address(), "studio").is_empty());
+        assert!(desk.names(address(), "-oProxyCommand=x").is_empty());
+        let change = Place::Address(Some(FIRST.into()));
+        assert_eq!(desk.names(change.clone(), "book"), ["Change to book"]);
+        assert_eq!(desk.names(change, "studio"), ["desk"]);
+        assert_eq!(desk.names(Place::Remove(FIRST.into()), "")[0], "Keep it");
+    }
+
+    #[test]
+    fn settings_belong_to_one_computer() {
+        let desk = Desk::new(&[
+            (FIRST, "studio", &catalog(0)),
+            (SECOND, "me@book", &catalog(0)),
+        ]);
+        let rows = desk.rows(Place::Settings(SECOND.into()), "");
+        assert_eq!(
+            (rows[0].name.as_str(), rows[0].note.as_str()),
+            ("Computer", "book")
+        );
+        assert_eq!(rows.len(), preferences::ALL.len() + 1);
+        assert!(rows.iter().all(|row| row.machine == Some(1)));
+        let groups = rows.iter().filter_map(|r| r.heading.as_ref());
+        let groups: Vec<_> = groups.map(|h| h.name.as_str()).collect();
+        assert_eq!(groups, ["Picture", "Keyboard", "Sharing"]);
+        assert_eq!(
+            desk.names(Place::Settings(FIRST.into()), "sharp"),
+            ["Sharp colors"]
+        );
+        assert!(desk.rows(Place::Settings("gone".into()), "").is_empty());
+    }
+
+    #[test]
+    fn a_row_stays_the_same_when_the_list_changes() {
+        let few = Desk::new(&[(FIRST, "studio", &catalog(2))]);
+        let many = Desk::new(&[(FIRST, "studio", &catalog(6))]);
+        let old = few.rows(Place::Apps, "");
+        let new = many.rows(Place::Apps, "");
+        assert!(
+            old.iter()
+                .all(|row| new.iter().any(|other| row.same(other)))
+        );
+        let (old, new) = (few.rows(Place::Home, ""), many.rows(Place::Home, ""));
+        assert_eq!(new.iter().position(|row| old[1].same(row)), Some(1));
+        assert!(!old[0].same(&old[1]));
+        assert!(old[2].can_pin() && !many.rows(Place::Home, "virtual")[0].can_pin());
+    }
 }

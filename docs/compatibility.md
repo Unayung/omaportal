@@ -5,8 +5,8 @@ trusted SSH destination, glibc 2.39 or newer and SDL 3.2 or newer with Wayland
 support. [Packages](install.md#linux) bring the rest, and [builds from
 source](install.md#from-source) need FFmpeg’s native `h264` decoder. Its `hevc`
 decoder makes mirrors [smoother](decoder.md#which-format-a-mirror-uses). The
-GPUI palette uses Vulkan. The SDL picker can select an open Mac window without
-the palette.
+launcher uses Vulkan. The SDL picker can select an open Mac window without
+it.
 
 **Fedora 44.** The package works as it is. For a build from source, the stock
 `libavcodec-free` with OpenH264 alone failed Omaportal’s `--test`. It buffered
@@ -55,8 +55,8 @@ See [how to reproduce the checks](../CONTRIBUTING.md#linux).
 ## What can vary
 
 - **Launcher.** The default `auto` mode can fall back to SDL. Set
-  `OMAPORTAL_LAUNCHER=sdl` for the window picker or `gpui` to require
-  the full palette. See [launcher controls](../crates/omaportal-launcher/LINUX.md).
+  `OMAPORTAL_LAUNCHER=sdl` for the window picker or `gpui` to do without
+  a fallback. See [launcher controls](../crates/omaportal-launcher/LINUX.md).
 - **Media.** Missing audio leaves video usable. Force software rendering with
   `SDL_RENDER_DRIVER=software` and [software decoding](decoder.md) with
   `OMAPORTAL_DECODER=software` to isolate driver issues.

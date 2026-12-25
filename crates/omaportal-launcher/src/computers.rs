@@ -1,0 +1,228 @@
+//! The saved computers: where their names come from, and how they are stored.
+use crate::{
+    connection, pins,
+    settings::{self, Machine, Machines, Settings},
+};
+use anyhow::Result;
+use std::{collections::BTreeSet, fs};
+
+/// The names in the user's SSH configuration.
+pub fn known_hosts() -> Vec<String> {
+    let config = settings::home().join(".ssh/config");
+    aliases(&fs::read_to_string(config).unwrap_or_default())
+}
+
+fn aliases(config: &str) -> Vec<String> {
+    let mut hosts = BTreeSet::new();
+    for line in config.lines() {
+        let mut words = line
+            .split('#')
+            .next()
+            .unwrap()
+            .split(|c: char| c.is_whitespace() || c == '=')
+            .filter(|s| !s.is_empty());
+        if words.next().is_some_and(|k| k.eq_ignore_ascii_case("host")) {
+            for word in words {
+                let host = word.trim_matches('"');
+                if !host.contains('@') && connection::destination(host) {
+                    hosts.insert(host.to_string());
+                }
+            }
+        }
+    }
+    hosts.into_iter().collect()
+}
+// Select once when adding a computer. Loading saved settings must never depend on
+// the session of the launcher, viewer or systemd user manager.
+fn new_settings(desktop: &str, omarchy_version: &std::path::Path) -> Settings {
+    Settings {
+        omarchy_shortcuts: desktop
+            .split(':')
+            .any(|name| name.eq_ignore_ascii_case("Hyprland"))
+            && omarchy_version.is_file(),
+        ..Settings::default()
+    }
+}
+
+#[test]
+fn initial_shortcuts_require_omarchy_and_hyprland() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let version = tmp.path().join("version");
+    assert!(!new_settings("Hyprland", &version).omarchy_shortcuts);
+    fs::write(&version, "4")?;
+    let initial = new_settings("hyprland:wlroots", &version);
+    assert!(initial.omarchy_shortcuts);
+    for desktop in ["", "GNOME", "KDE", "sway"] {
+        assert!(!new_settings(desktop, &version).omarchy_shortcuts);
+    }
+    fs::remove_file(version)?;
+    let saved: Settings = serde_json::from_slice(&serde_json::to_vec(&initial)?)?;
+    assert!(saved.omarchy_shortcuts);
+    Ok(())
+}
+
+pub fn add_entry(machines: &mut Machines, host: String) -> Result<usize> {
+    let index = machines.machines.len();
+    let id = fs::read_to_string("/proc/sys/kernel/random/uuid")?.replace('-', "")[..16].to_string();
+    let settings = if index == 0 && !Machines::path().exists() && settings::config().exists() {
+        serde_json::from_slice(&fs::read(settings::config())?)?
+    } else {
+        new_settings(
+            &std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default(),
+            std::path::Path::new("/usr/share/omarchy/version"),
+        )
+    };
+    if index == 0 {
+        machines.default = id.clone()
+    }
+    machines.machines.push(Machine { id, host, settings });
+    Ok(index)
+}
+// Use the same migration, validation and lock as the launcher. Adding one
+// from a terminal never tests SSH or changes its authentication settings.
+pub fn add_machine(host: String) -> Result<()> {
+    let saved = Machines::load()?;
+    let mut next = saved.clone();
+    let index = add_entry(&mut next, host)?;
+    let next = commit_at(&Machines::path(), &saved, next)?;
+    println!(
+        "Saved. Run omaportal --machine {} launcher to connect.",
+        next.machines[index].host
+    );
+    pins::sync(&settings::data(), &next, None, None)
+}
+
+#[test]
+fn literal_aliases_only() {
+    assert_eq!(
+        aliases(
+            "Host desk * !foo a?b # ignored\nhost=studio desk\n IdentityFile secret\nHost -bad"
+        ),
+        ["desk", "studio"]
+    );
+}
+
+// Lock a stable sibling, since the JSON inode changes on every atomic save.
+// Never use stale indices after an edit in a second launcher.
+pub fn commit_at(path: &std::path::Path, base: &Machines, mut next: Machines) -> Result<Machines> {
+    use std::os::unix::fs::OpenOptionsExt;
+    fs::create_dir_all(path.parent().unwrap())?;
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(path.with_extension("lock"))?;
+    lock.lock()?;
+    let latest = Machines::load_from(path)?;
+    if &latest != base {
+        let same_layout = |a: &Machines| {
+            a.default == base.default
+                && a.machines
+                    .iter()
+                    .map(|m| (&m.id, &m.host))
+                    .eq(base.machines.iter().map(|m| (&m.id, &m.host)))
+        };
+        anyhow::ensure!(
+            same_layout(&latest) && same_layout(&next),
+            "The list of computers changed in another launcher. Reopen this one first."
+        );
+        for ((before, current), desired) in base
+            .machines
+            .iter()
+            .zip(&latest.machines)
+            .zip(&mut next.machines)
+        {
+            desired.settings =
+                merge_settings(&before.settings, &current.settings, &desired.settings)?;
+        }
+    }
+    next.validate()?;
+    settings::atomic_write(path.into(), &serde_json::to_vec_pretty(&next)?)?;
+    Ok(next)
+}
+
+fn merge_field<T: PartialEq + Clone>(base: &T, current: &T, desired: &T) -> Result<T> {
+    if desired == base {
+        return Ok(current.clone());
+    }
+    anyhow::ensure!(
+        current == base || current == desired,
+        "This setting changed in another launcher. Reopen this one first."
+    );
+    Ok(desired.clone())
+}
+
+fn merge_settings(base: &Settings, current: &Settings, desired: &Settings) -> Result<Settings> {
+    let mut favorites = current.favorites.clone();
+    for removed in base.favorites.difference(&desired.favorites) {
+        favorites.remove(removed);
+    }
+    favorites.extend(desired.favorites.difference(&base.favorites).cloned());
+    // Construct every field so a new preference must define its merge behavior.
+    macro_rules! merge {
+        ($($field:ident),*) => {
+            Settings {
+                favorites,
+                $($field: merge_field(&base.$field, &current.$field, &desired.$field)?),*
+            }
+        };
+    }
+    Ok(merge!(
+        unlock_command,
+        mbps,
+        cursor,
+        muted,
+        sharp,
+        keyboard,
+        omarchy_shortcuts,
+        capture_shortcuts,
+        smart_shortcuts,
+        shortcut_owners,
+        input_method,
+        resize,
+        windowed,
+        view_only,
+        previews,
+        clipboard,
+        notifications
+    ))
+}
+
+#[test]
+fn two_launchers_preserve_independent_changes() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("machines.json");
+    let base = Machines {
+        default: "0123456789abcdef".into(),
+        machines: vec![Machine {
+            id: "0123456789abcdef".into(),
+            host: "studio".into(),
+            ..Default::default()
+        }],
+    };
+    commit_at(&path, &Machines::default(), base.clone())?;
+    let mut a = base.clone();
+    a.machines[0].settings.muted = true;
+    a.machines[0].settings.favorites.insert("one".into());
+    let mut b = base.clone();
+    b.machines[0].settings.mbps = 8;
+    b.machines[0].settings.favorites.insert("two".into());
+    std::thread::scope(|scope| -> Result<()> {
+        let first = scope.spawn(|| commit_at(&path, &base, a));
+        let second = scope.spawn(|| commit_at(&path, &base, b));
+        first.join().unwrap()?;
+        second.join().unwrap()?;
+        Ok(())
+    })?;
+    let saved = Machines::load_from(&path)?;
+    let s = &saved.machines[0].settings;
+    assert!(s.muted && s.mbps == 8 && s.favorites.len() == 2);
+    let mut conflict = base.clone();
+    conflict.machines[0].settings.mbps = 12;
+    assert!(commit_at(&path, &base, conflict).is_err());
+    assert!(commit_at(&path, &base, Machines::default()).is_err());
+    assert!(Machines::load_from(&path)? == saved);
+    Ok(())
+}

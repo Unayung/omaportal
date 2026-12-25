@@ -17,12 +17,14 @@ THIRD_PARTY_NOTICES.md
 build.sh
 crates/omaportal-launcher/Cargo.toml
 crates/omaportal-launcher/LINUX.md
-crates/omaportal-launcher/src/machines.rs
+crates/omaportal-launcher/src/computers.rs
+crates/omaportal-launcher/src/field.rs
 crates/omaportal-launcher/src/main.rs
+crates/omaportal-launcher/src/palette.rs
 crates/omaportal-launcher/src/pins.rs
+crates/omaportal-launcher/src/preferences.rs
 crates/omaportal-launcher/src/remote.rs
 crates/omaportal-launcher/src/rows.rs
-crates/omaportal-launcher/src/scroll.rs
 crates/omaportal-launcher/src/ui.rs
 crates/omaportal-launcher/tests/cli.rs
 crates/omaportal-launcher/xattr-compat/Cargo.toml

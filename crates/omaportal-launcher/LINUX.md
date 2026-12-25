@@ -3,7 +3,7 @@
 ## Starting on Wayland
 
 After configuring SSH and checking the Mac with `omaportal doctor HOST`,
-save its trusted SSH destination in the Machines tab or from a terminal.
+save its trusted SSH destination in the launcher or from a terminal.
 
 ```sh
 omaportal launcher --add-machine HOST
@@ -19,8 +19,8 @@ The first Mac becomes the default. Use `--machine HOST` to select another.
 support. If GPUI fails during initialization or the first draw, Omaportal
 tries the SDL viewer on the selected or default Mac. Wayland sessions with
 `XDG_SESSION_TYPE=wayland` and no `WAYLAND_DISPLAY` use SDL directly on the
-default socket. Once the palette opens,
-a failure never triggers a second launch. A driver crash or hang may prevent
+default socket. In a terminal, it prints why GPUI failed. Once the launcher
+is open, a failure never triggers a second launch. A driver crash or hang may prevent
 automatic fallback. Choose the backend explicitly in that case.
 
 ```sh
@@ -30,10 +30,35 @@ OMAPORTAL_LAUNCHER=gpui omaportal launcher --windows
 
 The SDL picker searches existing windows on one Mac. Choose with a click or
 Enter, or cancel with Esc. Use `omaportal desktop` for a desktop session.
-App browsing, previews, settings and the Machines editor require GPUI.
+Apps, previews, settings and changes to the saved computers require GPUI.
 An explicit `launcher BUNDLE` request in SDL mode uses `remote BUNDLE` and
 may open the app on the Mac. The optional Hyprland floating rule is skipped
 in explicit SDL mode. Other compositors need no control utility.
+
+## Using the launcher
+
+The list starts with the windows that are open, your favorites and the desktop
+of each computer. Typing searches all windows, apps, computers and settings.
+The text field takes Linux input methods. A search starts once a word is
+finished.
+
+| Key | What it does |
+| --- | --- |
+| **Enter** | Opens what is selected, or changes a setting |
+| **Shift+Enter** | Opens a desktop on a virtual display |
+| **Up**, **Down**, **Page Up**, **Page Down**, **Home**, **End** | Select another row |
+| **Tab**, **Shift+Tab** | Next or previous computer or group |
+| **Left**, **Right** | Change a value, go in or back, or move in the text |
+| **Esc** | Clears the text, then goes back, then closes |
+| **Ctrl+P**, **Ctrl+D** | Pin an app to your app menu, keep it as a favorite |
+| **Ctrl+R** | Ask all computers again |
+| **Ctrl+,**, **Ctrl+I** | Settings of the selected computer, all computers |
+| **Ctrl+U**, **Ctrl+W** | Clear the text, or its last word |
+| **F1** | Shows the keys |
+
+On Omarchy, the launcher follows the theme, the monospace font, the text size
+and Hyprland's corners, also while it is open. It asks Hyprland to let its
+window float in the middle, for this session only.
 
 ## Launch handoffs
 
@@ -45,12 +70,12 @@ Pinned apps retain their desktop filenames, icons and Wayland IDs.
 | --- | --- |
 | None | Start the viewer with `remote BUNDLE`. Only the host mirror resolver may open the app. |
 | One | Connect by window ID and owner PID. |
-| Several | Filter the Windows tab by Mac and bundle and wait for a selection. |
+| Several | List the windows of this app on this computer and wait for a selection. |
 
 The viewer hands a host `CHOOSE` response to `launcher --choose BUNDLE`.
 Both backends filter by Mac and bundle and require a selection even when
-only one window remains. If all matches disappear, GPUI offers Ctrl+R to
-refresh or Esc for Apps. SDL reports that the windows closed and exits.
+only one window remains. If all matches disappear, the launcher says so. Ctrl+R
+asks again. SDL reports that the windows closed and exits.
 Neither backend reopens the app on a `CHOOSE` request.
 
 A click on a [Mac notification](../../docs/install.md#mac-notifications-on-linux)
@@ -84,14 +109,14 @@ your desktop decides whether a window may take the focus. Hyprland needs
   mirrors. It starts off. Fullscreen keeps its existing capture request.
   Ctrl+Shift+Esc or Ctrl+Shift+F12 disconnects. A rejected request shows a
   five-second notice. Compositors can reserve individual shortcuts after success.
-- The installer writes a hidden `omaportal-launcher.desktop` for the palette's
+- The installer writes a hidden `omaportal-launcher.desktop` for the launcher's
   Wayland app ID. Only `omaportal.desktop` appears in menus. Launching a viewer
-  from the palette clears inherited activation tokens. GPUI 0.2.2 manages tokens
+  from the launcher clears inherited activation tokens. GPUI 0.2.2 manages tokens
   for its own windows, URI and path actions. There is no fresh token handoff
   for a spawned viewer. Focus remains compositor-controlled.
 - Concurrent launchers lock a sibling of `machines.json` before reloading
   settings. Independent preferences and favorites merge. Conflicting values
-  or a stale machine list require reopening the launcher.
+  or a stale list of computers require reopening the launcher.
 
 ## Files and audio
 
