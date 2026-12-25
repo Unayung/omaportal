@@ -62,7 +62,7 @@ pub const MAC: &str = concat!(
     " offer text hevc menu links drags notifications phases"
 );
 /// The same for a computer that runs Linux.
-pub const LINUX: &str = concat!(env!("CARGO_PKG_VERSION"), " linux");
+pub const LINUX: &str = concat!(env!("CARGO_PKG_VERSION"), " text phases linux");
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Abilities {

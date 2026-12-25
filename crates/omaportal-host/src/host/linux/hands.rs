@@ -1,0 +1,289 @@
+//! A pointer and a keyboard for the viewer. Hyprland has one pointer and one focus
+//! for everyone, so they move for whoever sits at this computer, too.
+use super::keys;
+use crate::protocol::Phase;
+use anyhow::{Context, Result};
+use std::{
+    io::Write,
+    os::fd::AsFd,
+    sync::Mutex,
+    thread,
+    time::{Duration, Instant},
+};
+use wayland_client::{
+    Connection, Dispatch, QueueHandle, delegate_noop,
+    globals::{GlobalList, GlobalListContents, registry_queue_init},
+    protocol::{
+        wl_output::{self, WlOutput},
+        wl_pointer::{Axis, AxisSource, ButtonState},
+        wl_registry,
+        wl_seat::WlSeat,
+    },
+};
+use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::{
+    zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1 as Keyboards,
+    zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1 as Keyboard,
+};
+use wayland_protocols_wlr::virtual_pointer::v1::client::{
+    zwlr_virtual_pointer_manager_v1::ZwlrVirtualPointerManagerV1 as Pointers,
+    zwlr_virtual_pointer_v1::ZwlrVirtualPointerV1 as Pointer,
+};
+
+/// Finds a screen by its name.
+#[derive(Default)]
+struct State {
+    screens: Vec<(WlOutput, String)>,
+}
+
+pub struct Hands {
+    connection: Connection,
+    pointer: Pointer,
+    keyboard: Keyboard,
+    begin: Instant,
+    state: Mutex<Held>,
+}
+#[derive(Default)]
+struct Held {
+    modifiers: u32,
+    /// Some keys write characters instead of what they usually do.
+    writes: bool,
+    /// What is left of a step of the wheel, up and to the left.
+    rest: [i32; 2],
+}
+
+/// Points for a step of the wheel, as the viewer counts them.
+const STEP: i32 = 36;
+/// How far Linux says that a step goes.
+const DISTANCE: f64 = 15.;
+
+impl Hands {
+    pub fn new(screen: &str) -> Result<Self> {
+        let connection = Connection::connect_to_env()?;
+        let (globals, mut queue) = registry_queue_init::<State>(&connection)?;
+        let handle = queue.handle();
+        let mut state = State::default();
+        bind(&globals, &handle, &mut state);
+        let seat: WlSeat = globals.bind(&handle, 1..=1, ())?;
+        let pointers: Pointers = globals.bind(&handle, 2..=2, ())?;
+        let keyboards: Keyboards = globals.bind(&handle, 1..=1, ())?;
+        queue.roundtrip(&mut state)?;
+        let output = state.screens.iter().find(|(_, name)| name == screen);
+        let (output, _) = output.context("The screen is gone")?;
+        let pointer =
+            pointers.create_virtual_pointer_with_output(Some(&seat), Some(output), &handle, ());
+        let hands = Self {
+            pointer,
+            keyboard: keyboards.create_virtual_keyboard(&seat, &handle, ()),
+            connection,
+            begin: Instant::now(),
+            state: Mutex::default(),
+        };
+        hands.connect(&keys::keymap(&[]))?;
+        queue.roundtrip(&mut state)?;
+        // Nothing comes, but somebody has to look.
+        thread::spawn(move || while queue.blocking_dispatch(&mut state).is_ok() {});
+        Ok(hands)
+    }
+
+    /// Plugs in a keyboard with these symbols.
+    fn connect(&self, keymap: &str) -> Result<()> {
+        let mut file = tempfile::tempfile()?;
+        file.write_all(keymap.as_bytes())?;
+        file.write_all(&[0])?;
+        // Its only format is X11's.
+        self.keyboard
+            .keymap(1, file.as_fd(), keymap.len() as u32 + 1);
+        self.connection.flush()?;
+        Ok(())
+    }
+
+    fn now(&self) -> u32 {
+        self.begin.elapsed().as_millis() as u32
+    }
+
+    fn hold(&self, state: &mut Held, modifiers: u32) {
+        if state.modifiers != modifiers {
+            state.modifiers = modifiers;
+            self.keyboard.modifiers(modifiers, 0, 0, 0);
+        }
+    }
+
+    /// Does what the viewer did, in the words of the protocol.
+    pub fn post(&self, kind: u8, a: i32, b: i32, c: i32, modifiers: i32) -> bool {
+        let state = &mut *self.state.lock().unwrap();
+        let bits = keys::held(modifiers);
+        let time = self.now();
+        match kind {
+            b'M' => {
+                self.hold(state, bits);
+                let place = |x: i32| x.clamp(0, 65535) as u32;
+                self.pointer
+                    .motion_absolute(time, place(a), place(b), 65535, 65535);
+                self.pointer.frame();
+            }
+            b'B' => {
+                self.hold(state, bits);
+                // Left, right and middle, as Linux counts them, too.
+                let button = 0x110 + a as u32;
+                let pressed = if b != 0 {
+                    ButtonState::Pressed
+                } else {
+                    ButtonState::Released
+                };
+                self.pointer.button(time, button, pressed);
+                self.pointer.frame();
+            }
+            b'K' => {
+                let Some(code) = keys::code(a) else {
+                    return false;
+                };
+                // Apps repeat a key by themselves while it is held.
+                if c != 0 {
+                    return true;
+                }
+                if keys::SPARE.contains(&code)
+                    && std::mem::take(&mut state.writes)
+                    && self.connect(&keys::keymap(&[])).is_err()
+                {
+                    return false;
+                }
+                let bits = keys::modifier(a).map_or(bits, |own| match b {
+                    0 => state.modifiers & !keys::held(own),
+                    _ => state.modifiers | keys::held(own),
+                });
+                self.keyboard.key(time, code, b as u32);
+                self.hold(state, bits);
+            }
+            b'W' => {
+                self.hold(state, bits);
+                let Ok(phase) = Phase::try_from(c) else {
+                    return false;
+                };
+                self.scroll(state, [a, b], phase, time);
+            }
+            _ => return false,
+        }
+        self.connection.flush().is_ok()
+    }
+
+    fn scroll(&self, state: &mut Held, by: [i32; 2], phase: Phase, time: u32) {
+        let axes = [Axis::VerticalScroll, Axis::HorizontalScroll];
+        let source = match phase {
+            Phase::Wheel => AxisSource::Wheel,
+            // The app sees for itself that they rest.
+            Phase::Rests => return,
+            _ => AxisSource::Finger,
+        };
+        self.pointer.axis_source(source);
+        for ((axis, points), rest) in axes.into_iter().zip(by).zip(&mut state.rest) {
+            // Linux counts down and to the right.
+            let distance = f64::from(-points) * DISTANCE / f64::from(STEP);
+            match phase {
+                Phase::Wheel if points != 0 => {
+                    let steps = steps(rest, points);
+                    if steps != 0 {
+                        self.pointer.axis_discrete(time, axis, distance, -steps);
+                    } else {
+                        self.pointer.axis(time, axis, distance);
+                    }
+                }
+                // From here on, the app decides how far it goes.
+                Phase::Ended => self.pointer.axis_stop(time, axis),
+                Phase::Began | Phase::Moved if points != 0 => {
+                    self.pointer.axis(time, axis, distance * FINGERS);
+                }
+                _ => {}
+            }
+        }
+        self.pointer.frame();
+    }
+
+    /// Writes characters that may not have a key.
+    pub fn text(&self, text: &str) -> bool {
+        let state = &mut *self.state.lock().unwrap();
+        for (keymap, codes) in keys::typed(text) {
+            self.hold(state, 0);
+            state.writes = true;
+            if self.connect(&keymap).is_err() {
+                return false;
+            }
+            for code in codes {
+                for down in [1, 0] {
+                    self.keyboard.key(self.now(), code, down);
+                }
+            }
+            if self.connection.flush().is_err() {
+                return false;
+            }
+            // Apps for X11 hear about the keyboard on another way than about keys.
+            thread::sleep(Duration::from_millis(5));
+        }
+        true
+    }
+}
+
+/// The viewer counts a tenth of what fingers do on Linux as a step.
+const FINGERS: f64 = 10. / DISTANCE;
+
+/// Whole steps of the wheel, if these points complete one.
+fn steps(rest: &mut i32, points: i32) -> i32 {
+    // Turning back starts over.
+    if rest.signum() * points.signum() < 0 {
+        *rest = 0;
+    }
+    *rest += points;
+    let steps = *rest / STEP;
+    *rest %= STEP;
+    steps
+}
+
+fn bind(globals: &GlobalList, handle: &QueueHandle<State>, state: &mut State) {
+    let registry = globals.registry();
+    for global in globals.contents().clone_list() {
+        // The name comes with the fourth version.
+        if global.interface == "wl_output" && global.version >= 4 {
+            let output = registry.bind(global.name, 4, handle, state.screens.len());
+            state.screens.push((output, String::new()));
+        }
+    }
+}
+
+impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
+    fn event(
+        _: &mut Self,
+        _: &wl_registry::WlRegistry,
+        _: wl_registry::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+impl Dispatch<WlOutput, usize> for State {
+    fn event(
+        state: &mut Self,
+        _: &WlOutput,
+        event: wl_output::Event,
+        index: &usize,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_output::Event::Name { name } = event {
+            state.screens[*index].1 = name;
+        }
+    }
+}
+delegate_noop!(State: ignore WlSeat);
+delegate_noop!(State: Pointers);
+delegate_noop!(State: Pointer);
+delegate_noop!(State: Keyboards);
+delegate_noop!(State: Keyboard);
+
+#[test]
+fn a_wheel_with_fine_steps() {
+    let mut rest = 0;
+    let taken: Vec<_> = [12, 12, 12, 36, 80, -8, -36]
+        .map(|points| steps(&mut rest, points))
+        .into();
+    assert_eq!(taken, [0, 0, 1, 1, 2, 0, -1]);
+}

@@ -1,18 +1,29 @@
 //! What is different on Linux. A desktop only shows windows to its own programs,
 //! and only Hyprland lets them do everything that this needs.
+mod apps;
+mod capture;
+mod catalog;
 mod desktop;
 mod encoder;
+mod hands;
+mod keys;
+mod mirror;
 mod pattern;
 mod picture;
 mod rate;
+mod stage;
+mod still;
 mod video;
+mod windows;
 
 use super::{Desktop, output::Feedback};
 use crate::protocol::{CONTROL, LINUX, Size};
 use anyhow::{Result, bail};
 use std::{path::PathBuf, process, sync::Mutex, thread, time::Duration};
 
+pub use catalog::answer as query;
 pub use desktop::launch;
+pub use mirror::{focus, focused, mirror, resize, window};
 
 pub const ABILITIES: &str = LINUX;
 /// The key that pastes, and what is held with it.
@@ -32,8 +43,11 @@ pub fn bridge(_: &[&str]) -> Option<Result<()>> {
     None
 }
 
-pub fn run(_: &[String]) -> Result<()> {
-    bail!("Omaportal starts this when another computer opens a window of this one")
+pub fn run(args: &[String]) -> Result<()> {
+    match args {
+        [command, stage] if command == "--after" => stage::after(stage),
+        _ => bail!("Omaportal starts this when another computer opens a window of this one"),
+    }
 }
 
 /// The end of the session, from any thread. The first one cleans up.
@@ -45,6 +59,7 @@ pub fn exit(code: i32) -> ! {
         }
     };
     super::release();
+    mirror::end();
     process::exit(code);
 }
 
@@ -68,12 +83,6 @@ pub fn pattern(size: Size, rate: i32, _sound: bool) -> Result<()> {
     pattern::play(size);
     Ok(())
 }
-pub fn mirror(_bundle: &str, _rate: i32, _allowed: bool, _front: bool) -> Result<()> {
-    desktop::check()
-}
-pub fn window(_id: u32, _pid: i32, _rate: i32, _allowed: bool) -> Result<()> {
-    desktop::check()
-}
 pub fn desktop(_: Desktop) -> Result<()> {
     desktop::check()
 }
@@ -83,7 +92,7 @@ pub fn notifications() -> Result<()> {
 pub fn open_notification(_: u32) {}
 
 pub fn run_queries() -> Result<()> {
-    desktop::check()?;
+    let _ = desktop::check().and_then(|()| stage::clean());
     loop {
         thread::sleep(Duration::from_secs(60));
     }
@@ -94,21 +103,14 @@ pub fn status() -> u32 {
 pub fn test_input() -> bool {
     false
 }
-pub fn query(_kind: &str, _window: u32, _pid: i32) -> Result<Vec<u8>> {
-    bail!("not yet")
-}
 
-pub fn focused() -> bool {
-    true
-}
-pub fn focus() {}
 pub fn admit_blocked() {}
 pub fn close() {}
-pub fn post(_screen: u32, _kind: u8, _a: i32, _b: i32, _c: i32, _m: i32) -> bool {
-    false
+pub fn post(_screen: u32, kind: u8, a: i32, b: i32, c: i32, m: i32) -> bool {
+    mirror::post(kind, a, b, c, m)
 }
-pub fn text(_screen: u32, _text: &[u8]) -> bool {
-    false
+pub fn text(_screen: u32, text: &[u8]) -> bool {
+    str::from_utf8(text).is_ok_and(mirror::text)
 }
 pub fn caret(_screen: u32, _wait_ms: i32) {}
 pub fn menu(_row: u32) {}
@@ -132,7 +134,6 @@ pub fn acknowledge(f: Feedback) {
 pub fn mute(_: bool) {}
 /// There is only H.264.
 pub fn picture(_: i32) {}
-pub fn resize(_: Size) {}
 
 pub fn opened_by_mirror(_pid: i32) -> bool {
     false

@@ -331,6 +331,15 @@ fn shutdown(path: &Path) -> ! {
     process::exit(0);
 }
 
+/// Nobody else can start while this process lives. So it ends with the thread that
+/// answers, even if that panics.
+struct LastWord;
+impl Drop for LastWord {
+    fn drop(&mut self) {
+        process::exit(1);
+    }
+}
+
 pub(super) fn run() -> Result<()> {
     let exe = env::current_exe()?;
     let path = endpoint(&exe)?;
@@ -350,6 +359,7 @@ pub(super) fn run() -> Result<()> {
     // queues concurrent connects. Never let a stalled framework strand the host.
     let cleanup = path.clone();
     thread::spawn(move || {
+        let _last = LastWord;
         for socket in listener.incoming() {
             let Ok(socket) = socket else { break };
             DEADLINE.store(start.elapsed().as_secs() + BUSY, Ordering::Release);
@@ -358,7 +368,6 @@ pub(super) fn run() -> Result<()> {
             }
             DEADLINE.store(start.elapsed().as_secs() + IDLE, Ordering::Release);
         }
-        process::exit(1);
     });
     thread::spawn(move || {
         loop {
