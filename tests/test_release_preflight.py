@@ -100,7 +100,7 @@ class Preflight(unittest.TestCase):
         self.check("--release", failure="unmodified Mozilla")
         shutil.copy(ROOT / "LICENSE", license_file)
         self.check("--release")
-        (self.root / "crates/frostlight-launcher/Cargo.toml").write_text("[package]\n")
+        (self.root / "crates/omaportal-launcher/Cargo.toml").write_text("[package]\n")
         self.check("--release", failure="package metadata")
         (self.root / "THIRD_PARTY_NOTICES.md").write_text("altered")
         self.check(failure="Opus")

@@ -14,35 +14,35 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[1]
 LOCKS = {
     "Cargo.lock": {
-        ("frostlight-proto", None),
-        ("frostlight-session", None),
-        ("frostlight-mac", None),
-        ("frostlight-linux", None),
-        ("frostlight-launcher", None),
-        ("frostlight-unlock", None),
+        ("omaportal-proto", None),
+        ("omaportal-session", None),
+        ("omaportal-mac", None),
+        ("omaportal-linux", None),
+        ("omaportal-launcher", None),
+        ("omaportal-unlock", None),
         ("xattr", "0.2.3"),
     },
 }
 CRATES = (
-    "crates/frostlight-proto/Cargo.toml",
-    "crates/frostlight-session/Cargo.toml",
-    "crates/frostlight-mac/Cargo.toml",
-    "crates/frostlight-linux/Cargo.toml",
-    "crates/frostlight-launcher/Cargo.toml",
-    "crates/frostlight-unlock/Cargo.toml",
+    "crates/omaportal-proto/Cargo.toml",
+    "crates/omaportal-session/Cargo.toml",
+    "crates/omaportal-mac/Cargo.toml",
+    "crates/omaportal-linux/Cargo.toml",
+    "crates/omaportal-launcher/Cargo.toml",
+    "crates/omaportal-unlock/Cargo.toml",
 )
 REQUIRED = {
     *LOCKS, "Cargo.toml", *CRATES,
-    "crates/frostlight-launcher/xattr-compat/Cargo.toml",
-    "crates/frostlight-launcher/xattr-compat/src/lib.rs",
-    "crates/frostlight-launcher/tests/cli.rs",
+    "crates/omaportal-launcher/xattr-compat/Cargo.toml",
+    "crates/omaportal-launcher/xattr-compat/src/lib.rs",
+    "crates/omaportal-launcher/tests/cli.rs",
     "SECURITY.md", "docs/licensing.md", "THIRD_PARTY_NOTICES.md",
     "scripts/alpha-source", "scripts/alpha-source.files", "scripts/release-preflight",
     "tests/test_release_preflight.py", "tests/check-bridge", "tests/install-linux",
     "tests/run-mac", "tests/tray", "tests/manager.py", "tests/clipboard.m",
-    "tests/unlock.m", "linux/frostlight-password", "linux/frostlight-setup",
+    "tests/unlock.m", "linux/omaportal-password", "linux/omaportal-setup",
     "packaging/mac-setup", "tests/setup",
-    "crates/frostlight-linux/src/viewer/outbound/pacing_tests/ssh.rs",
+    "crates/omaportal-linux/src/viewer/outbound/pacing_tests/ssh.rs",
     "tests/doctor", "tests/manager_fake.py", "tests/manager_fixture.py",
     "tests/test_alpha_source.py",
 }
@@ -51,7 +51,7 @@ MPL_TEXT = "3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04"
 EXCLUDED = re.compile(
     r"(?i)(?:^|/)(?:benchmarks|experiments|target|dist|release|\.git|\.ssh|\.local-notes|"
     r"__pycache__|.*\.app|.*\.dsym)(?:/|$)|"
-    r"(?:^|/)(?:\.env(?:\..*)?|\.t3-.*|\.DS_Store|scratch-test|frostlight-session|"
+    r"(?:^|/)(?:\.env(?:\..*)?|\.t3-.*|\.DS_Store|scratch-test|omaportal-session|"
     r"id_(?:rsa|ed25519|ecdsa).*|authorized_keys|known_hosts|machines\.json|settings\.json)$|"
     r"\.(?:patch|diff|log|csv|jsonl|trace|stats|media|key|pem|p12|pfx|cer|der|mobileprovision|"
     r"db|sqlite3?|keychain-db|har|pcap|pcapng|"
@@ -164,9 +164,9 @@ def findings(names, release):
                 yield f"{name}: missing or changed Opus 1.6.1 COPYING"
         for number, line in enumerate(content.splitlines(), 1):
             # Narrow exceptions for synthetic test inputs and a public specification URL.
-            if name == "crates/frostlight-session/src/connection.rs" and 'for s in ["mac", "work_mac"' in line:
+            if name == "crates/omaportal-session/src/connection.rs" and 'for s in ["mac", "work_mac"' in line:
                 line = line.replace('"10.' '1.2.3"', '')
-            if name == "crates/frostlight-session/src/settings.rs":
+            if name == "crates/omaportal-session/src/settings.rs":
                 line = line.replace("/home/" "A B%", "")
             if name == "ARCHITECTURE.md":
                 line = re.sub(r"https://learn\.microsoft\.com/en-us/openspecs/windows_protocols/"

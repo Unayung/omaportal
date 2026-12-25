@@ -1,4 +1,4 @@
-#include "../crates/frostlight-mac/mac/DisplayPolicy.h"
+#include "../crates/omaportal-mac/mac/DisplayPolicy.h"
 #include <assert.h>
 
 static void sleepAndWake(void) {

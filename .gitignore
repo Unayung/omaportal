@@ -42,9 +42,9 @@ target/
 *.a
 *.so
 *.dylib
-/frostlight
-/frostlight.new
-/frostlight-launcher
+/omaportal
+/omaportal.new
+/omaportal-launcher
 /render-test
 /dist/
 /release/

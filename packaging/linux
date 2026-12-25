@@ -18,10 +18,10 @@ apt-get install -qq -y --no-install-recommends \
     build-essential ca-certificates cmake curl desktop-file-utils nasm pkg-config python3 openssh-client \
     libsdl3-dev libcairo2-dev libdrm-dev libssl-dev libva-dev libwayland-dev libfontconfig-dev \
     libxkbcommon-dev libxkbcommon-x11-dev libvulkan-dev >/dev/null
-ffmpeg=/opt/frostlight-ffmpeg
+ffmpeg=/opt/omaportal-ffmpeg
 [[ -d $ffmpeg/lib ]] || packaging/ffmpeg "$ffmpeg"
 # The source may be read-only. The same place each time gives the same programs.
-stage=/var/tmp/frostlight
+stage=/var/tmp/omaportal
 rm -rf "$stage"
 mkdir "$stage"
 trap 'rm -rf "$stage"' EXIT

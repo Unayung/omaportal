@@ -16,7 +16,7 @@ export const Route = createFileRoute("/")({
   head: () => ({
     links: markdownHead(overview),
     meta: [
-      { title: "Frostlight · Mac apps on your Wayland desktop" },
+      { title: "Omaportal · Mac apps on your Wayland desktop" },
       { name: "description", content: overview.summary },
     ],
   }),
@@ -77,7 +77,7 @@ function Home() {
   return (
     <Layout page={overview}>
       <div class="article-top">
-        <div class="eyebrow">Frostlight · Source alpha</div>
+        <div class="eyebrow">Omaportal · Source alpha</div>
         <DocumentLinks page={overview} />
       </div>
       <div class="hero">
@@ -94,7 +94,7 @@ function Home() {
               params={{ section: "guides", slug: "install" }}
               class="btn-primary"
             >
-              Install Frostlight →
+              Install Omaportal →
             </Link>
             <Link
               to="/$section/$slug"
@@ -107,7 +107,7 @@ function Home() {
         </div>
         <img
           class="hero-mark"
-          src="/frostlight.svg"
+          src="/omaportal.svg"
           width="96"
           height="96"
           alt=""

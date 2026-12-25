@@ -1,6 +1,6 @@
 # The packages of a release, for Arch Linux. packaging/finish fills this in.
 # Build and install it with: makepkg --syncdeps --install
-pkgname=frostlight-bin
+pkgname=omaportal-bin
 pkgver=@VERSION@
 pkgrel=1
 pkgdesc="Mac apps in windows of your Wayland desktop"
@@ -16,12 +16,12 @@ optdepends=(
     'libnotify: a word when files have arrived'
     'xdg-terminal-exec: buttons that open a terminal'
 )
-provides=(frostlight)
-conflicts=(frostlight)
+provides=(omaportal)
+conflicts=(omaportal)
 options=(!strip)
 @SOURCES@
 
 package() {
-    cd "frostlight-$pkgver-linux-$CARCH"
+    cd "omaportal-$pkgver-linux-$CARCH"
     ./install-linux --stage "$pkgdir"
 }

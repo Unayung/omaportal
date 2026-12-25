@@ -1,5 +1,5 @@
-#define FROSTLIGHT_PASTEBOARD_TEST
-#import "../crates/frostlight-mac/mac/Clipboard.m"
+#define OMAPORTAL_PASTEBOARD_TEST
+#import "../crates/omaportal-mac/mac/Clipboard.m"
 #include <assert.h>
 
 // Drags files like Mail does: it writes them once somebody wants them, and
@@ -188,14 +188,14 @@ static void offers(NSPasteboard *pb, NSData *text, NSData *png) {
     settle();
     assert(!fetched && pb.changeCount == change);
     for (int i = 0; i < 2; i++)
-        assert([[pb stringForType:NSPasteboardTypeString] isEqual:@"frostlight 👋\n"]);
+        assert([[pb stringForType:NSPasteboardTypeString] isEqual:@"omaportal 👋\n"]);
     settle();
     offer(pb, CLIP_TEXT | CLIP_CONCEALED, 5, 0, fetch);
     assert(fetched == 1 && pb.changeCount == change);
     // Now it is what this Mac has.
     withdraw(pb);
     assert(pb.changeCount == change && ![pb dataForType:Before].length);
-    assert([[pb stringForType:NSPasteboardTypeString] isEqual:@"frostlight 👋\n"]);
+    assert([[pb stringForType:NSPasteboardTypeString] isEqual:@"omaportal 👋\n"]);
 
     // Nothing wanted it, so everything is as it was, however many mirrors
     // there were in between. No mirror takes that for something new.
@@ -315,7 +315,7 @@ int main(void) {
     @autoreleasepool {
         NSPasteboard *pb = [NSPasteboard pasteboardWithUniqueName];
         uint8_t why;
-        NSData *text = [@"Tfrostlight 👋\n" dataUsingEncoding:NSUTF8StringEncoding];
+        NSData *text = [@"Tomaportal 👋\n" dataUsingEncoding:NSUTF8StringEncoding];
         assert(writePasteboard(pb, text));
         assert([readPasteboard(pb, &why) isEqual:text]);
         assert([pb.types containsObject:FromLinux]);

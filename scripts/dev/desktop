@@ -1,10 +1,10 @@
 #!/bin/bash
-# Manage the login-session desktop separately from frostlight's capture processes.
+# Manage the login-session desktop separately from omaportal's capture processes.
 set -euo pipefail
-label=com.bgub.beam.desktop
+label=io.github.unayung.omaportal.desktop
 domain=gui/$(id -u)
 file="$HOME/Library/LaunchAgents/$label.plist"
-app="$HOME/Applications/frostlight.app/Contents/MacOS/frostlight"
+app="$HOME/Applications/Omaportal.app/Contents/MacOS/omaportal"
 running() { launchctl print "$domain/$label" >/dev/null 2>&1; }
 case "${1:-status}" in
     enable)
@@ -34,7 +34,7 @@ case "${1:-status}" in
     status)
         if running; then
             launchctl print "$domain/$label" | awk '/^\t(state|pid|last exit code) =/ {print}'
-        else echo "frostlight Desktop is disabled"; fi
+        else echo "omaportal Desktop is disabled"; fi
         ;;
     *) echo "Usage: ./scripts/dev/desktop [enable|status|disable]" >&2; exit 2 ;;
 esac

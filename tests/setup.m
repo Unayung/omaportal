@@ -7,12 +7,12 @@
 
 // Lay out the real setup alert without showing it.
 #define runModal checkLayout
-#import "../crates/frostlight-mac/mac/Setup.m"
+#import "../crates/omaportal-mac/mac/Setup.m"
 #undef runModal
 
 static int controls;
 
-uint32_t frostlightStatus(void) { return 0; }
+uint32_t omaportalStatus(void) { return 0; }
 
 static void checkClear(NSView *view, NSView *accessory) {
     if (view.hidden || view == accessory)
@@ -38,7 +38,7 @@ static void checkClear(NSView *view, NSView *accessory) {
 @end
 
 int main(void) {
-    frostlightSetup();
+    omaportalSetup();
     // The alert's title, description and Done button.
     assert(controls >= 3);
 }

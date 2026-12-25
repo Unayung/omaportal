@@ -1,4 +1,4 @@
-#import "../crates/frostlight-mac/mac/Host.h"
+#import "../crates/omaportal-mac/mac/Host.h"
 #include <assert.h>
 #include <math.h>
 #import <opus/opus.h>
@@ -11,7 +11,7 @@ static int packets, payloadBytes;
 static double energy[2][2];
 static const int frequency[] = {400, 1200};
 
-void frostlightMedia(const uint8_t *bytes, size_t length, uint64_t timeUs, uint64_t geometry, bool audio) {
+void omaportalMedia(const uint8_t *bytes, size_t length, uint64_t timeUs, uint64_t geometry, bool audio) {
     (void)timeUs;
     assert(audio && geometry == 0 && length > 0 && length <= 1275);
     assert((packets + 1) * AUDIO_FRAMES <= Frames);

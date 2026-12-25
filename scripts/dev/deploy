@@ -15,7 +15,7 @@ case ${XDG_CACHE_HOME:-} in
     /*) cache=$XDG_CACHE_HOME ;;
     *) cache=$HOME/.cache ;;
 esac
-cache="$cache/frostlight/deploy"
+cache="$cache/omaportal/deploy"
 src="$cache/src"
 mkdir -p "$src"
 python3 -c "

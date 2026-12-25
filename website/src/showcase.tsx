@@ -76,7 +76,7 @@ function ScenePreview({ active }: { active: string }) {
             <span class="app-badge app-indigo">X</span>
             <div>
               <strong>Xcode</strong>
-              <small>mac-mini · launch on frostlight Stage</small>
+              <small>mac-mini · launch on Omaportal Stage</small>
             </div>
             <span class="row-hint">Pin</span>
           </div>
@@ -101,9 +101,9 @@ function ScenePreview({ active }: { active: string }) {
       </div>
       <div class="tile-grid">
         <div class="tile tile-linux">
-          <div class="tile-head">ghostty — ~/code/frostlight</div>
+          <div class="tile-head">ghostty — ~/code/omaportal</div>
           <pre class="tile-term">
-            {"$ frostlight doctor studio\n"}
+            {"$ omaportal doctor studio\n"}
             {"✓ H.264 decoder ready (VA-API)\n"}
             {"✓ SSH verified · Screen Recording OK\n"}
             {"✓ Accessibility OK · QUIC ready"}
@@ -117,7 +117,7 @@ function ScenePreview({ active }: { active: string }) {
               <i />
             </span>
             <span>Messages — mac-mini</span>
-            <span class="stage-tag">frostlight Stage</span>
+            <span class="stage-tag">Omaportal Stage</span>
           </div>
           <div class="mac-body">
             <div class="msg msg-in">Resized cleanly to my Wayland tile.</div>
@@ -162,12 +162,12 @@ export function Showcase() {
               <button
                 type="button"
                 class="video-poster"
-                aria-label="Play Frostlight 20-second demo video"
+                aria-label="Play Omaportal 20-second demo video"
                 mix={on("click", () => setPlaying(true))}
               >
                 <img
                   src={DEMO_VIDEO.poster}
-                  alt="macOS Messages running beside an Omarchy Wayland terminal via Frostlight"
+                  alt="macOS Messages running beside an Omarchy Wayland terminal via Omaportal"
                 />
                 <span class="play-pill">
                   <svg

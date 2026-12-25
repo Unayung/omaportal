@@ -7,19 +7,19 @@ trap 'rm -rf "$root"' EXIT
 export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
 export HOME="$root/test home" SDL_VIDEO_DRIVER=offscreen SDL_AUDIO_DRIVER=dummy
 export XDG_CONFIG_HOME="$root/config" XDG_DATA_HOME="$root/data" XDG_RUNTIME_DIR="$root/run"
-unset FROSTLIGHT_DEV_DIR HYPRLAND_INSTANCE_SIGNATURE WAYLAND_DISPLAY DISPLAY DBUS_SESSION_BUS_ADDRESS
+unset OMAPORTAL_DEV_DIR HYPRLAND_INSTANCE_SIGNATURE WAYLAND_DISPLAY DISPLAY DBUS_SESSION_BUS_ADDRESS
 mkdir -m 700 "$HOME" "$XDG_RUNTIME_DIR"
 bin="$HOME/.local/bin"
 apps="$XDG_DATA_HOME/applications"
 ./install-linux
-"$bin/frostlight" --test
-test -L "$bin/frostlight"
-test -x "$bin/frostlight-launcher"
-lib="$HOME/.local/lib/frostlight"
-"$bin/frostlight" doctor --help
-"$bin/frostlight" unlock --help
-"$bin/frostlight" setup --help
-"$bin/frostlight" update --help
+"$bin/omaportal" --test
+test -L "$bin/omaportal"
+test -x "$bin/omaportal-launcher"
+lib="$HOME/.local/lib/omaportal"
+"$bin/omaportal" doctor --help
+"$bin/omaportal" unlock --help
+"$bin/omaportal" setup --help
+"$bin/omaportal" update --help
 # The Mac's half comes from exactly this source. A checkout is where updates come from.
 scripts/alpha-source archive "$root/source.tar.gz"
 cmp "$root/source.tar.gz" "$lib/source.tar.gz"
@@ -27,29 +27,29 @@ if [[ -e .git ]]; then grep -Fx "$PWD" "$lib/checkout"; else grep -Fx '' "$lib/c
 test ! -x "$lib/source.tar.gz"
 test ! -e "$lib/releases"
 cmp LICENSE "$lib/LICENSE"
-test -x "$lib/frostlight-tray"
-test -x "$lib/frostlight-unlock"
-test -x "$lib/frostlight-password"
-test -x "$lib/frostlight-notifications"
-unit="$XDG_DATA_HOME/systemd/user/frostlight-manager.service"
-cmp linux/frostlight-manager.service "$unit"
+test -x "$lib/omaportal-tray"
+test -x "$lib/omaportal-unlock"
+test -x "$lib/omaportal-password"
+test -x "$lib/omaportal-notifications"
+unit="$XDG_DATA_HOME/systemd/user/omaportal-manager.service"
+cmp linux/omaportal-manager.service "$unit"
 test ! -e "$XDG_CONFIG_HOME/autostart"
-echo 'viewer diagnostic' > "$XDG_RUNTIME_DIR/frostlight.log"
-if "$bin/frostlight" manager status --json > "$root/status" 2> "$root/error"; then exit 1; fi
+echo 'viewer diagnostic' > "$XDG_RUNTIME_DIR/omaportal.log"
+if "$bin/omaportal" manager status --json > "$root/status" 2> "$root/error"; then exit 1; fi
 test ! -s "$root/status"
 grep -F 'manager is not running' "$root/error"
-test ! -e "$XDG_RUNTIME_DIR/frostlight/manager.sock"
-grep -Fx 'viewer diagnostic' "$XDG_RUNTIME_DIR/frostlight.log"
-desktop-file-validate "$apps/frostlight.desktop"
+test ! -e "$XDG_RUNTIME_DIR/omaportal/manager.sock"
+grep -Fx 'viewer diagnostic' "$XDG_RUNTIME_DIR/omaportal.log"
+desktop-file-validate "$apps/omaportal.desktop"
 
 # Produce a local core archive without touching the current installation.
 cp "$lib/.install.json" "$root/before"
 # An app for Macs comes along, but only one of the same source.
 mac_app() {
-    python3 - "$root/packages/frostlight-$version-macos-arm64.tar.gz" "$1" <<'PYTEST'
+    python3 - "$root/packages/omaportal-$version-macos-arm64.tar.gz" "$1" <<'PYTEST'
 import io, plistlib, sys, tarfile
-data = plistlib.dumps(dict(FrostlightSource=sys.argv[2]))
-info = tarfile.TarInfo("frostlight.app/Contents/Info.plist")
+data = plistlib.dumps(dict(OmaportalSource=sys.argv[2]))
+info = tarfile.TarInfo("Omaportal.app/Contents/Info.plist")
 info.size = len(data)
 with tarfile.open(sys.argv[1], "w:gz") as tar:
     tar.addfile(info, io.BytesIO(data))
@@ -60,8 +60,8 @@ mkdir "$root/packages"
 mac_app another
 if ./install-linux --package "$root/packages" 2>"$root/error"; then exit 1; fi
 grep -F 'is from another source' "$root/error"
-mac_app "$(linux/frostlight-setup identify)"
-FROSTLIGHT_RELEASES=https://example.org/releases ./install-linux --package "$root/packages"
+mac_app "$(linux/omaportal-setup identify)"
+OMAPORTAL_RELEASES=https://example.org/releases ./install-linux --package "$root/packages"
 cmp "$lib/.install.json" "$root/before"
 (
     cd "$root/packages"
@@ -76,41 +76,41 @@ cmp THIRD_PARTY_NOTICES.md "$package/THIRD_PARTY_NOTICES.md"
 cmp docs/decoder.md "$package/docs/decoder.md"
 grep -Fq 'Mozilla Public License' "$package/THIRD_PARTY_LICENSES.txt"
 grep -Eq '^gpui 0' "$package/THIRD_PARTY_LICENSES.txt"
-cp "$package/linux/frostlight-saved" "$root/backup"
-echo broken >> "$package/linux/frostlight-saved"
+cp "$package/linux/omaportal-saved" "$root/backup"
+echo broken >> "$package/linux/omaportal-saved"
 if "$installer"; then exit 1; fi
 cmp "$lib/.install.json" "$root/before"
-cp "$root/backup" "$package/linux/frostlight-saved"
+cp "$root/backup" "$package/linux/omaportal-saved"
 if "$installer" --package "$root/again" 2>"$root/error"; then exit 1; fi
 grep -F 'requires the source tree' "$root/error"
 
 # Upgrade from the core package. An earlier version had one more program.
-echo old > "$lib/frostlight-drop"
+echo old > "$lib/omaportal-drop"
 python3 - "$lib" <<'PYTEST'
 import hashlib, json, sys
 from pathlib import Path
 lib = Path(sys.argv[1])
 receipt = lib / ".install.json"
 data = json.loads(receipt.read_text())
-data[str(lib.resolve() / "frostlight-drop")] = "sha256:" + hashlib.sha256(b"old\n").hexdigest()
+data[str(lib.resolve() / "omaportal-drop")] = "sha256:" + hashlib.sha256(b"old\n").hexdigest()
 receipt.write_text(json.dumps(data))
 PYTEST
 "$installer"
-test ! -e "$lib/frostlight-drop"
-test -x "$lib/frostlight-saved"
+test ! -e "$lib/omaportal-drop"
+test -x "$lib/omaportal-saved"
 test -x "$lib/doctor"
 cmp "$root/source.tar.gz" "$lib/source.tar.gz"
 grep -Fx '' "$lib/checkout"
 grep -Fx https://example.org/releases "$lib/releases"
-cmp "$root/packages/frostlight-$version-macos-arm64.tar.gz" "$lib/frostlight-macos-arm64.tar.gz"
+cmp "$root/packages/omaportal-$version-macos-arm64.tar.gz" "$lib/omaportal-macos-arm64.tar.gz"
 # Without those, they don't stay behind.
 bare="$root/bare"
 cp -r "$package" "$bare"
-rm "$bare"/{releases,frostlight-macos-arm64.tar.gz}
+rm "$bare"/{releases,omaportal-macos-arm64.tar.gz}
 sed -i '/  releases$/d; /macos-arm64/d' "$bare/SHA256SUMS"
 "$bare/install-linux"
 test ! -e "$lib/releases"
-test ! -e "$lib/frostlight-macos-arm64.tar.gz"
+test ! -e "$lib/omaportal-macos-arm64.tar.gz"
 "$installer"
 # Simulate a failure committing the receipt after the installer has swapped
 # both executables and links. The previous inodes must all be restored.
@@ -123,7 +123,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 os.chdir(sys.argv[1])
-receipt = Path.home() / ".local/lib/frostlight/.install.json"
+receipt = Path.home() / ".local/lib/omaportal/.install.json"
 paths = [receipt, *map(Path, json.loads(receipt.read_text()))]
 before = [p.lstat().st_ino for p in paths]
 original = Path.replace
@@ -133,7 +133,7 @@ def fail_commit(source, dest):
         raise OSError("simulated commit failure")
     return original(source, dest)
 
-sys.argv = ["install-linux", "--commit", "frostlight", "frostlight-launcher", "frostlight-unlock"]
+sys.argv = ["install-linux", "--commit", "omaportal", "omaportal-launcher", "omaportal-unlock"]
 with patch.object(Path, "replace", fail_commit):
     try:
         runpy.run_path("install-linux", run_name="__main__")
@@ -147,31 +147,31 @@ PYTEST
 # The files of a system package. It runs from wherever it is.
 "$installer" --stage "$root/system"
 system="$root/system/usr"
-"$system/bin/frostlight" --test
-"$system/bin/frostlight" doctor --help
-test "$(readlink "$system/bin/frostlight-launcher")" = ../lib/frostlight/frostlight-launcher
-grep -Fx 'ExecStart=/usr/lib/frostlight/frostlight manager serve' "$system/lib/systemd/user/frostlight-manager.service"
+"$system/bin/omaportal" --test
+"$system/bin/omaportal" doctor --help
+test "$(readlink "$system/bin/omaportal-launcher")" = ../lib/omaportal/omaportal-launcher
+grep -Fx 'ExecStart=/usr/lib/omaportal/omaportal manager serve' "$system/lib/systemd/user/omaportal-manager.service"
 desktop-file-validate "$system"/share/applications/*.desktop
-grep -Fx 'Exec=frostlight launcher' "$system/share/applications/frostlight.desktop"
-cmp LICENSE "$system/share/licenses/frostlight/LICENSE"
-test ! -e "$system/lib/frostlight/releases"
-test ! -e "$system/lib/frostlight/install-linux"
-cmp "$package/source.tar.gz" "$system/lib/frostlight/source.tar.gz"
+grep -Fx 'Exec=omaportal launcher' "$system/share/applications/omaportal.desktop"
+cmp LICENSE "$system/share/licenses/omaportal/LICENSE"
+test ! -e "$system/lib/omaportal/releases"
+test ! -e "$system/lib/omaportal/install-linux"
+cmp "$package/source.tar.gz" "$system/lib/omaportal/source.tar.gz"
 if grep -rIlF -e "$root" -e "$HOME" "$system"; then exit 1; fi
 
 echo unrelated > "$unit"
-rm "$bin/frostlight"
-echo unrelated > "$bin/frostlight"
+rm "$bin/omaportal"
+echo unrelated > "$bin/omaportal"
 if "$installer" 2>"$root/error"; then exit 1; fi
 grep -Fx "  $unit" "$root/error"
-grep -Fx "  $bin/frostlight" "$root/error"
+grep -Fx "  $bin/omaportal" "$root/error"
 grep -Fx unrelated "$unit"
-grep -Fx unrelated "$bin/frostlight"
-cp linux/frostlight-manager.service "$unit"
+grep -Fx unrelated "$bin/omaportal"
+cp linux/omaportal-manager.service "$unit"
 # Keep edited templates, unrelated entries and links, even if a receipt
 # also names an external file with its actual hash.
-echo '# customized' >> "$apps/frostlight.desktop"
-ln -sfn unowned "$bin/frostlight-launcher"
+echo '# customized' >> "$apps/omaportal.desktop"
+ln -sfn unowned "$bin/omaportal-launcher"
 echo private > "$lib/notes"
 python3 - "$lib" <<'PYTEST'
 import hashlib, json, sys
@@ -183,28 +183,28 @@ data[str(lib / "notes")] = "sha256:" + hashlib.sha256(b"private\n").hexdigest()
 receipt.write_text(json.dumps(data))
 PYTEST
 "$installer" --uninstall
-for path in "$unit" "$lib/.install.json" "$lib/frostlight" "$lib/frostlight-launcher" \
-            "$lib/frostlight-unlock" "$lib/frostlight-password" "$lib/doctor" \
-            "$lib/frostlight-setup" "$lib/source.tar.gz" "$lib/checkout" \
-            "$lib/releases" "$lib/frostlight-macos-arm64.tar.gz" "$lib/THIRD_PARTY_LICENSES.txt" \
-            "$apps/frostlight-launcher.desktop"; do
+for path in "$unit" "$lib/.install.json" "$lib/omaportal" "$lib/omaportal-launcher" \
+            "$lib/omaportal-unlock" "$lib/omaportal-password" "$lib/doctor" \
+            "$lib/omaportal-setup" "$lib/source.tar.gz" "$lib/checkout" \
+            "$lib/releases" "$lib/omaportal-macos-arm64.tar.gz" "$lib/THIRD_PARTY_LICENSES.txt" \
+            "$apps/omaportal-launcher.desktop"; do
     test ! -e "$path" && test ! -L "$path" || exit 1
 done
 grep -Fx private "$lib/notes"
-grep -Fx unrelated "$bin/frostlight"
-grep -Fx '# customized' "$apps/frostlight.desktop"
-test "$(readlink "$bin/frostlight-launcher")" = unowned
+grep -Fx unrelated "$bin/omaportal"
+grep -Fx '# customized' "$apps/omaportal.desktop"
+test "$(readlink "$bin/omaportal-launcher")" = unowned
 
 # Fresh binary-only install. No Rust, source checkout or prior state needed.
 export HOME="$root/new" XDG_CONFIG_HOME="$root/new/config" XDG_DATA_HOME="$root/new/data"
 mkdir "$HOME"
 "$installer"
-"$HOME/.local/bin/frostlight" --test
-"$HOME/.local/lib/frostlight/install-linux" --uninstall
-test ! -e "$HOME/.local/lib/frostlight"
+"$HOME/.local/bin/omaportal" --test
+"$HOME/.local/lib/omaportal/install-linux" --uninstall
+test ! -e "$HOME/.local/lib/omaportal"
 "$installer"
 # An older version in between forgets the files that it doesn't know.
-python3 - "$HOME/.local/lib/frostlight/.install.json" <<'PYTEST'
+python3 - "$HOME/.local/lib/omaportal/.install.json" <<'PYTEST'
 import json, sys
 from pathlib import Path
 receipt = Path(sys.argv[1])
@@ -233,21 +233,21 @@ PYTEST
 done
 diff "$root/systemctl" - <<'LOG'
 --user daemon-reload
---user --no-block try-restart frostlight-manager.service
---user stop frostlight-manager.service
+--user --no-block try-restart omaportal-manager.service
+--user stop omaportal-manager.service
 --user daemon-reload
 --user daemon-reload
---user --no-block try-restart frostlight-manager.service
+--user --no-block try-restart omaportal-manager.service
 LOG
 rm -r "$XDG_RUNTIME_DIR/systemd"
 # As systemctl enable does.
-wanted="$XDG_CONFIG_HOME/systemd/user/graphical-session.target.wants/frostlight-manager.service"
+wanted="$XDG_CONFIG_HOME/systemd/user/graphical-session.target.wants/omaportal-manager.service"
 mkdir -p "$(dirname "$wanted")"
-ln -s "$XDG_DATA_HOME/systemd/user/frostlight-manager.service" "$wanted"
+ln -s "$XDG_DATA_HOME/systemd/user/omaportal-manager.service" "$wanted"
 "$installer" --uninstall
 test ! -L "$wanted"
-test ! -e "$HOME/.local/lib/frostlight"
-test ! -e "$XDG_DATA_HOME/applications/frostlight.desktop"
+test ! -e "$HOME/.local/lib/omaportal"
+test ! -e "$XDG_DATA_HOME/applications/omaportal.desktop"
 # No compiler, ldd, service manager, tray, optional GUI tools or session bus.
 # Exercise quoted desktop paths, absolute overrides and ignored relative XDG paths.
 tools="$root/portable bin"
@@ -260,27 +260,27 @@ mkdir -p "$HOME"
 export XDG_DATA_HOME="$root/data with spaces" XDG_CONFIG_HOME="$root/config with spaces"
 unset XDG_RUNTIME_DIR
 PATH="$tools" "$installer"
-app="$XDG_DATA_HOME/applications/frostlight.desktop"
+app="$XDG_DATA_HOME/applications/omaportal.desktop"
 desktop-file-validate "$app"
 grep -F '%%' "$app"
-cli="$HOME/.local/bin/frostlight"
+cli="$HOME/.local/bin/omaportal"
 test -L "$cli"
 PATH="$tools" "$cli" --test
 PATH="$tools" "$cli" launcher --add-machine studio
-grep -q studio "$XDG_CONFIG_HOME/frostlight/machines.json"
+grep -q studio "$XDG_CONFIG_HOME/omaportal/machines.json"
 if PATH="$tools" "$cli" doctor studio 2>"$root/no-ssh"; then exit 1; fi
 grep -F 'Cannot start ssh' "$root/no-ssh"
 if XDG_DATA_HOME=relative "$installer" --uninstall; then exit 1; fi
 test -f "$app"
 PATH="$tools" "$installer" --uninstall
 test ! -e "$app"
-test -f "$XDG_CONFIG_HOME/frostlight/machines.json"
+test -f "$XDG_CONFIG_HOME/omaportal/machines.json"
 export HOME="$root/defaults" XDG_DATA_HOME=relative XDG_CONFIG_HOME=relative XDG_RUNTIME_DIR=relative
 mkdir "$HOME"
 PATH="$tools" "$installer"
-test -f "$HOME/.local/share/applications/frostlight.desktop"
-PATH="$tools" "$HOME/.local/bin/frostlight" launcher --add-machine laptop
-grep -q laptop "$HOME/.config/frostlight/machines.json"
+test -f "$HOME/.local/share/applications/omaportal.desktop"
+PATH="$tools" "$HOME/.local/bin/omaportal" launcher --add-machine laptop
+grep -q laptop "$HOME/.config/omaportal/machines.json"
 test ! -e "$package/relative"
 PATH="$tools" "$installer" --uninstall
 echo "Source and package install, upgrade, rollback, portability and removal checks passed"

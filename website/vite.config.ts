@@ -9,7 +9,7 @@ export default defineConfig({
   plugins: [
     tanstackStart(),
     {
-      name: "frostlight-docs",
+      name: "omaportal-docs",
       configureServer(server) {
         server.watcher.add(inputs);
         server.watcher.on("change", (file) => {

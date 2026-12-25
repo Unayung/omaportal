@@ -12,8 +12,8 @@ import re
 import subprocess
 import sys
 
-PROGRAMS = {"darwin": ["frostlight-mac"]}.get(
-    sys.platform, ["frostlight-linux", "frostlight-launcher", "frostlight-unlock"])
+PROGRAMS = {"darwin": ["omaportal-mac"]}.get(
+    sys.platform, ["omaportal-linux", "omaportal-launcher", "omaportal-unlock"])
 TEXTS = re.compile(r"(licen[cs]e|copying|notice|copyright|unlicense)([-_.].*)?", re.I)
 
 
@@ -40,7 +40,7 @@ def main():
     bare = []
     for package in linked(metadata):
         if not package["source"]:
-            continue  # Frostlight's own
+            continue  # Omaportal's own
         name = f"{package['name']} {package['version']}"
         folder = Path(package["manifest_path"]).parent
         files = sorted(p for p in folder.iterdir() if p.is_file() and TEXTS.fullmatch(p.name))
@@ -52,12 +52,12 @@ def main():
             bare.append(f"{name}: {package['license']}, {package['repository'] or 'crates.io'}")
     if not texts:
         sys.exit("Found no licenses. Run cargo fetch first.")
-    parts = ["Frostlight is under the Mozilla Public License 2.0, see LICENSE. Its source comes along as\n"
+    parts = ["Omaportal is under the Mozilla Public License 2.0, see LICENSE. Its source comes along as\n"
              "source.tar.gz. The programs contain the following works of others."]
     for prefix in ffmpeg:
         source = next((prefix / "share/source").iterdir()).name
         parts.append(f"FFmpeg, in libavcodec and libavutil, unchanged. {source} from https://ffmpeg.org/releases\n"
-                     "is its source, and packaging/ffmpeg in Frostlight's source builds it. You can put your own\n"
+                     "is its source, and packaging/ffmpeg in Omaportal's source builds it. You can put your own\n"
                      "build of these libraries in their place.\n\n"
                      + (prefix / "share/licenses/COPYING.LGPLv2.1").read_text().strip())
     for text, names in sorted(texts.items(), key=lambda item: sorted(item[1])):

@@ -1,5 +1,5 @@
 // The menus of a made-up app become rows of text, and a row chooses its command.
-#import "../crates/frostlight-mac/mac/Host.h"
+#import "../crates/omaportal-mac/mac/Host.h"
 #include <assert.h>
 
 @interface Item : NSObject
@@ -37,7 +37,7 @@ static AXError press(AXUIElementRef element, CFStringRef action) {
     return kAXErrorSuccess;
 }
 
-void frostlightRecord(uint32_t kind, const uint8_t *bytes, size_t length) {
+void omaportalRecord(uint32_t kind, const uint8_t *bytes, size_t length) {
     assert(kind == RECORD_MENU && length && length <= 16 * 1024);
     [records addObject:[NSData dataWithBytes:bytes length:length]];
     if (bytes[0] & MENU_END)
@@ -59,7 +59,7 @@ pid_t mirroredApp(void) { return 7; }
 #define AXUIElementPerformAction press
 #define AXUIElementGetTypeID() CFGetTypeID((__bridge CFTypeRef)[Item new])
 #define CFAbsoluteTimeGetCurrent() now
-#include "../crates/frostlight-mac/mac/Menu.m"
+#include "../crates/omaportal-mac/mac/Menu.m"
 
 static Item *item(NSString *title, NSDictionary *more) {
     Item *item = [Item new];

@@ -2,7 +2,7 @@
 
 The [packages](install.md#linux) of a release have their own **libavcodec and
 libavutil**, with FFmpeg’s native `h264` and `hevc` decoders and VAAPI. They only
-serve Frostlight. If you [build it yourself](install.md#from-source), it uses
+serve Omaportal. If you [build it yourself](install.md#from-source), it uses
 the libraries of your distribution, which need the same two decoders. A
 command-line FFmpeg executable may use different libraries.
 
@@ -11,7 +11,7 @@ command-line FFmpeg executable may use different libraries.
 The viewer asks the Mac for HEVC if FFmpeg has a native `hevc` decoder, and
 gets H.264 if either side lacks it. On the Mac, HEVC takes a fraction of the
 time to compress and stays smooth on slow networks. It also has no trouble
-with windows larger than H.264 allows. Set `FROSTLIGHT_CODEC=h264` to do
+with windows larger than H.264 allows. Set `OMAPORTAL_CODEC=h264` to do
 without it, for example if a graphics driver decodes it badly.
 
 Both formats usually keep color at half the resolution of brightness. Thin
@@ -40,7 +40,7 @@ The installer runs the viewer’s `--test` check without a display, login or
 connection. To repeat it after installation, run
 
 ```sh
-"$HOME/.local/lib/frostlight/frostlight" --test
+"$HOME/.local/lib/omaportal/omaportal" --test
 ```
 
 Success prints `Logical key mapping OK` after checking the keys and decoding
@@ -48,7 +48,7 @@ a synthetic BT.709 frame in software. The viewer needs a picture immediately
 from the first packet so it can acknowledge that frame. On Fedora 44 we saw
 OpenH264 buffer the first frame and lose color metadata. A build offering
 only `libopenh264` cannot pass this check. Forcing software decoding with
-`FROSTLIGHT_DECODER=software` bypasses VAAPI but still needs the native
+`OMAPORTAL_DECODER=software` bypasses VAAPI but still needs the native
 decoders.
 
 ## Private software decoder for a local source install
@@ -64,7 +64,7 @@ spaces, commas or colons. Keep the prefix and its parents protected from
 writes by other users. Do not use a shared or temporary directory.
 
 ```sh
-prefix="$HOME/.local/opt/frostlight-ffmpeg"
+prefix="$HOME/.local/opt/omaportal-ffmpeg"
 mkdir -p -m 700 "$prefix"
 ./configure --prefix="$prefix" --disable-autodetect --disable-everything \
   --disable-programs --disable-doc --disable-network --disable-avfilter \
@@ -73,14 +73,14 @@ mkdir -p -m 700 "$prefix"
 make -j2 && make install
 ```
 
-Then, from the Frostlight **source** directory, use a clean build environment
+Then, from the Omaportal **source** directory, use a clean build environment
 with the normal [build prerequisites](install.md). The subshell selects the
 headers and libraries at build time and embeds the directory for later desktop
 launches. No system library replacement or global `LD_LIBRARY_PATH` is needed.
 
 ```sh
 (
-  prefix="$HOME/.local/opt/frostlight-ffmpeg"
+  prefix="$HOME/.local/opt/omaportal-ffmpeg"
   unset CARGO_ENCODED_RUSTFLAGS LD_LIBRARY_PATH
   export PKG_CONFIG_PATH="$prefix/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
   export RUSTFLAGS="-C link-arg=-Wl,-rpath,$prefix/lib"
@@ -88,12 +88,12 @@ launches. No system library replacement or global `LD_LIBRARY_PATH` is needed.
   pkg-config --variable=prefix libavutil
   ./install-linux
 )
-"$HOME/.local/lib/frostlight/frostlight" --test
+"$HOME/.local/lib/omaportal/omaportal" --test
 ```
 
 Both prefixes printed by `pkg-config` should point to your private build.
 `CARGO_ENCODED_RUSTFLAGS` takes precedence over `RUSTFLAGS`, so the example
 clears it locally. The embedded path is specific to this machine. For
 packages, [`packaging/linux`](install.md#the-linux-package) does this instead. Keep that directory
-available, update FFmpeg for security fixes, and rebuild Frostlight if you
+available, update FFmpeg for security fixes, and rebuild Omaportal if you
 move the prefix or change library majors.

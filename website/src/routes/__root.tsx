@@ -20,7 +20,7 @@ export const Route = createRootRouteWithContext<StartDataContext>()({
     <main class="missing">
       <h1>Page not found</h1>
       <p>That documentation page does not exist.</p>
-      <Link to="/">Back to Frostlight docs</Link>
+      <Link to="/">Back to Omaportal docs</Link>
     </main>
   ),
 });

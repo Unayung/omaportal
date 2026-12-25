@@ -11,7 +11,7 @@ with tempfile.TemporaryDirectory() as directory:
     root = Path(directory)
     doctor = root / "doctor"
     shutil.copy(source / "packaging/doctor", doctor)
-    viewer = root / "frostlight"
+    viewer = root / "omaportal"
     viewer.write_text("""#!/bin/sh
 [ "$#" = 1 ] && [ "$1" = --test ] || exit 2
 echo 'Local decoder check'
@@ -42,7 +42,7 @@ exit "$CODE"
             assert not args.exists()
             return
         argv = args.read_text().splitlines()
-        assert argv[-3:] == ["--", host, "exec ~/Applications/frostlight.app/Contents/MacOS/frostlight --bridge status"]
+        assert argv[-3:] == ["--", host, "exec ~/Applications/Omaportal.app/Contents/MacOS/omaportal --bridge status"]
         assert argv[:3] == ["-S", "none", "-T"]
         for option in ("BatchMode=yes", "StrictHostKeyChecking=yes", "UpdateHostKeys=no",
                        "ClearAllForwardings=yes", "ForwardAgent=no", "ForwardX11=no"):
@@ -68,7 +68,7 @@ exit "$CODE"
     assert set(root.iterdir()) == {ssh, args, doctor, viewer}
 
     # Mirrors failed to use UDP once, then twice in a row. Afterwards they try again.
-    note = root / ".cache/frostlight/no-udp/studio"
+    note = root / ".cache/omaportal/no-udp/studio"
     note.parent.mkdir(parents=True)
     note.write_text("x")
     check("permissions granted.\nNo Wayland", "studio", output="capture=1 input=1 AX=1\n", rc=0)

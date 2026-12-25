@@ -1,0 +1,28 @@
+[Desktop Entry]
+Type=Application
+Name=omaportal
+Comment=Connect to your Mac • Ctrl+Shift+Escape to exit
+Icon=computer
+Exec=omaportal launcher
+Categories=Network;RemoteAccess;
+Actions=Main;Pick;Virtual;Window;VirtualWindow;
+
+[Desktop Action Virtual]
+Name=Open a virtual display
+Exec=omaportal --virtual
+
+[Desktop Action Window]
+Name=Open in a window
+Exec=omaportal --window
+
+[Desktop Action VirtualWindow]
+Name=Open virtual display in a window
+Exec=omaportal --virtual --window
+
+[Desktop Action Pick]
+Name=Mirror a Mac window
+Exec=omaportal pick
+
+[Desktop Action Main]
+Name=Connect to the main display
+Exec=omaportal desktop

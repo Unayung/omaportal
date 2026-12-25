@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Compare the host's source declarations with Bridge.h without linking or running Frostlight."""
+"""Compare the host's source declarations with Bridge.h without linking or running Omaportal."""
 from pathlib import Path
 import re
 import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-HEADER = ROOT / "crates/frostlight-mac/mac/Bridge.h"
+HEADER = ROOT / "crates/omaportal-mac/mac/Bridge.h"
 TYPES = {
     "void": "()", "_Noreturn void": "!", "bool": "bool", "int32_t": "i32",
     "uint64_t": "u64", "uint32_t": "u32", "uint8_t": "u8", "size_t": "usize",
@@ -30,7 +30,7 @@ def contract():
             for param in [] if params == "void" else params.split(","):
                 ty = re.sub(r"\w+$", "", param).strip()
                 # Only Rust knows the pointee behind the query's opaque context.
-                if name == "frostlightQueryReply" and ty == "void *":
+                if name == "omaportalQueryReply" and ty == "void *":
                     args.append("*mut Vec<u8>")
                 else:
                     args.append(TYPES[ty])
@@ -40,8 +40,8 @@ def contract():
 def signatures():
     # Keep the actual Rust signatures intact. rustc checks their types.
     for path in [
-        ROOT / "crates/frostlight-mac/src/host.rs",
-        *sorted((ROOT / "crates/frostlight-mac/src/host").rglob("*.rs")),
+        ROOT / "crates/omaportal-mac/src/host.rs",
+        *sorted((ROOT / "crates/omaportal-mac/src/host").rglob("*.rs")),
     ]:
         source = re.sub(r"//.*", "", path.read_text())
         for block in re.findall(r'unsafe\s+extern\s+"C"\s*\{([^{}]*)\}', source):

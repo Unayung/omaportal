@@ -16,7 +16,7 @@ ID = "0123456789abcdef"
 HOST = "studio"
 BUNDLE = "org.example.Pattern"
 TARGET = Path(os.environ["CARGO_TARGET_DIR"]) if os.environ.get("CARGO_TARGET_DIR") else Path(__file__).resolve().parents[1] / "target"
-BINARY = TARGET / "release/frostlight"
+BINARY = TARGET / "release/omaportal"
 
 
 def until(check, timeout=5, interval=.04):
@@ -52,14 +52,14 @@ class Lab:
         self.root = root = Path(self.temp.name)
         self.host = host
         self.manager = None
-        self.config = root / "config/frostlight"
+        self.config = root / "config/omaportal"
         self.config.mkdir(parents=True)
         self.runtime = root / "r"
         self.runtime.mkdir(mode=0o700)
-        self.sock = self.runtime / "frostlight/manager.sock"
-        self.bin = root / ".local/lib/frostlight"
+        self.sock = self.runtime / "omaportal/manager.sock"
+        self.bin = root / ".local/lib/omaportal"
         self.bin.mkdir(parents=True)
-        self.exe = self.bin / "frostlight"
+        self.exe = self.bin / "omaportal"
         shutil.copy2(binary, self.exe)
         for name in ("ssh", "systemctl"):
             (self.bin / name).symlink_to(Path(__file__).resolve().with_name("manager_fake.py"))
@@ -70,7 +70,7 @@ class Lab:
             XDG_RUNTIME_DIR=str(self.runtime), XDG_CACHE_HOME=str(root / "cache"),
             XDG_STATE_HOME=str(root / "state"), DBUS_SESSION_BUS_ADDRESS=f"unix:path={root}/no-bus",
             SDL_VIDEO_DRIVER="offscreen", SDL_AUDIO_DRIVER="dummy",
-            SDL_RENDER_DRIVER="software", FROSTLIGHT_DECODER="software",
+            SDL_RENDER_DRIVER="software", OMAPORTAL_DECODER="software",
         )
         (root / "title").write_text("Synthetic")
         (root / "frame.h264").write_bytes(frame())

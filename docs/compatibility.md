@@ -1,6 +1,6 @@
 # Linux compatibility
 
-Frostlight targets native Wayland. A working setup needs a matching Mac host, a
+Omaportal targets native Wayland. A working setup needs a matching Mac host, a
 trusted SSH destination, glibc 2.39 or newer and SDL 3.2 or newer with Wayland
 support. [Packages](install.md#linux) bring the rest, and [builds from
 source](install.md#from-source) need FFmpeg’s native `h264` decoder. Its `hevc`
@@ -9,7 +9,7 @@ GPUI palette uses Vulkan. The SDL picker can select an open Mac window without
 the palette.
 
 **Fedora 44.** The package works as it is. For a build from source, the stock
-`libavcodec-free` with OpenH264 alone failed Frostlight’s `--test`. It buffered
+`libavcodec-free` with OpenH264 alone failed Omaportal’s `--test`. It buffered
 the first frame and lost BT.709 metadata. The [private FFmpeg
 build](decoder.md#private-software-decoder-for-a-local-source-install)
 passed without replacing system libraries.
@@ -55,11 +55,11 @@ See [how to reproduce the checks](../CONTRIBUTING.md#linux).
 ## What can vary
 
 - **Launcher.** The default `auto` mode can fall back to SDL. Set
-  `FROSTLIGHT_LAUNCHER=sdl` for the window picker or `gpui` to require
-  the full palette. See [launcher controls](../crates/frostlight-launcher/LINUX.md).
+  `OMAPORTAL_LAUNCHER=sdl` for the window picker or `gpui` to require
+  the full palette. See [launcher controls](../crates/omaportal-launcher/LINUX.md).
 - **Media.** Missing audio leaves video usable. Force software rendering with
   `SDL_RENDER_DRIVER=software` and [software decoding](decoder.md) with
-  `FROSTLIGHT_DECODER=software` to isolate driver issues.
+  `OMAPORTAL_DECODER=software` to isolate driver issues.
 - **Services.** Ordinary streams can use direct SSH without a systemd user
   manager. The [tray](tray.md) needs a session bus and compatible panel.
   Clipboard and file integrations require [additional tools](install.md).
@@ -74,7 +74,7 @@ See [how to reproduce the checks](../CONTRIBUTING.md#linux).
 - **Typing.** Input methods and layouts [depend on the compositor and the
   host](typing.md#limits).
 - **Login.** Unlock the Mac locally or opt in to remote unlock via
-  `frostlight unlock` (clean-room Apple Screen Sharing over SSH).
+  `omaportal unlock` (clean-room Apple Screen Sharing over SSH).
 
 ## Checks that need a real desktop
 

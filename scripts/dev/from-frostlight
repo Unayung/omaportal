@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""Give a checkout of Frostlight the names of Omaportal.
+
+Omaportal began as Frostlight, so its changes can still be merged. Both sides
+then have to use the same names:
+
+    git fetch frostlight
+    git worktree add --detach ../theirs frostlight/main
+    scripts/dev/from-frostlight ../theirs
+    git -C ../theirs commit --all --message "Use the names of Omaportal"
+    git merge "$(git -C ../theirs rev-parse HEAD)"
+"""
+import argparse
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+# In this order. What stands for itself comes before the parts of other words.
+NAMES = (
+    (r"github\.com/bgub/frostlight", "github.com/Unayung/omaportal"),
+    (r"com\.bgub\.beam", "io.github.unayung.omaportal"),
+    (r"/tmp/beam-", "/tmp/omaportal-"),
+    (r"\bbeam-mac-", "omaportal-app-"),
+    (r"X-Beam-Remote", "X-Omaportal-App"),
+    (r'"beam\.', '"omaportal.'),
+    (r"FROST(?=2\b|_TAG\b|\")", "PORTAL"),
+    (r"_frost_", "_portal_"),
+    # macOS shows these two to people.
+    (r"frostlight\.app\b", "Omaportal.app"),
+    (r"frostlight Stage\b", "Omaportal Stage"),
+    (r"\b([Aa]) (?=[*`_]*[Ff]rostlight)", r"\1n "),
+    (r"FROSTLIGHT", "OMAPORTAL"),
+    (r"Frostlight", "Omaportal"),
+    (r"frostlight", "omaportal"),
+)
+
+
+def rename(text):
+    for old, new in NAMES:
+        text = re.sub(old, new, text)
+    return text
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("checkout", type=Path)
+    checkout = parser.parse_args().checkout.resolve()
+
+    def git(*args):
+        return subprocess.run(["git", "-C", checkout, *args], check=True, capture_output=True, text=True).stdout
+
+    if git("status", "--porcelain", "--untracked-files=no"):
+        sys.exit(f"Commit or remove the changes in {checkout} first.")
+    mine = Path(__file__).name
+    names = [name for name in git("ls-files", "-z").split("\0") if name and Path(name).name != mine]
+    for name in names:
+        path = checkout / name
+        content = path.read_bytes()
+        try:
+            text = content.decode()
+        except UnicodeDecodeError:
+            continue
+        new = rename(text)
+        if name == "scripts/alpha-source.files":
+            new = "".join(sorted(new.splitlines(keepends=True)))
+        if new != text:
+            path.write_bytes(new.encode())
+        if rename(name) != name:
+            (checkout / rename(name)).parent.mkdir(parents=True, exist_ok=True)
+            git("mv", name, rename(name))
+    for folder in sorted({parent for name in names for parent in Path(name).parents}, reverse=True):
+        if (checkout / folder).is_dir() and not any((checkout / folder).iterdir()):
+            (checkout / folder).rmdir()
+
+
+if __name__ == "__main__":
+    main()

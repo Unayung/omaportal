@@ -1,4 +1,4 @@
-# Contributing to Frostlight
+# Contributing to Omaportal
 
 For bugs, give the revision, OS versions, compositor, build method, steps
 and expected behavior. Remove hosts, window titles, clipboard contents and
@@ -38,15 +38,15 @@ headless backend and kiosk shell. Omit the Weston flag for offscreen only.
 unset CARGO_TARGET_DIR
 export TMPDIR=/tmp CARGO_BUILD_JOBS=2
 export SDL_VIDEO_DRIVER=offscreen SDL_AUDIO_DRIVER=dummy
-export SDL_RENDER_DRIVER=software FROSTLIGHT_DECODER=software
-cargo test --locked -p frostlight-proto -p frostlight-session -p frostlight-linux
-cargo clippy --locked --all-targets -p frostlight-proto -p frostlight-session -p frostlight-linux -- -D warnings
-cargo build --release --locked -p frostlight-linux
-FROSTLIGHT_TEST_WESTON=1 python3 -B tests/manager.py
+export SDL_RENDER_DRIVER=software OMAPORTAL_DECODER=software
+cargo test --locked -p omaportal-proto -p omaportal-session -p omaportal-linux
+cargo clippy --locked --all-targets -p omaportal-proto -p omaportal-session -p omaportal-linux -- -D warnings
+cargo build --release --locked -p omaportal-linux
+OMAPORTAL_TEST_WESTON=1 python3 -B tests/manager.py
 ```
 
 On a non-root Linux account with Sway and Xwayland installed, also set
-`FROSTLIGHT_TEST_SWAY=1` and `FROSTLIGHT_TEST_XWAYLAND=1` for the manager
+`OMAPORTAL_TEST_SWAY=1` and `OMAPORTAL_TEST_XWAYLAND=1` for the manager
 suite. These add a headless Sway reconnect and verify SDL driver selection
 with both a Wayland and an X display available.
 

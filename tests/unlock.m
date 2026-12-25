@@ -1,4 +1,4 @@
-#import "../crates/frostlight-mac/mac/UnlockSession.h"
+#import "../crates/omaportal-mac/mac/UnlockSession.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -99,7 +99,7 @@ static void testLockValue(void) {
 }
 
 static void testMirrorReady(void) {
-    FrostlightDisplaySnapshot ready = {
+    OmaportalDisplaySnapshot ready = {
         .displayID = 2,
         .isMain = YES,
         .isActive = YES,
@@ -112,23 +112,23 @@ static void testMirrorReady(void) {
     assert(mirrorReady(&ready, 0, 2) == 'D');
     assert(mirrorReady(&ready, 1, 3) == 'D');
     assert(mirrorReady(&ready, 1, 0) == 'D');
-    FrostlightDisplaySnapshot two[2] = {ready, ready};
+    OmaportalDisplaySnapshot two[2] = {ready, ready};
     assert(mirrorReady(two, 2, 2) == 'D');
 
-    FrostlightDisplaySnapshot notMain = ready;
+    OmaportalDisplaySnapshot notMain = ready;
     notMain.isMain = NO;
     assert(mirrorReady(&notMain, 1, 2) == 'D');
 
     // Inactive, asleep, or mirrored -> 'I'.
-    FrostlightDisplaySnapshot inactive = ready;
+    OmaportalDisplaySnapshot inactive = ready;
     inactive.isActive = NO;
     assert(mirrorReady(&inactive, 1, 2) == 'I');
 
-    FrostlightDisplaySnapshot asleep = ready;
+    OmaportalDisplaySnapshot asleep = ready;
     asleep.isAsleep = YES;
     assert(mirrorReady(&asleep, 1, 2) == 'I');
 
-    FrostlightDisplaySnapshot mirrored = ready;
+    OmaportalDisplaySnapshot mirrored = ready;
     mirrored.mirrorOf = 1;
     assert(mirrorReady(&mirrored, 1, 2) == 'I');
 }
@@ -143,61 +143,61 @@ static void testSameLock(void) {
 
 static void testShiftProbeStateMachine(void) {
     // Initial modifier checks.
-    assert(frostlightShiftProbeInitialClean(0));
-    assert(!frostlightShiftProbeInitialClean(kCGEventFlagMaskShift));
-    assert(!frostlightShiftProbeInitialClean(kCGEventFlagMaskControl));
-    assert(!frostlightShiftProbeInitialClean(kCGEventFlagMaskAlternate));
-    assert(!frostlightShiftProbeInitialClean(kCGEventFlagMaskCommand));
-    assert(!frostlightShiftProbeInitialClean(kCGEventFlagMaskAlphaShift));
+    assert(omaportalShiftProbeInitialClean(0));
+    assert(!omaportalShiftProbeInitialClean(kCGEventFlagMaskShift));
+    assert(!omaportalShiftProbeInitialClean(kCGEventFlagMaskControl));
+    assert(!omaportalShiftProbeInitialClean(kCGEventFlagMaskAlternate));
+    assert(!omaportalShiftProbeInitialClean(kCGEventFlagMaskCommand));
+    assert(!omaportalShiftProbeInitialClean(kCGEventFlagMaskAlphaShift));
 
     // Clean 2-edge Shift pulse + 40 ms quiet window -> 'Y'.
-    FrostlightShiftProbeState st;
-    frostlightShiftProbeInit(&st);
-    assert(!frostlightShiftProbeStep(&st, 0, 0));
-    assert(!frostlightShiftProbeStep(&st, kCGEventFlagMaskShift, 10));
+    OmaportalShiftProbeState st;
+    omaportalShiftProbeInit(&st);
+    assert(!omaportalShiftProbeStep(&st, 0, 0));
+    assert(!omaportalShiftProbeStep(&st, kCGEventFlagMaskShift, 10));
     assert(st.edges == 1 && st.shiftDown);
-    assert(!frostlightShiftProbeStep(&st, kCGEventFlagMaskShift, 90));
-    assert(!frostlightShiftProbeStep(&st, 0, 100));
+    assert(!omaportalShiftProbeStep(&st, kCGEventFlagMaskShift, 90));
+    assert(!omaportalShiftProbeStep(&st, 0, 100));
     assert(st.edges == 2 && !st.shiftDown && st.quietStarted);
-    assert(!frostlightShiftProbeStep(&st, 0, 135));
-    assert(frostlightShiftProbeStep(&st, 0, 140));
-    assert(frostlightShiftProbeResult(&st) == 'Y');
+    assert(!omaportalShiftProbeStep(&st, 0, 135));
+    assert(omaportalShiftProbeStep(&st, 0, 140));
+    assert(omaportalShiftProbeResult(&st) == 'Y');
 
     // No Shift edges -> 'N'.
-    frostlightShiftProbeInit(&st);
+    omaportalShiftProbeInit(&st);
     for (uint64_t t = 0; t <= 400; t += 5) {
-        assert(!frostlightShiftProbeStep(&st, 0, t));
+        assert(!omaportalShiftProbeStep(&st, 0, t));
     }
-    assert(frostlightShiftProbeResult(&st) == 'N');
+    assert(omaportalShiftProbeResult(&st) == 'N');
 
     // Stuck Shift (only 1 edge) -> 'X'.
-    frostlightShiftProbeInit(&st);
-    assert(!frostlightShiftProbeStep(&st, kCGEventFlagMaskShift, 10));
-    assert(frostlightShiftProbeResult(&st) == 'X');
+    omaportalShiftProbeInit(&st);
+    assert(!omaportalShiftProbeStep(&st, kCGEventFlagMaskShift, 10));
+    assert(omaportalShiftProbeResult(&st) == 'X');
 
     // Extra Shift edge during quiet window (> 2 edges) -> 'X'.
-    frostlightShiftProbeInit(&st);
-    assert(!frostlightShiftProbeStep(&st, kCGEventFlagMaskShift, 10));
-    assert(!frostlightShiftProbeStep(&st, 0, 100));
-    assert(!frostlightShiftProbeStep(&st, kCGEventFlagMaskShift, 115));
-    assert(!frostlightShiftProbeStep(&st, 0, 125));
-    assert(frostlightShiftProbeStep(&st, 0, 140));
+    omaportalShiftProbeInit(&st);
+    assert(!omaportalShiftProbeStep(&st, kCGEventFlagMaskShift, 10));
+    assert(!omaportalShiftProbeStep(&st, 0, 100));
+    assert(!omaportalShiftProbeStep(&st, kCGEventFlagMaskShift, 115));
+    assert(!omaportalShiftProbeStep(&st, 0, 125));
+    assert(omaportalShiftProbeStep(&st, 0, 140));
     assert(st.edges == 4);
-    assert(frostlightShiftProbeResult(&st) == 'X');
+    assert(omaportalShiftProbeResult(&st) == 'X');
 
     // Interference from Command during pulse -> 'X'.
-    frostlightShiftProbeInit(&st);
-    assert(!frostlightShiftProbeStep(&st, kCGEventFlagMaskShift, 10));
-    assert(!frostlightShiftProbeStep(&st, kCGEventFlagMaskShift | kCGEventFlagMaskCommand, 50));
-    assert(!frostlightShiftProbeStep(&st, 0, 100));
-    assert(frostlightShiftProbeStep(&st, 0, 140));
+    omaportalShiftProbeInit(&st);
+    assert(!omaportalShiftProbeStep(&st, kCGEventFlagMaskShift, 10));
+    assert(!omaportalShiftProbeStep(&st, kCGEventFlagMaskShift | kCGEventFlagMaskCommand, 50));
+    assert(!omaportalShiftProbeStep(&st, 0, 100));
+    assert(omaportalShiftProbeStep(&st, 0, 140));
     assert(st.interference);
-    assert(frostlightShiftProbeResult(&st) == 'X');
+    assert(omaportalShiftProbeResult(&st) == 'X');
 
     // Interference without Shift -> 'X'.
-    frostlightShiftProbeInit(&st);
-    assert(!frostlightShiftProbeStep(&st, kCGEventFlagMaskControl, 20));
-    assert(frostlightShiftProbeResult(&st) == 'X');
+    omaportalShiftProbeInit(&st);
+    assert(!omaportalShiftProbeStep(&st, kCGEventFlagMaskControl, 20));
+    assert(omaportalShiftProbeResult(&st) == 'X');
 }
 
 int main(void) {

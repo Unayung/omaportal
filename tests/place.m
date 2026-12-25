@@ -1,7 +1,7 @@
 // The windows of an app that isn't there, on displays that aren't there: where
 // one goes at the end of a session, and what happens while the app is busy.
-#import "../crates/frostlight-mac/mac/Host.h"
-#import "../crates/frostlight-mac/mac/WindowGeometry.h"
+#import "../crates/omaportal-mac/mac/Host.h"
+#import "../crates/omaportal-mac/mac/WindowGeometry.h"
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #include <assert.h>
 
@@ -253,7 +253,7 @@ static AXError allowTime(AXUIElementRef element, float seconds) {
 #define AXUIElementSetAttributeValue setValue
 #define AXUIElementSetMessagingTimeout allowTime
 #define dispatch_async hand
-#include "../crates/frostlight-mac/mac/Windows.m"
+#include "../crates/omaportal-mac/mac/Windows.m"
 #undef dispatch_async
 
 AXError windowNumber(AXUIElementRef element, CGWindowID *wid) {
@@ -263,15 +263,15 @@ AXError windowNumber(AXUIElementRef element, CGWindowID *wid) {
 }
 
 // The rest of the host has no part in this.
-_Noreturn void frostlightExit(int32_t code) { exit(code); }
+_Noreturn void omaportalExit(int32_t code) { exit(code); }
 
 _Noreturn void fail(NSString *message __unused) { abort(); }
 
-void frostlightGeometryChanged(void) {}
+void omaportalGeometryChanged(void) {}
 
-void frostlightReconnect(void) {}
+void omaportalReconnect(void) {}
 
-void frostlightRecord(uint32_t kind, const uint8_t *data, size_t len __unused) {
+void omaportalRecord(uint32_t kind, const uint8_t *data, size_t len __unused) {
     if (kind == RECORD_BLOCKED)
         blocked = *data;
 }

@@ -1,15 +1,15 @@
-# Frostlight stream transport
+# Omaportal stream transport
 
-Frostlight keeps OpenSSH, one capture worker per mirror, H.264 or HEVC in Annex B form and Opus stereo at 48 kHz. SSH preserves byte order in each direction. Scheduling can improve application queueing, but it cannot bypass bytes already in the SSH or TCP buffers.
+Omaportal keeps OpenSSH, one capture worker per mirror, H.264 or HEVC in Annex B form and Opus stereo at 48 kHz. SSH preserves byte order in each direction. Scheduling can improve application queueing, but it cannot bypass bytes already in the SSH or TCP buffers.
 
 ## Negotiation and recovery
 
-Both endpoints require FROST2. Install the viewer and host together. Launches go directly to the worker. The bridge rejects unversioned streaming requests before creating a worker. Existing Beam shortcut IDs remain valid.
+Both endpoints require PORTAL2. Install the viewer and host together. Launches go directly to the worker. The bridge rejects unversioned streaming requests before creating a worker. Existing Beam shortcut IDs remain valid.
 
 The request prefixes the existing arguments with `wire2 view` or `wire2 control`. View disables remote input and resize on the host. A pinned request still starts with TARGET or CHOOSE. No launch is replayed for feature discovery. The greeting is one line.
 
 ```text
-FROST2 width height inputAllowed pointsWide pointsHigh reserved
+PORTAL2 width height inputAllowed pointsWide pointsHigh reserved
 ```
 
 `inputAllowed` is 0 or 1 and `reserved` is 0. Pre-greeting errors use `FAIL2 code detail`. The host translates existing native error text at the boundary into `locked`, `asleep`, or `failed`. The viewer treats `locked` and `asleep` as transient for an established stream. A reconnect authenticates a new worker, reconfirms its greeting and starts with fresh frame, geometry, transfer and input state.
@@ -57,7 +57,7 @@ Chunks are 16 KiB except for the last. A receiver checks offsets, identity, meta
 
 ## Reverse commands
 
-The reverse side uses newline-delimited commands with a 512-byte line bound. Only X is followed by binary data in FROST2.
+The reverse side uses newline-delimited commands with a 512-byte line bound. Only X is followed by binary data in PORTAL2.
 
 | Line | Meaning |
 |---|---|
@@ -77,7 +77,7 @@ Capture keeps its generation through asynchronous encoding and idle refinement. 
 
 ## Notifications
 
-`wire2 control notifications` needs Accessibility, but no Screen Recording. It has a connection of its own without FROST2 records. The host greets with `NOTIFICATIONS 1` and then writes a line of JSON for each notification that the Mac shows from then on.
+`wire2 control notifications` needs Accessibility, but no Screen Recording. It has a connection of its own without PORTAL2 records. The host greets with `NOTIFICATIONS 1` and then writes a line of JSON for each notification that the Mac shows from then on.
 
 ```json
 {"n":1,"app":"com.apple.mail","name":"Mail","title":"Ann","text":"Lunch at one?"}
@@ -93,4 +93,4 @@ The launcher still reads the two-number .stats file. A sibling .media file conta
 
 Use isolated build directories. On Linux set SDL_VIDEO_DRIVER=offscreen and SDL_AUDIO_DRIVER=dummy. Run the Rust tests on both systems. The delayed_paste_does_not_starve_feedback test uses a socket pair and fake clipboard, gates preparation on a ping, throttles 2 MiB of data and checks that ACKs and pings pass before commit and typing. The decode_both_formats test feeds a synthetic IDR through both readers.
 
-For synthetic audio only, set FROSTLIGHT_PATTERN_AUDIO=1 in the isolated wire2 pattern worker environment. Set it in the benchmark viewer with SDL_AUDIO_DRIVER=dummy to exercise playout. The default pattern remains silent. No real screen or input is needed. These checks do not validate live ScreenCaptureKit resize behavior, audible quality or the effect of packet loss.
+For synthetic audio only, set OMAPORTAL_PATTERN_AUDIO=1 in the isolated wire2 pattern worker environment. Set it in the benchmark viewer with SDL_AUDIO_DRIVER=dummy to exercise playout. The default pattern remains silent. No real screen or input is needed. These checks do not validate live ScreenCaptureKit resize behavior, audible quality or the effect of packet loss.

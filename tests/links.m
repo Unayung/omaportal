@@ -87,7 +87,7 @@ static int questions;
 #define NSUserDefaults Notes
 #define NSWorkspace Workspace
 #define main linksMain
-#include "../crates/frostlight-mac/mac/Links.m"
+#include "../crates/omaportal-mac/mac/Links.m"
 #undef main
 
 // Begins with these two apps and returns what is left in the end.
@@ -170,7 +170,7 @@ int main(void) {
              ])
             assert(stays(link));
 
-        char folder[] = "/tmp/frostlight-links.XXXXXX";
+        char folder[] = "/tmp/omaportal-links.XXXXXX";
         assert(mkdtemp(folder));
         NSString *root = @(folder);
         NSURL *link = [NSURL URLWithString:@"https://example.com/?q=%E4%B8%AD#here"];

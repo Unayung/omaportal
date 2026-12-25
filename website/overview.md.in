@@ -1,17 +1,17 @@
-# Frostlight
+# Omaportal
 
 Open a Mac app from your Linux desktop. Its window runs on the Mac and appears alongside your Wayland windows with its own icon, audio, clipboard, and input—or stream the whole desktop over SSH-bootstrapped QUIC.
 
 ## Prompt for your coding agent
 
-Read https://frostlight.bgub.dev/llms.txt and https://frostlight.bgub.dev/guides/install.md, and install Frostlight on my Linux machine and my Mac. Pause and ask me whenever I need to approve macOS Screen Recording, Accessibility, Remote Login, or Screen Sharing, or verify the SSH host key fingerprint. Finish by running frostlight doctor and helping me optionally configure remote unlock.
+Read https://omaportal.bgub.dev/llms.txt and https://omaportal.bgub.dev/guides/install.md, and install Omaportal on my Linux machine and my Mac. Pause and ask me whenever I need to approve macOS Screen Recording, Accessibility, Remote Login, or Screen Sharing, or verify the SSH host key fingerprint. Finish by running omaportal doctor and helping me optionally configure remote unlock.
 
-## What makes Frostlight different
+## What makes Omaportal different
 
-- **Native per-window Wayland mirrors.** Launch Mac apps directly from the GPUI palette (`frostlight launcher`) or pin them into your Linux app menu with `Ctrl+P`. Each window gets its own Wayland surface, icon, and process-scoped Opus audio.
+- **Native per-window Wayland mirrors.** Launch Mac apps directly from the GPUI palette (`omaportal launcher`) or pin them into your Linux app menu with `Ctrl+P`. Each window gets its own Wayland surface, icon, and process-scoped Opus audio.
 - **SSH-bootstrapped QUIC streaming.** OpenSSH handles authentication and trust; once bootstrapped, HEVC or H.264 video, 48 kHz Opus audio, and input flow over QUIC (with automatic fallback to SSH if UDP is unavailable).
-- **Unconstrained HiDPI resizing via `frostlight Stage`.** Individual app mirrors automatically stage windows on a secondary `3840×2560` (2× HiDPI) virtual display so Mac windows resize freely to match your Linux tiles even on a headless or 1080p Mac.
-- **Clean-room remote unlock and TCC clicks.** Enable Apple Screen Sharing and `frostlight unlock` wakes, sizes a HiDPI virtual display to your Linux monitor, unlocks the Mac over SRP-6a + encrypted RFB, and routes Desktop clicks through that channel so you can even approve macOS TCC and Gatekeeper dialogs from Linux.
+- **Unconstrained HiDPI resizing via `Omaportal Stage`.** Individual app mirrors automatically stage windows on a secondary `3840×2560` (2× HiDPI) virtual display so Mac windows resize freely to match your Linux tiles even on a headless or 1080p Mac.
+- **Clean-room remote unlock and TCC clicks.** Enable Apple Screen Sharing and `omaportal unlock` wakes, sizes a HiDPI virtual display to your Linux monitor, unlocks the Mac over SRP-6a + encrypted RFB, and routes Desktop clicks through that channel so you can even approve macOS TCC and Gatekeeper dialogs from Linux.
 
 ## Quick start
 
@@ -23,9 +23,9 @@ Read https://frostlight.bgub.dev/llms.txt and https://frostlight.bgub.dev/guides
 
 | Action | Command |
 | --- | --- |
-| Open the GPUI app & window palette | `frostlight launcher` |
-| Stream the full Mac desktop | `frostlight desktop` |
-| Pick a single open Mac window | `frostlight pick` |
-| Verify SSH, codecs, and Mac permissions | `frostlight doctor studio` |
-| Unlock a locked Mac on demand | `frostlight unlock --machine studio ensure` |
-| Lock the Mac and tear down its virtual display | `frostlight unlock --machine studio stop` |
+| Open the GPUI app & window palette | `omaportal launcher` |
+| Stream the full Mac desktop | `omaportal desktop` |
+| Pick a single open Mac window | `omaportal pick` |
+| Verify SSH, codecs, and Mac permissions | `omaportal doctor studio` |
+| Unlock a locked Mac on demand | `omaportal unlock --machine studio ensure` |
+| Lock the Mac and tear down its virtual display | `omaportal unlock --machine studio stop` |

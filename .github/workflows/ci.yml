@@ -91,19 +91,19 @@ jobs:
           SDL_VIDEO_DRIVER: offscreen
           SDL_AUDIO_DRIVER: dummy
           SDL_RENDER_DRIVER: software
-          FROSTLIGHT_DECODER: software
-          FROSTLIGHT_TEST_WESTON: "1"
+          OMAPORTAL_DECODER: software
+          OMAPORTAL_TEST_WESTON: "1"
           # Only the native Ubuntu runner is unprivileged. Sway refuses root.
-          FROSTLIGHT_TEST_SWAY: ${{ matrix.installer && '1' || '0' }}
-          FROSTLIGHT_TEST_XWAYLAND: ${{ matrix.installer && '1' || '0' }}
+          OMAPORTAL_TEST_SWAY: ${{ matrix.installer && '1' || '0' }}
+          OMAPORTAL_TEST_XWAYLAND: ${{ matrix.installer && '1' || '0' }}
         run: |
           cd "$RUNNER_TEMP/source"
           pkg-config --modversion sdl3 libavcodec libavutil
           weston --version
           tests/check-bridge
-          cargo test --locked -p frostlight-proto -p frostlight-session -p frostlight-linux -p frostlight-unlock
-          cargo clippy --locked --all-targets -p frostlight-proto -p frostlight-session -p frostlight-linux -p frostlight-unlock -- -D warnings
-          cargo build --release --locked -p frostlight-linux -p frostlight-unlock
+          cargo test --locked -p omaportal-proto -p omaportal-session -p omaportal-linux -p omaportal-unlock
+          cargo clippy --locked --all-targets -p omaportal-proto -p omaportal-session -p omaportal-linux -p omaportal-unlock -- -D warnings
+          cargo build --release --locked -p omaportal-linux -p omaportal-unlock
           # Includes the --test first-frame probe with no display or user session.
           python3 tests/manager.py
 
@@ -112,7 +112,7 @@ jobs:
         env:
           TMPDIR: /tmp
           SDL_RENDER_DRIVER: software
-          FROSTLIGHT_DECODER: software
+          OMAPORTAL_DECODER: software
         run: |
           cd "$RUNNER_TEMP/source"
           PATH="/usr/bin:$PATH" tests/tray

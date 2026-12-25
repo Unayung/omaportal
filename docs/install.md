@@ -1,6 +1,6 @@
-# Install Frostlight
+# Install Omaportal
 
-Start on Linux. From there, `frostlight setup` connects a Mac and installs the
+Start on Linux. From there, `omaportal setup` connects a Mac and installs the
 matching app on it. Neither side has to compile anything.
 
 ## Linux
@@ -11,18 +11,18 @@ Fedora 44, Arch Linux or something newer.
 ### For your own account
 
 ```sh
-curl -fsSL https://github.com/bgub/frostlight/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/Unayung/omaportal/releases/latest/download/install.sh | sh
 ```
 
 This downloads the package of the latest release, compares its checksum and
 installs it for you only, without root. If libraries are missing, it names the
 command that gets them, and does nothing else. Without the script, download the
-`frostlight-VERSION-linux-ARCH.tar.gz` for your computer from the same place and
+`omaportal-VERSION-linux-ARCH.tar.gz` for your computer from the same place and
 compare it with `SHA256SUMS` there. Then extract it and run `./install-linux`
 in it.
 
 Commands go in `~/.local/bin` and everything they need in
-`~/.local/lib/frostlight`. Keep the first one on your PATH. Menu entries and the
+`~/.local/lib/omaportal`. Keep the first one on your PATH. Menu entries and the
 systemd user unit go under `$XDG_DATA_HOME/applications` and
 `$XDG_DATA_HOME/systemd/user`. Empty or relative XDG data and config paths fall
 back to `~/.local/share` and `~/.config`. Installing never starts or enables a
@@ -33,8 +33,8 @@ service.
 Each release has a recipe for the same files under `/usr`:
 
 ```sh
-mkdir frostlight-bin && cd frostlight-bin
-curl -fsSLO https://github.com/bgub/frostlight/releases/latest/download/PKGBUILD
+mkdir omaportal-bin && cd omaportal-bin
+curl -fsSLO https://github.com/Unayung/omaportal/releases/latest/download/PKGBUILD
 makepkg --syncdeps --install
 ```
 
@@ -79,7 +79,7 @@ sudo dnf install gcc gcc-c++ make cmake pkgconf-pkg-config python3 openssh-clien
     libxkbcommon-x11-devel vulkan-devel
 ```
 
-Its FFmpeg may lack the [decoders](decoder.md) that Frostlight needs.
+Its FFmpeg may lack the [decoders](decoder.md) that Omaportal needs.
 
 **Arch Linux**
 
@@ -91,7 +91,7 @@ sudo pacman -S --needed base-devel cmake python openssh openssl desktop-file-uti
 Then
 
 ```sh
-git clone https://github.com/bgub/frostlight && cd frostlight
+git clone https://github.com/Unayung/omaportal && cd omaportal
 ./install-linux
 ```
 
@@ -106,7 +106,7 @@ This grants shell access to that account. Use a trusted LAN or private VPN.
 Keep SSH off the public internet. Then run on Linux
 
 ```sh
-frostlight setup sam@studio.local
+omaportal setup sam@studio.local
 ```
 
 Use the account and name of your Mac, or an SSH alias. A custom port or key
@@ -121,51 +121,51 @@ done already, so you can stop it at any time and run it again.
    passphrase needs an SSH agent that keeps it unlocked.
 4. It sends the app to the Mac. A package has one for Apple silicon, which the
    Mac only needs to [sign](#who-signs-the-app). For an Intel Mac, or if you
-   built Frostlight yourself, the Mac gets the source instead and builds the app
-   in `~/Library/Caches/frostlight`. Only that needs Xcode Command Line Tools
+   built Omaportal yourself, the Mac gets the source instead and builds the app
+   in `~/Library/Caches/omaportal`. Only that needs Xcode Command Line Tools
    (`xcode-select --install`), Rust and Opus. If the last two are missing, it
    offers to install them with Homebrew. If one of your other Macs with the
    same processor has everything, that one builds the app.
-5. It replaces `~/Applications/frostlight.app`, or leaves the old one untouched
+5. It replaces `~/Applications/Omaportal.app`, or leaves the old one untouched
    if the new one doesn't work.
 6. It opens setup on the Mac and waits until you have allowed **Screen & System
    Audio Recording** and **Accessibility** there. Leave out the second one if
    you only want to watch, and stop the command with Ctrl+C.
 7. It saves the Mac for the launcher.
 
-If the Mac's firewall is on, macOS asks whether frostlight may accept incoming
+If the Mac's firewall is on, macOS asks whether omaportal may accept incoming
 connections as soon as a mirror opens. Allow that. Mirrors use SSH alone where
 UDP doesn't get through, which works but is less smooth. After two attempts in
-a row, Frostlight tries UDP once an hour at most. `frostlight doctor studio`
+a row, Omaportal tries UDP once an hour at most. `omaportal doctor studio`
 tells you if it gave up, and has it try again at once.
 
-A log is in `~/.cache/frostlight/setup.log`. Both computers share the Mac's
+A log is in `~/.cache/omaportal/setup.log`. Both computers share the Mac's
 screen, input focus and clipboard. For first use, take a test document without
 sensitive content and leave the Mac unlocked.
 
 ### Update
 
 ```sh
-frostlight update
+omaportal update
 ```
 
 This gets the latest release and installs it on this computer, then on every
-saved Mac. `frostlight update --machine studio` takes only that Mac along. A Mac
-with a newer version keeps it. Open mirrors reconnect by themselves. If a package manager installed Frostlight here,
-update it with that one first. `frostlight update` then takes care of the Macs.
+saved Mac. `omaportal update --machine studio` takes only that Mac along. A Mac
+with a newer version keeps it. Open mirrors reconnect by themselves. If a package manager installed Omaportal here,
+update it with that one first. `omaportal update` then takes care of the Macs.
 
 If you built it in a Git checkout, the newest source comes from there instead.
 That needs an upstream branch, and no changes of your own that are in the way.
 
 A mirror notifies you when the Mac's version is older or newer, once per
 version. The launcher shows **Update…** until both match. Until then,
-Frostlight uses what both versions know.
+Omaportal uses what both versions know.
 
 ### Who signs the app
 
 macOS ties permissions to the app's signature. An installed app keeps its
 signer: your Apple Development identity if it had one, else a key made for this
-purpose on the Mac. It is in `~/Library/Application Support/Frostlight`, can
+purpose on the Mac. It is in `~/Library/Application Support/Omaportal`, can
 sign code only, and no other Mac trusts it. With either one, permissions
 survive updates. The first update of an app that was signed ad hoc has to ask
 for them once more. If an identity needs the login keychain, macOS refuses to
@@ -186,12 +186,12 @@ the tray use the same words.
 | Can’t find studio | Check the name. A `.local` name needs multicast DNS and the same network |
 | studio doesn’t answer | Wake the Mac, check the network or VPN |
 | studio refuses connections | Turn on **Remote Login** on the Mac |
-| studio doesn’t accept this computer’s key | **Set up…** runs `frostlight setup studio` |
+| studio doesn’t accept this computer’s key | **Set up…** runs `omaportal setup studio` |
 | studio hasn’t been confirmed yet | **Set up…** has you compare the fingerprint |
 | studio has a different key than before | Expected after reinstalling macOS. Verify the new fingerprint on the Mac first |
-| Frostlight isn’t installed on studio | **Install…** does that |
-| Frostlight on studio doesn’t match this version | **Update…** runs `frostlight update` |
-| Frostlight can’t see the screen of studio | Allow **Screen & System Audio Recording** on the Mac. **Set up…** opens the right window there |
+| Omaportal isn’t installed on studio | **Install…** does that |
+| Omaportal on studio doesn’t match this version | **Update…** runs `omaportal update` |
+| Omaportal can’t see the screen of studio | Allow **Screen & System Audio Recording** on the Mac. **Set up…** opens the right window there |
 | studio is locked | Unlock it there, or [from here](#remote-unlock-optional) |
 | The display of studio is asleep | Wake the Mac |
 | This window is gone | **Open again** opens the app's window anew |
@@ -203,7 +203,7 @@ the Mac while a message is up. The buttons open a terminal with
 
 ## Remote unlock (optional)
 
-Frostlight includes a clean-room remote unlock helper (`frostlight unlock`)
+Omaportal includes a clean-room remote unlock helper (`omaportal unlock`)
 that authenticates to macOS's built-in **Screen Sharing** service over an SSH
 tunnel (`-W 127.0.0.1:5900`), creates a HiDPI virtual display sized to your
 Linux monitor, unlocks your Mac login session, and keeps the encrypted Screen
@@ -211,12 +211,12 @@ Sharing control channel open while unlocked.
 
 Because macOS accepts pointer events from Apple Screen Sharing on system
 security prompts, Desktop mode automatically forwards clicks and drags through
-that channel (`$XDG_RUNTIME_DIR/frostlight/unlock-<machine-id>.sock`) whenever
-`frostlight unlock` is running—allowing you to approve or dismiss macOS TCC and
+that channel (`$XDG_RUNTIME_DIR/omaportal/unlock-<machine-id>.sock`) whenever
+`omaportal unlock` is running—allowing you to approve or dismiss macOS TCC and
 Gatekeeper dialogs remotely.
 
-All it takes is **Screen Sharing** on the Mac. `frostlight setup` asks about it
-at the end and opens the right settings there. To do it later, run `frostlight
+All it takes is **Screen Sharing** on the Mac. `omaportal setup` asks about it
+at the end and opens the right settings there. To do it later, run `omaportal
 setup` again or open **System Settings → General → Sharing**. Allow it for your
 account only.
 
@@ -229,22 +229,22 @@ The prompt needs `systemd --user` and GTK 3 for Python: `python3-gi` and
 `gir1.2-gtk-3.0` on Debian and Ubuntu, `python3-gobject` and `gtk3` on Fedora,
 `python-gobject` and `gtk3` on Arch.
 
-- `frostlight unlock status` tells whether the Mac is locked.
-- `frostlight unlock stop` locks it and removes the virtual display.
-- `FROSTLIGHT_UNLOCK_SIZE=WxH` overrides the size of that display, and
-  `FROSTLIGHT_UNLOCK_INPUT=0` stops clicks from going through Screen Sharing.
+- `omaportal unlock status` tells whether the Mac is locked.
+- `omaportal unlock stop` locks it and removes the virtual display.
+- `OMAPORTAL_UNLOCK_SIZE=WxH` overrides the size of that display, and
+  `OMAPORTAL_UNLOCK_INPUT=0` stops clicks from going through Screen Sharing.
 - `unlock_command` in the machine's `settings` in
-  `~/.config/frostlight/machines.json` replaces the prompt with a command of
-  your own, such as `["unlock-studio", "--wait"]`. Frostlight connects again
+  `~/.config/omaportal/machines.json` replaces the prompt with a command of
+  your own, such as `["unlock-studio", "--wait"]`. Omaportal connects again
   when it ends with success. An empty list, `[]`, turns unlocking off.
 
 ## Links in your Linux browser (optional)
 
 A link that you click in a mirrored app would open in a browser on the Mac, out
-of sight. `frostlight setup` asks whether to open it in the browser of this
+of sight. `omaportal setup` asks whether to open it in the browser of this
 computer instead.
 
-For that, **Frostlight Links**, a small app inside frostlight.app, becomes the
+For that, **Omaportal Links**, a small app inside Omaportal.app, becomes the
 Mac's default browser. macOS asks about that on its own screen, once. A link
 comes to Linux if the app it was opened in is mirrored and you just used it
 from there. All others go on to the browser that was the default before, such
@@ -267,11 +267,11 @@ very message opens in it. macOS hides most of them after a few seconds.
 Only apps that you opened or pinned here count. **Settings → Mac notifications**
 in the launcher changes that to all apps, or turns them off for this Mac.
 
-Frostlight connects to a Mac when you first use it. For notifications from the
-start, choose **Start at login** in the [tray](tray.md) or run `frostlight
+Omaportal connects to a Mac when you first use it. For notifications from the
+start, choose **Start at login** in the [tray](tray.md) or run `omaportal
 manager autostart on`. That connects your default Mac whenever you log in.
 
-macOS has no official way to read notifications. Frostlight gets them off the
+macOS has no official way to read notifications. Omaportal gets them off the
 screen with its Accessibility permission, so an update of macOS can break this.
 Also, what the Mac doesn't show can't come here:
 
@@ -288,32 +288,32 @@ first one arrives. On Linux, they need the same Python packages as the
 
 ## Upgrade, roll back or uninstall
 
-`frostlight update` upgrades [both ends](#update). To roll back, install an
-older package or source the same way as the first time. `frostlight update
+`omaportal update` upgrades [both ends](#update). To roll back, install an
+older package or source the same way as the first time. `omaportal update
 --macs` then takes the Macs back, too. Settings stay as they are. Back up the
-Frostlight config and data directories first if they matter to you.
+Omaportal config and data directories first if they matter to you.
 
 Version 0.2 knows neither that command nor all files of a newer version. To go
 back to it, uninstall the newer one, install 0.2 and [build its
 app](#build-the-mac-app) on the Mac.
 
-- On Linux run `~/.local/lib/frostlight/install-linux --uninstall` with the
-  same HOME and XDG paths, or `sudo pacman -R frostlight-bin` for the Arch
+- On Linux run `~/.local/lib/omaportal/install-linux --uninstall` with the
+  same HOME and XDG paths, or `sudo pacman -R omaportal-bin` for the Arch
   package. For version 0.2, run `./install-linux --uninstall` from its source or
   from a newer package. The installer checks its
-  `~/.local/lib/frostlight/.install.json` receipt. It skips changed files,
+  `~/.local/lib/omaportal/.install.json` receipt. It skips changed files,
   leaves settings, icons, pins, SSH keys and aliases in SSH config intact, and
   never recursively removes user directories. Unpin apps before removal if
   desired. If an upgrade names files that it won't replace, inspect them and
   move them to a safe place, then retry.
 - On the Mac close setup, disconnect clients and let any idle host exit.
-  Move only the installed `~/Applications/frostlight.app` to Trash. Review
+  Move only the installed `~/Applications/Omaportal.app` to Trash. Review
   privacy grants and Remote Login manually. Keep any access still needed for
   other work.
 
 ## Do it by hand
 
-Everything `frostlight setup` does also works step by step. Use matching,
+Everything `omaportal setup` does also works step by step. Use matching,
 trusted source on both computers.
 
 ### Build the Mac app
@@ -324,16 +324,16 @@ Rust and Cargo 1.99+, Python 3 and Opus. From the source root on the Mac, run
 ```sh
 brew install opus
 ./build.sh
-open -n "$HOME/Applications/frostlight.app"
+open -n "$HOME/Applications/Omaportal.app"
 ```
 
 For a custom static Opus build, set `OPUS_PREFIX` to its prefix containing
 `include/opus` and `lib/libopus.a`. The script tests and verifies the bundle,
 [signs it](#who-signs-the-app) and replaces the installed app. Set
-`FROSTLIGHT_SIGN` to a signing identity to use that one, or to `-` for ad hoc
+`OMAPORTAL_SIGN` to a signing identity to use that one, or to `-` for ad hoc
 signing, which loses the permissions at every upgrade.
 
-1. Allow **Screen & System Audio Recording** for Frostlight. For keyboard
+1. Allow **Screen & System Audio Recording** for Omaportal. For keyboard
    and pointer control also allow **Accessibility**. Reopen the app after
    changing permissions.
 2. In **System Settings → General → Sharing**, enable **Remote Login**
@@ -355,7 +355,7 @@ file names are free. Choose a passphrase and keep the private key on Linux.
 
 ```sh
 mkdir -p -m 700 ~/.ssh
-ssh-keygen -t ed25519 -f ~/.ssh/frostlight_ed25519
+ssh-keygen -t ed25519 -f ~/.ssh/omaportal_ed25519
 ```
 
 Add a new alias in `~/.ssh/config`. Replace the example host and account
@@ -366,7 +366,7 @@ LAN or VPN address if needed. A custom `Port` belongs in this block too.
 Host studio
     HostName studio.local
     User sam
-    IdentityFile ~/.ssh/frostlight_ed25519
+    IdentityFile ~/.ssh/omaportal_ed25519
     IdentitiesOnly yes
 ```
 
@@ -376,14 +376,14 @@ mismatch, a changed key, or a different key type. Check the address and the
 Mac before proceeding. Never turn off verification.
 
 ```sh
-ssh-copy-id -o HostKeyAlgorithms=ssh-ed25519 -i ~/.ssh/frostlight_ed25519.pub studio
-ssh-add ~/.ssh/frostlight_ed25519
+ssh-copy-id -o HostKeyAlgorithms=ssh-ed25519 -i ~/.ssh/omaportal_ed25519.pub studio
+ssh-add ~/.ssh/omaportal_ed25519
 ```
 
 Load the key in the agent available to your graphical session. Now run
 
 ```sh
-frostlight doctor studio
+omaportal doctor studio
 ```
 
 The diagnostic accepts an SSH alias, hostname or `user@host`. First it runs
@@ -402,18 +402,18 @@ means invalid arguments. A successful check doesn't test streaming or Vulkan.
 - To isolate an SSH issue, run
   `ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes studio true`.
 
-Run `frostlight launcher` and enter the same destination. In **Apps**, select
+Run `omaportal launcher` and enter the same destination. In **Apps**, select
 **TextEdit** and press Enter. **Ctrl+P** pins or unpins an app in the Linux
 app menu.
 
-The default `FROSTLIGHT_LAUNCHER=auto` can fall back to the SDL picker if
+The default `OMAPORTAL_LAUNCHER=auto` can fall back to the SDL picker if
 the palette fails at startup. Use `gpui` to require the palette. To use SDL
 directly, open TextEdit on the Mac first, then save the destination once
 if necessary and choose the window.
 
 ```sh
-frostlight launcher --add-machine studio
-FROSTLIGHT_LAUNCHER=sdl frostlight --machine studio launcher
+omaportal launcher --add-machine studio
+OMAPORTAL_LAUNCHER=sdl omaportal --machine studio launcher
 ```
 
 **Ctrl+Shift+Esc** disconnects and leaves the Mac app open.
@@ -433,14 +433,14 @@ export MACOSX_DEPLOYMENT_TARGET=15.0
 ./packaging/macos "$PWD/dist"
 ```
 
-This creates `frostlight-VERSION-macos-ARCH.tar.gz` for the Linux package, and
-the same app as `frostlight-VERSION-macos-ARCH-adhoc.zip` with a checksum. The
+This creates `omaportal-VERSION-macos-ARCH.tar.gz` for the Linux package, and
+the same app as `omaportal-VERSION-macos-ARCH-adhoc.zip` with a checksum. The
 builder uses a temporary target and app directory, signs ad hoc, checks for
 non-system dynamic dependencies and verifies the extracted bundle. It never
 installs to Applications, starts the host, selects a personal signing identity
 or submits anything. Without a deployment target, the minimum OS is the
 builder's. For an older one, build all native dependencies including static Opus
-for that target and test on that OS. A Mac that gets the app from `frostlight
+for that target and test on that OS. A Mac that gets the app from `omaportal
 setup` [signs it itself](#who-signs-the-app). Don't pass the ad hoc ZIP on or
 bypass Gatekeeper.
 
@@ -454,7 +454,7 @@ podman run --rm -v "$PWD:/src:ro" -v "$PWD/dist:/dist" \
 ```
 
 This builds and tests the release in a container with Debian 13, for the
-processor of this computer. `frostlight-VERSION-linux-ARCH.tar.gz` then runs on
+processor of this computer. `omaportal-VERSION-linux-ARCH.tar.gz` then runs on
 that system and newer ones. It has the installer, the programs, their scripts
 and templates, this guide and the decoder guide, the apps for Macs that were in
 the output directory if they were built from the same source, and
@@ -462,7 +462,7 @@ the output directory if they were built from the same source, and
 - its own [FFmpeg](decoder.md), only with the two decoders and under the LGPL,
   because distributions have different versions. Its source ends up in the
   output directory and belongs next to the package.
-- the complete source of Frostlight, for Macs that build the app themselves and
+- the complete source of Omaportal, for Macs that build the app themselves and
   for everybody who asks for it.
 - the licenses of everything in it.
 
@@ -479,14 +479,14 @@ runs there. `tests/doctor` and `tests/install-linux` check the installer.
 
 For developers, `./scripts/dev/deploy SSH_DESTINATION` stages the reviewed
 source export on a trusted Linux machine and installs there, caching builds
-under `$XDG_CACHE_HOME/frostlight/deploy` (default `~/.cache/frostlight/deploy`).
+under `$XDG_CACHE_HOME/omaportal/deploy` (default `~/.cache/omaportal/deploy`).
 
 ### A release
 
-`packaging/finish OUTPUT_DIRECTORY https://github.com/OWNER/frostlight/releases`
+`packaging/finish OUTPUT_DIRECTORY https://github.com/OWNER/omaportal/releases`
 adds the checksums, the one-line installer and the recipe for Arch Linux. They
-get packages from the address given there, and so does `frostlight update` if
-`FROSTLIGHT_RELEASES` had the same address while `packaging/linux` ran.
+get packages from the address given there, and so does `omaportal update` if
+`OMAPORTAL_RELEASES` had the same address while `packaging/linux` ran.
 
 [A workflow](../.github/workflows/release.yml) does all of this when a tag such
 as `v0.3.0` gets pushed, for x86-64 and ARM. It takes the address of its own
@@ -506,8 +506,8 @@ hash and `NOTARY_PROFILE` to that profile's name. Keep credentials out of the
 repository and shell history. After `ditto -x -k dist/*.zip check`, run
 
 ```sh
-app=check/frostlight.app
-for bundle in "$app/Contents/Helpers/Frostlight Links.app" "$app"; do
+app=check/Omaportal.app
+for bundle in "$app/Contents/Helpers/Omaportal Links.app" "$app"; do
     codesign --force --sign "${DEVELOPER_ID:?}" --options runtime --timestamp "$bundle"
 done
 codesign --verify --deep --strict --verbose=2 "$app"
@@ -529,8 +529,8 @@ codesign --verify --deep --strict "$app"
 spctl --assess --type execute --verbose=4 "$app"
 release=${app##*/}
 version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
-arch=$(lipo -archs "$app/Contents/MacOS/frostlight")
-zip="frostlight-$version-macos-$arch.zip"
+arch=$(lipo -archs "$app/Contents/MacOS/omaportal")
+zip="omaportal-$version-macos-$arch.zip"
 ditto -c -k --keepParent "$app" "$zip"
 shasum -a 256 "$zip" > "$zip.sha256"
 shasum -a 256 -c "$zip.sha256"

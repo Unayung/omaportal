@@ -76,14 +76,14 @@ jobs:
 
       - name: Build, test and pack
         env:
-          FROSTLIGHT_RELEASES: ${{ github.server_url }}/${{ github.repository }}/releases
+          OMAPORTAL_RELEASES: ${{ github.server_url }}/${{ github.repository }}/releases
         run: packaging/linux "$PWD/packages"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-${{ matrix.machine }}
           path: |
-            packages/frostlight-*-linux-*.tar.gz
+            packages/omaportal-*-linux-*.tar.gz
             packages/ffmpeg-*.tar.xz
           if-no-files-found: error
 

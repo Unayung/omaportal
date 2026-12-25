@@ -9,8 +9,8 @@ prefix=$1
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cd "$work"
-# FROSTLIGHT_FFMPEG_ARCHIVE is a copy that is here already.
-archive=${FROSTLIGHT_FFMPEG_ARCHIVE:-$work/ffmpeg-$version.tar.xz}
+# OMAPORTAL_FFMPEG_ARCHIVE is a copy that is here already.
+archive=${OMAPORTAL_FFMPEG_ARCHIVE:-$work/ffmpeg-$version.tar.xz}
 [[ -f $archive ]] || curl -fsSL -o "$archive" "https://ffmpeg.org/releases/ffmpeg-$version.tar.xz"
 echo "$sha256  $archive" | sha256sum -c --quiet -
 tar -xf "$archive"

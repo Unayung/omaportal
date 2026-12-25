@@ -2,7 +2,7 @@
 
 ## Opus 1.6.1
 
-Frostlight links the Opus codec for audio. The following text is the
+Omaportal links the Opus codec for audio. The following text is the
 unmodified COPYING file from the Opus 1.6.1 release. It applies to Opus.
 Packages have the licenses of all other dependencies in
 THIRD_PARTY_LICENSES.txt.

@@ -1,7 +1,7 @@
 # Resident Mac query bridge
 
-Run `frostlight --bridge resident` over a non-PTY SSH channel. The bridge writes
-`FROSTLIGHT-RESIDENT 1\n` once and flushes it. A client must verify the greeting
+Run `omaportal --bridge resident` over a non-PTY SSH channel. The bridge writes
+`OMAPORTAL-RESIDENT 1\n` once and flushes it. A client must verify the greeting
 and a complete ping reply before considering this connection ready.
 
 Each request is one exact ASCII word followed by LF, at most 512 bytes including
@@ -48,8 +48,8 @@ for an ad hoc test build to leave the installed host untouched.
 
 ```sh
 stage=$(mktemp -d)
-FROSTLIGHT_APP_DIR="$stage" FROSTLIGHT_SIGN=- ./build.sh
-printf 'ping\nping\n' | "$stage/frostlight.app/Contents/MacOS/frostlight" --bridge resident | hexdump -C
+OMAPORTAL_APP_DIR="$stage" OMAPORTAL_SIGN=- ./build.sh
+printf 'ping\nping\n' | "$stage/Omaportal.app/Contents/MacOS/omaportal" --bridge resident | hexdump -C
 ```
 
 The first ping can launch a background query host. Expect the greeting followed

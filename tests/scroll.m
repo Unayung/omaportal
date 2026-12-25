@@ -1,5 +1,5 @@
-#import "../crates/frostlight-mac/mac/Scroll.m"
-#import "../crates/frostlight-mac/mac/Input.m"
+#import "../crates/omaportal-mac/mac/Scroll.m"
+#import "../crates/omaportal-mac/mac/Input.m"
 #include <assert.h>
 #include <stdatomic.h>
 

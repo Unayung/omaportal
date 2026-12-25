@@ -1,8 +1,8 @@
 # Source license and redistribution
 
-## Frostlight source notice
+## Omaportal source notice
 
-The following notice applies to Frostlight's original source throughout
+The following notice applies to Omaportal's original source throughout
 this alpha, including its original native code, Rust packages, scripts,
 tests and documentation. The [LICENSE](../LICENSE) file contains Mozilla's
 [unmodified MPL 2.0](https://www.mozilla.org/en-US/MPL/). Third-party works
@@ -47,8 +47,8 @@ obligations.
 
 `Cargo.toml` patches the old `xattr` dependency of
 [zed-async-tar](https://docs.rs/crate/zed-async-tar/0.5.0-zed).
-The [local package](../crates/frostlight-launcher/xattr-compat/Cargo.toml) occupies version
-0.2.3 and [re-exports](../crates/frostlight-launcher/xattr-compat/src/lib.rs) the registry
+The [local package](../crates/omaportal-launcher/xattr-compat/Cargo.toml) occupies version
+0.2.3 and [re-exports](../crates/omaportal-launcher/xattr-compat/src/lib.rs) the registry
 [xattr 1.7.0](https://docs.rs/crate/xattr/1.7.0/source/Cargo.toml).
 Its one-line adapter contains no upstream implementation. The local version
 number alone does not establish provenance or license. Both upstream xattr
@@ -65,11 +65,11 @@ licenses, including [ring](https://docs.rs/crate/ring/0.17.14) and
 `unicode-ident`. The lockfiles include MPL-2.0 packages `option-ext`,
 `cbindgen` and `dwrote`. Determine which actually ship for each target.
 
-### Remote unlock (`frostlight-unlock`)
+### Remote unlock (`omaportal-unlock`)
 
-The optional remote Mac unlock crate (`crates/frostlight-unlock`), its GTK3
-password prompt (`linux/frostlight-password`), and the Mac console/modifier
-probes (`crates/frostlight-mac/mac/UnlockSession.h`, `Unlock.m`, `tests/unlock.m`)
+The optional remote Mac unlock crate (`crates/omaportal-unlock`), its GTK3
+password prompt (`linux/omaportal-password`), and the Mac console/modifier
+probes (`crates/omaportal-mac/mac/UnlockSession.h`, `Unlock.m`, `tests/unlock.m`)
 are clean-room MPL-2.0 implementations written from a wire-protocol specification
 using pure-Rust cryptographic crates (`aes`, `hmac`, `pbkdf2`, `rsa`, `sha1`,
 `sha2`, `num-bigint`, `subtle`, `zeroize`) with no OpenSSL or AGPL dependencies.

@@ -8,7 +8,7 @@ names each public file. Review additions, keep one path per line in
 set -euo pipefail
 scripts/alpha-source list
 stage=$(mktemp -d)
-name=frostlight-alpha-source
+name=omaportal-alpha-source
 scripts/alpha-source export "$stage/$name"
 python3 scripts/release-preflight --release --tree "$stage/$name"
 ```

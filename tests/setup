@@ -55,10 +55,10 @@ MAC_TOOLS = {
         if [ "$1" = --version ]; then echo 'cargo 1.99.1 (test)'; exit; fi
         echo "$*" >> "$HOME/cargo"
         [ -e "$HOME/broken" ] && { echo 'error: could not compile' >&2; exit 101; }
-        echo '   Compiling frostlight-mac' >&2
+        echo '   Compiling omaportal-mac' >&2
         mkdir -p "$CARGO_TARGET_DIR/release"
-        cp "$HOME/program" "$CARGO_TARGET_DIR/release/frostlight"
-        [ ! -e "$HOME/busy" ] || echo another > "$HOME/Library/Caches/frostlight/build/unpacked"
+        cp "$HOME/program" "$CARGO_TARGET_DIR/release/omaportal"
+        [ ! -e "$HOME/busy" ] || echo another > "$HOME/Library/Caches/omaportal/build/unpacked"
     """,
     "clang": '''
         for output; do :; done
@@ -101,8 +101,8 @@ args = sys.argv[1:]
 mac = Path(__file__).parents[2]
 folder = Path(args[-1]) / "Contents/_CodeSignature"
 signer = (folder / "signer").read_text() if folder.exists() else None
-rule = {{None: None, "-": 'cdhash H"1234"', "{APPLE}": 'identifier "com.bgub.beam" and anchor apple generic'}}.get(
-    signer, f'identifier "com.bgub.beam" and certificate leaf = H"{{signer}}"')
+rule = {{None: None, "-": 'cdhash H"1234"', "{APPLE}": 'identifier "io.github.unayung.omaportal" and anchor apple generic'}}.get(
+    signer, f'identifier "io.github.unayung.omaportal" and certificate leaf = H"{{signer}}"')
 if "--sign" in args:
     identity = args[args.index("--sign") + 1]
     if (mac / "unable").exists() and identity != "-":
@@ -144,12 +144,12 @@ elif action == "find-identity" and "-v" in args:
         print('  1) {APPLE} "Apple Development: Sam (TEAM)"')
 elif action == "find-identity":
     own = hashlib.sha1(Path.home().name.encode()).hexdigest().upper()
-    print(f'Policy: Code Signing\\n  1) {{own}} "Frostlight on this Mac" (CSSMERR_TP_NOT_TRUSTED)')
+    print(f'Policy: Code Signing\\n  1) {{own}} "Omaportal on this Mac" (CSSMERR_TP_NOT_TRUSTED)')
 """
 # What cargo leaves behind. It knows whether macOS lets it work.
 PROGRAM = """#!/bin/bash
 case "$*" in
-    '--bridge capabilities') [ ! -e "$HOME/other-processor" ] && echo FROST2 ;;
+    '--bridge capabilities') [ ! -e "$HOME/other-processor" ] && echo PORTAL2 ;;
     '--bridge retire') ;;
     '--bridge unlock-console') [ -e "$HOME/sharing" ] && echo '{"sharing": true}' || echo '{"sharing": false}' ;;
     '--bridge links') [ -e "$HOME/links" ] && echo on || echo off ;;
@@ -201,7 +201,7 @@ class Lab(unittest.TestCase):
         self.addCleanup(stage.cleanup)
         self.root = Path(stage.name)
         self.home = self.root / "home"
-        self.lib = self.home / ".local/lib/frostlight"
+        self.lib = self.home / ".local/lib/omaportal"
         self.lib.mkdir(parents=True)
         tools = self.root / "bin"
         tools.mkdir()
@@ -238,13 +238,13 @@ class Lab(unittest.TestCase):
             [[ $kind != forgotten ]] || { echo "Bad passphrase, try again for $1:" >&2; exit 1; }
             echo "ssh-ed25519 ${name:-test-key} $1" >> "$agent"
         """)
-        self.script(self.lib / "frostlight-launcher", """#!/bin/bash
+        self.script(self.lib / "omaportal-launcher", """#!/bin/bash
             echo "launcher $*" >> "$LAB/events"
         """)
-        self.script(self.lib / "frostlight", """#!/bin/bash
+        self.script(self.lib / "omaportal", """#!/bin/bash
             echo "$*" >> "$LAB/events"
         """)
-        shutil.copy(ROOT / "linux/frostlight-setup", self.lib)
+        shutil.copy(ROOT / "linux/omaportal-setup", self.lib)
         subprocess.run([ROOT / "scripts/alpha-source", "archive", self.lib / "source.tar.gz"], check=True)
         env = dict(HOME=str(self.home), LAB=str(self.root), PATH=f"{tools}:{os.environ['PATH']}",
                    KEYS="~/.ssh/id_rsa ~/.ssh/id_ed25519", SSH_AUTH_SOCK=str(self.root / "agent"),
@@ -252,7 +252,7 @@ class Lab(unittest.TestCase):
         patcher = patch.dict(os.environ, env)
         patcher.start()
         self.addCleanup(patcher.stop)
-        loader = SourceFileLoader("frostlight_setup", str(self.lib / "frostlight-setup"))
+        loader = SourceFileLoader("omaportal_setup", str(self.lib / "omaportal-setup"))
         sys.dont_write_bytecode = True
         self.tool = module_from_spec(spec_from_loader(loader.name, loader))
         loader.exec_module(self.tool)
@@ -280,7 +280,7 @@ class Lab(unittest.TestCase):
         return home
 
     def save(self, *hosts):
-        folder = self.home / ".config/frostlight"
+        folder = self.home / ".config/omaportal"
         folder.mkdir(parents=True, exist_ok=True)
         rows = [dict(id=f"{i:016x}", host=host) for i, host in enumerate(hosts)]
         (folder / "machines.json").write_text(json.dumps(dict(default=rows[0]["id"], machines=rows)))
@@ -290,7 +290,7 @@ class Lab(unittest.TestCase):
         result = None
         keyboard = io.StringIO(answers)
         keyboard.isatty = lambda: terminal
-        with patch.object(sys, "argv", ["frostlight-setup", *args]), patch.object(sys, "stdin", keyboard), \
+        with patch.object(sys, "argv", ["omaportal-setup", *args]), patch.object(sys, "stdin", keyboard), \
                 patch.object(self.tool.time, "sleep"), contextlib.redirect_stdout(out):
             try:
                 self.tool.main()
@@ -305,10 +305,10 @@ class Lab(unittest.TestCase):
         return path.read_text().splitlines() if path.exists() else []
 
     def installed(self, home=None):
-        app = (home or self.studio) / "Applications/frostlight.app/Contents"
-        source = subprocess.run([self.studio / ".cargo/bin/plutil", "-extract", "FrostlightSource", "raw",
+        app = (home or self.studio) / "Applications/Omaportal.app/Contents"
+        source = subprocess.run([self.studio / ".cargo/bin/plutil", "-extract", "OmaportalSource", "raw",
                                  app / "Info.plist"], capture_output=True, text=True, check=True).stdout.strip()
-        self.assertFalse([p for p in app.parents[1].iterdir() if p.name != "frostlight.app"])
+        self.assertFalse([p for p in app.parents[1].iterdir() if p.name != "Omaportal.app"])
         return source, (app / "_CodeSignature/signer").read_text()
 
     def test_from_nothing_to_a_ready_mac(self):
@@ -325,7 +325,7 @@ class Lab(unittest.TestCase):
         source, signer = self.installed()
         self.assertEqual((source, signer), (self.tool.Source().id, CERTIFICATE))
         # The key that signs stays private.
-        private = self.studio / "Library/Application Support/Frostlight"
+        private = self.studio / "Library/Application Support/Omaportal"
         keys = sorted(private.glob("signing.*"))
         self.assertEqual([p.name for p in keys], ["signing.keychain-db", "signing.password"])
         # It isn't on the user's list of keychains.
@@ -474,14 +474,14 @@ class Lab(unittest.TestCase):
         self.assertIn("When you click a link in an app of studio", self.run_tool("setup", "studio"))
         self.assertFalse((self.studio / "links").exists())
         text = self.run_tool("setup", "studio", answers="n\ny\n")
-        self.assertIn("Choose Frostlight Links there", text)
+        self.assertIn("Choose Omaportal Links there", text)
         self.assertTrue((self.studio / "links").exists())
         self.assertNotIn("When you click a link", self.run_tool("setup", "studio"))
         # The helper is part of the app, with the same signature.
-        helper = self.studio / "Applications/frostlight.app/Contents/Helpers/Frostlight Links.app/Contents"
+        helper = self.studio / "Applications/Omaportal.app/Contents/Helpers/Omaportal Links.app/Contents"
         signer = "_CodeSignature/signer"
         self.assertEqual((helper / signer).read_text(), (helper.parents[2] / signer).read_text())
-        self.assertTrue((helper / "MacOS/Frostlight Links").is_file())
+        self.assertTrue((helper / "MacOS/Omaportal Links").is_file())
 
     def test_without_an_ssh_client(self):
         with patch.dict(os.environ, PATH=str(self.lib)):
@@ -508,7 +508,7 @@ class Lab(unittest.TestCase):
         self.assertIn("already has this version", self.run_tool("update", "--machine", "studio"))
         self.assertEqual((self.studio / "cargo").read_text(), builds)
         # Another source: only changed files are new to cargo, and macOS sees the same signer.
-        work = self.studio / "Library/Caches/frostlight/build/src"
+        work = self.studio / "Library/Caches/omaportal/build/src"
         (work / "left-over").touch()
         before = {p: p.stat().st_mtime_ns for p in work.rglob("*") if p.is_file()}
         self.change_source("README.md", b"Changed")
@@ -525,17 +525,17 @@ class Lab(unittest.TestCase):
 
     def bring_app(self, minimum="15.0", source=None):
         """An app that was built elsewhere comes with this version."""
-        app = self.root / "elsewhere/frostlight.app"
+        app = self.root / "elsewhere/Omaportal.app"
         shutil.rmtree(app.parent, ignore_errors=True)
-        info = dict(CFBundleIdentifier="com.bgub.beam", CFBundleShortVersionString=self.tool.Source().version,
-                    FrostlightSource=source or self.tool.Source().id, LSMinimumSystemVersion=minimum)
-        for bundle, program in ((app, "frostlight"), (app / "Contents/Helpers/Frostlight Links.app", "Frostlight Links")):
+        info = dict(CFBundleIdentifier="io.github.unayung.omaportal", CFBundleShortVersionString=self.tool.Source().version,
+                    OmaportalSource=source or self.tool.Source().id, LSMinimumSystemVersion=minimum)
+        for bundle, program in ((app, "omaportal"), (app / "Contents/Helpers/Omaportal Links.app", "Omaportal Links")):
             (bundle / "Contents/MacOS").mkdir(parents=True)
             (bundle / "Contents/_CodeSignature").mkdir()
             (bundle / "Contents/_CodeSignature/signer").write_text("-")
             (bundle / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
             self.script(bundle / "Contents/MacOS" / program, PROGRAM)
-        with tarfile.open(self.lib / "frostlight-macos-arm64.tar.gz", "w:gz") as tar:
+        with tarfile.open(self.lib / "omaportal-macos-arm64.tar.gz", "w:gz") as tar:
             tar.add(app, app.name)
 
     def change_source(self, name, data):
@@ -551,7 +551,7 @@ class Lab(unittest.TestCase):
         self.save("studio")
         (self.studio / "allowed").touch()
         self.run_tool("update")
-        signer = self.studio / "Applications/frostlight.app/Contents/_CodeSignature/signer"
+        signer = self.studio / "Applications/Omaportal.app/Contents/_CodeSignature/signer"
         # As if a developer had built it with a certificate of a team.
         signer.write_text("B" * 40)
         self.change_source("README.md", b"Changed")
@@ -562,7 +562,7 @@ class Lab(unittest.TestCase):
         self.run_tool("update", answers="y\n")
         self.assertEqual(self.installed()[1], CERTIFICATE)
         # What macOS allowed the old one is of no use to the new one.
-        stale = ["reset ScreenCapture com.bgub.beam", "reset Accessibility com.bgub.beam"]
+        stale = ["reset ScreenCapture io.github.unayung.omaportal", "reset Accessibility io.github.unayung.omaportal"]
         self.assertEqual((self.studio / "events").read_text().splitlines(), stale)
         # An ad hoc build never kept its permissions, so there is nothing to ask.
         signer.write_text("-")
@@ -595,8 +595,8 @@ class Lab(unittest.TestCase):
         self.save("studio")
         (self.studio / "allowed").touch()
         self.run_tool("update")
-        info = self.studio / "Applications/frostlight.app/Contents/Info.plist"
-        newer = plistlib.loads(info.read_bytes()) | dict(CFBundleShortVersionString="99.0.1", FrostlightSource="newer")
+        info = self.studio / "Applications/Omaportal.app/Contents/Info.plist"
+        newer = plistlib.loads(info.read_bytes()) | dict(CFBundleShortVersionString="99.0.1", OmaportalSource="newer")
         info.write_bytes(plistlib.dumps(newer))
         for command in (("update",), ("update", "--updated"), ("setup", "studio")):
             self.assertIn("studio: keeps version 99.0.1", self.run_tool(*command))
@@ -609,7 +609,7 @@ class Lab(unittest.TestCase):
         (self.studio / "allowed").touch()
         (self.studio / "busy").touch()
         self.assertIn("Another computer is updating this Mac", self.run_tool("update", code=1))
-        self.assertFalse((self.studio / "Applications/frostlight.app").exists())
+        self.assertFalse((self.studio / "Applications/Omaportal.app").exists())
         (self.studio / "busy").unlink()
         self.run_tool("update")
         self.assertEqual(self.installed(), (self.tool.Source().id, CERTIFICATE))
@@ -621,7 +621,7 @@ class Lab(unittest.TestCase):
         text = self.run_tool("update", code=1)
         self.assertIn("attic: The Mac doesn't answer", text)
         self.assertIn("could not compile", text)
-        self.assertFalse((self.studio / "Applications/frostlight.app").exists())
+        self.assertFalse((self.studio / "Applications/Omaportal.app").exists())
         (self.studio / "broken").unlink()
         self.run_tool("update", "--machine", "studio")
         before = self.installed()
@@ -641,7 +641,7 @@ class Lab(unittest.TestCase):
         # Each has a signature of its own, so either can build the next one.
         self.assertEqual(self.installed(), (self.tool.Source().id, CERTIFICATE))
         self.assertEqual(self.installed(attic), (self.tool.Source().id, certificate("attic")))
-        self.assertFalse((attic / "Library/Caches/frostlight/build").exists())
+        self.assertFalse((attic / "Library/Caches/omaportal/build").exists())
         self.assertFalse((attic / "cargo").exists())
         # Alone, it offers to get the tools.
         shutil.rmtree(attic / "Applications")
@@ -670,8 +670,8 @@ class Lab(unittest.TestCase):
         own = certificate("attic")
         self.assertEqual(self.installed(attic), (self.tool.Source().id, own))
         self.assertEqual((attic / "events").read_text(), "quietly codesign\n" * 2)
-        self.assertFalse((attic / "Library/Caches/frostlight/build").exists())
-        helper = attic / "Applications/frostlight.app/Contents/Helpers/Frostlight Links.app/Contents"
+        self.assertFalse((attic / "Library/Caches/omaportal/build").exists())
+        helper = attic / "Applications/Omaportal.app/Contents/Helpers/Omaportal Links.app/Contents"
         self.assertEqual((helper / "_CodeSignature/signer").read_text(), own)
         self.assertIn("already has this version", self.run_tool("update"))
         # The next one has the same signer, so macOS asks nothing.
@@ -705,11 +705,11 @@ class Lab(unittest.TestCase):
 
     def test_a_locked_developer_identity(self):
         self.save("studio")
-        signer = self.studio / "Applications/frostlight.app/Contents/_CodeSignature/signer"
+        signer = self.studio / "Applications/Omaportal.app/Contents/_CodeSignature/signer"
         for name in ("allowed", "developer"):
             (self.studio / name).touch()
         # Whether the app came along or this Mac builds it.
-        for bring in (self.bring_app, (self.lib / "frostlight-macos-arm64.tar.gz").unlink):
+        for bring in (self.bring_app, (self.lib / "omaportal-macos-arm64.tar.gz").unlink):
             shutil.rmtree(self.studio / "Applications", ignore_errors=True)
             (self.studio / "locked").touch()
             bring()
@@ -755,14 +755,14 @@ class Lab(unittest.TestCase):
         self.addCleanup(server.shutdown)
 
         def publish(version, machine=machine):
-            name = f"frostlight-{version}-linux-{machine}"
+            name = f"omaportal-{version}-linux-{machine}"
             script = b"#!/bin/bash\necho \"installed $(basename $(dirname $0))\" >> $LAB/events\n[[ ! -e $LAB/broken ]]\n"
             packed = io.BytesIO()
             with tarfile.open(fileobj=packed, mode="w:gz") as tar:
                 info = tarfile.TarInfo(f"{name}/install-linux")
                 info.size, info.mode = len(script), 0o755
                 tar.addfile(info, io.BytesIO(script))
-            sums = f"{'0' * 64}  frostlight-{version}-linux-other.tar.gz\n" \
+            sums = f"{'0' * 64}  omaportal-{version}-linux-other.tar.gz\n" \
                    f"{hashlib.sha256(packed.getvalue()).hexdigest()}  {name}.tar.gz\n"
             files.clear()
             files["/releases/download/v9.10.0/SHA256SUMS"] = sums.encode()
@@ -789,12 +789,12 @@ class Lab(unittest.TestCase):
         self.assertEqual(self.events(), [])
         with patch.object(self.tool.os, "execv", side_effect=SystemExit) as goes_on:
             self.assertIn("getting version 9.10.0", self.run_tool("update"))
-        self.assertEqual(goes_on.call_args.args[1][1:], [str(self.lib / "frostlight-setup"), "update", "--updated"])
-        self.assertEqual(self.events(), [f"installed frostlight-9.10.0-linux-{machine}"])
+        self.assertEqual(goes_on.call_args.args[1][1:], [str(self.lib / "omaportal-setup"), "update", "--updated"])
+        self.assertEqual(self.events(), [f"installed omaportal-9.10.0-linux-{machine}"])
         (self.root / "broken").touch()
         self.assertIn("not updated. See", self.run_tool("update", code=1))
         before = self.events()
-        files[f"/releases/download/v9.10.0/frostlight-9.10.0-linux-{machine}.tar.gz"] += b"x"
+        files[f"/releases/download/v9.10.0/omaportal-9.10.0-linux-{machine}.tar.gz"] += b"x"
         self.assertIn("download is damaged", self.run_tool("update", code=1))
         with patch.object(self.tool.os, "access", side_effect=lambda path, mode: path != self.lib):
             self.assertIn("your package manager updates", self.run_tool("update"))
@@ -823,7 +823,7 @@ class Lab(unittest.TestCase):
         # From there on, the new version of this program goes on.
         with patch.object(self.tool.os, "execv", side_effect=SystemExit) as goes_on:
             self.run_tool("update")
-        self.assertEqual(goes_on.call_args.args[1][1:], [str(self.lib / "frostlight-setup"), "update", "--updated"])
+        self.assertEqual(goes_on.call_args.args[1][1:], [str(self.lib / "omaportal-setup"), "update", "--updated"])
         self.assertEqual(self.events(), ["installed", "installed"])
 
 

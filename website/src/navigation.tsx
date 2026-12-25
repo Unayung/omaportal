@@ -46,7 +46,7 @@ export function PageLink({
 
 function Navigation() {
   return (
-    <nav aria-label="Frostlight documentation">
+    <nav aria-label="Omaportal documentation">
       <PageLink page={overview}>Overview</PageLink>
       {SECTIONS.map(({ key, label }) => (
         <section key={key}>
@@ -198,8 +198,8 @@ export function Header() {
             </svg>
           </button>
           <Link to="/" class="brand">
-            <img src="/frostlight.svg" width="32" height="32" alt="" />
-            Frostlight
+            <img src="/omaportal.svg" width="32" height="32" alt="" />
+            Omaportal
           </Link>
           <div class="top-links">
             <Link
@@ -241,7 +241,7 @@ export function Header() {
             <span>Search docs</span>
             <kbd>/</kbd>
           </button>
-          <a class="github" href="https://github.com/bgub/frostlight">
+          <a class="github" href="https://github.com/Unayung/omaportal">
             GitHub <span aria-hidden="true">↗</span>
           </a>
         </div>

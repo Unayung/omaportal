@@ -19,25 +19,25 @@ import sys
 import tarfile
 import tempfile
 
-VIEWER, LAUNCHER, UNLOCK = "frostlight", "frostlight-launcher", "frostlight-unlock"
+VIEWER, LAUNCHER, UNLOCK = "omaportal", "omaportal-launcher", "omaportal-unlock"
 ARCH = os.uname().machine
 # The Mac's half is built from the very same source, so it comes along.
 SOURCE = "source.tar.gz"
-SCRIPTS = ("frostlight-tray", "frostlight-notifications", "frostlight-saved", "frostlight-password",
-           "frostlight-setup")
+SCRIPTS = ("omaportal-tray", "omaportal-notifications", "omaportal-saved", "omaportal-password",
+           "omaportal-setup")
 # Earlier versions had these.
-RETIRED = ("frostlight-drop",)
+RETIRED = ("omaportal-drop",)
 EXECUTABLES = (VIEWER, LAUNCHER, UNLOCK, "install-linux", *("linux/" + name for name in SCRIPTS),
                "packaging/doctor")
 NOTICES = ("LICENSE", "THIRD_PARTY_NOTICES.md")
-PAYLOAD = (*EXECUTABLES, "linux/frostlight.desktop", "linux/frostlight-manager.service",
+PAYLOAD = (*EXECUTABLES, "linux/omaportal.desktop", "linux/omaportal-manager.service",
            "docs/install.md", "docs/decoder.md", *NOTICES, "ARCH", SOURCE)
 # What a package may have in addition: its own FFmpeg, so that it runs where the
 # distribution has another version, apps for Macs, the licenses of it all, and
 # the address where newer packages appear.
 LICENSES = "THIRD_PARTY_LICENSES.txt"
 RELEASES = "releases"
-EXTRA = re.compile(r"libav(codec|util)\.so\.\d+|frostlight-macos-(arm64|x86_64)\.tar\.gz|"
+EXTRA = re.compile(r"libav(codec|util)\.so\.\d+|omaportal-macos-(arm64|x86_64)\.tar\.gz|"
                    + re.escape(LICENSES) + "|" + RELEASES)
 COMMANDS = (VIEWER, LAUNCHER, UNLOCK, "doctor", "install-linux", *SCRIPTS)
 # What the programs load, and the packages that have it.
@@ -54,7 +54,7 @@ LIBRARIES = {
 }
 SSH = dict(arch="openssh", debian="openssh-client", fedora="openssh-clients")
 GET = dict(arch="sudo pacman -S --needed", debian="sudo apt install", fedora="sudo dnf install")
-# Where frostlight update looks for a newer source.
+# Where omaportal update looks for a newer source.
 CHECKOUT = "checkout"
 
 
@@ -68,16 +68,16 @@ class Layout:
         ):
             sys.exit("Use absolute HOME and single-line XDG paths.")
         self.bin_dir = self.home / ".local/bin"
-        self.lib = self.home / ".local/lib/frostlight"
+        self.lib = self.home / ".local/lib/omaportal"
         self.receipt = self.lib / ".install.json"
         self.apps = self.data / "applications"
-        self.menu = self.apps / "frostlight.desktop"
-        self.palette = self.apps / "frostlight-launcher.desktop"
-        self.unit = self.data / "systemd/user/frostlight-manager.service"
+        self.menu = self.apps / "omaportal.desktop"
+        self.palette = self.apps / "omaportal-launcher.desktop"
+        self.unit = self.data / "systemd/user/omaportal-manager.service"
         # What systemctl enable adds.
         self.wanted = self.config / "systemd/user/graphical-session.target.wants" / self.unit.name
-        self.cli = self.bin_dir / "frostlight"
-        self.shortcut = self.bin_dir / "frostlight-launcher"
+        self.cli = self.bin_dir / "omaportal"
+        self.shortcut = self.bin_dir / "omaportal-launcher"
         self.managed = {self.cli, self.shortcut, self.menu, self.palette, self.unit}
         self.retired = {self.lib / name for name in RETIRED}
         self.managed.update(self.lib / name for name in (*COMMANDS, SOURCE, CHECKOUT, *NOTICES, *RETIRED))
@@ -215,32 +215,32 @@ def contents(programs):
 
 
 def entries(menu, palette, run):
-    text = Path("linux", menu.name).read_text(encoding="utf-8").replace("Exec=frostlight ", f"Exec={run} ")
-    hidden = text.split("Actions=", 1)[0] + "NoDisplay=true\nX-Frostlight-Palette=true\n"
+    text = Path("linux", menu.name).read_text(encoding="utf-8").replace("Exec=omaportal ", f"Exec={run} ")
+    hidden = text.split("Actions=", 1)[0] + "NoDisplay=true\nX-Omaportal-Palette=true\n"
     return {menu: desktop(menu, text), palette: desktop(palette, hidden)}
 
 
 def stage(root, programs):
     """Lays out the files of a package for a whole computer, below root."""
-    lib, share = root / "usr/lib/frostlight", root / "usr/share"
+    lib, share = root / "usr/lib/omaportal", root / "usr/share"
     lib.mkdir(parents=True)
     for name, path in contents(programs).items():
         # A package manager does the work of these.
         if name not in ("install-linux", RELEASES):
             shutil.copyfile(path, lib / name)
             (lib / name).chmod(0o755 if name in COMMANDS else 0o644)
-    unit = root / "usr/lib/systemd/user/frostlight-manager.service"
+    unit = root / "usr/lib/systemd/user/omaportal-manager.service"
     text = {unit: Path("linux", unit.name).read_text().replace("%h/.local/", "/usr/")}
-    text.update(entries(share / "applications/frostlight.desktop",
-                        share / "applications/frostlight-launcher.desktop", "frostlight"))
+    text.update(entries(share / "applications/omaportal.desktop",
+                        share / "applications/omaportal-launcher.desktop", "omaportal"))
     for path, content in text.items():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")
     for name in (VIEWER, LAUNCHER):
         link = root / "usr/bin" / name
         link.parent.mkdir(exist_ok=True)
-        link.symlink_to(f"../lib/frostlight/{name}")
-    licenses = share / "licenses/frostlight"
+        link.symlink_to(f"../lib/omaportal/{name}")
+    licenses = share / "licenses/omaportal"
     licenses.mkdir(parents=True)
     for name in (*NOTICES, LICENSES):
         if (lib / name).exists():
@@ -307,14 +307,14 @@ def build(package, ffmpeg=None):
     groups = (
         (
             target,
-            ["-p", "frostlight-proto", "-p", "frostlight-session", "-p", "frostlight-linux", "-p", "frostlight-unlock"],
-            ["-p", "frostlight-linux", "-p", "frostlight-unlock"],
+            ["-p", "omaportal-proto", "-p", "omaportal-session", "-p", "omaportal-linux", "-p", "omaportal-unlock"],
+            ["-p", "omaportal-linux", "-p", "omaportal-unlock"],
             (VIEWER, UNLOCK),
         ),
         (
-            Path(os.getenv("FROSTLIGHT_LAUNCHER_TARGET_DIR", target)).resolve(),
-            ["-p", "frostlight-launcher"],
-            ["-p", "frostlight-launcher"],
+            Path(os.getenv("OMAPORTAL_LAUNCHER_TARGET_DIR", target)).resolve(),
+            ["-p", "omaportal-launcher"],
+            ["-p", "omaportal-launcher"],
             (LAUNCHER,),
         ),
     )
@@ -353,21 +353,21 @@ def own_ffmpeg(prefix):
 
 def mac_apps(output, source):
     """Apps in the output directory come along if they are built from this very source."""
-    identify = runpy.run_path("linux/frostlight-setup")["identify"]
+    identify = runpy.run_path("linux/omaportal-setup")["identify"]
     with tarfile.open(source) as tar:
         wanted = identify(tar)
     found = {}
-    for path in output.glob(f"frostlight-{current_version()}-macos-*.tar.gz"):
+    for path in output.glob(f"omaportal-{current_version()}-macos-*.tar.gz"):
         with tarfile.open(path) as tar:
-            info = plistlib.load(tar.extractfile("frostlight.app/Contents/Info.plist"))
-        if info.get("FrostlightSource") != wanted:
+            info = plistlib.load(tar.extractfile("Omaportal.app/Contents/Info.plist"))
+        if info.get("OmaportalSource") != wanted:
             sys.exit(f"{path.name} is from another source. Build it again or move it away.")
-        found["frostlight-macos-" + path.name.rpartition("-macos-")[2]] = path
+        found["omaportal-macos-" + path.name.rpartition("-macos-")[2]] = path
     return found
 
 
 def make_package(output, programs):
-    root = f"frostlight-{current_version()}-linux-{ARCH}"
+    root = f"omaportal-{current_version()}-linux-{ARCH}"
     payload = {name: Path(programs.get(name, name)).read_bytes()
                for name in {*PAYLOAD, *programs} if name != "ARCH"}
     payload["ARCH"] = f"{ARCH}\n".encode()
@@ -446,7 +446,7 @@ def validate(programs, stage):
         lacking = missing()
         if set(lacking) - {"ssh"}:
             sys.exit(f"This computer lacks some libraries. Get them, then repeat this:\n\n    {advise(lacking)}\n")
-        sys.exit(f"Cannot run {name}: {problem}\nCheck its libraries, or build Frostlight on this computer.")
+        sys.exit(f"Cannot run {name}: {problem}\nCheck its libraries, or build Omaportal on this computer.")
 
 
 def main():
@@ -496,9 +496,9 @@ def main():
                 programs.update(own_ffmpeg(ffmpeg))
             programs[LICENSES] = Path(tmp) / LICENSES
             subprocess.run(["packaging/licenses", programs[LICENSES], *([ffmpeg] if ffmpeg else [])], check=True)
-            if os.getenv("FROSTLIGHT_RELEASES"):
+            if os.getenv("OMAPORTAL_RELEASES"):
                 programs[RELEASES] = Path(tmp) / RELEASES
-                programs[RELEASES].write_text(os.environ["FROSTLIGHT_RELEASES"] + "\n")
+                programs[RELEASES].write_text(os.environ["OMAPORTAL_RELEASES"] + "\n")
         validate(programs, Path(tmp))
         if output:
             make_package(output, programs)
@@ -507,7 +507,7 @@ def main():
         else:
             install_files(layout, read_receipt(layout), programs,
                           Path.cwd() if source and Path(".git").exists() else "")
-            print("Installed ~/.local/bin/frostlight. Run frostlight setup to connect a Mac.")
+            print("Installed ~/.local/bin/omaportal. Run omaportal setup to connect a Mac.")
             if str(layout.bin_dir) not in os.getenv("PATH", "").split(":"):
                 print("Add ~/.local/bin to your PATH for that.")
             if not shutil.which("ssh"):

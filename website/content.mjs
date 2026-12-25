@@ -6,7 +6,7 @@ import Slugger from "github-slugger";
 
 const read = (file) => readFileSync(file, "utf8");
 const root = resolve(import.meta.dirname, "..");
-const repoBlob = "https://github.com/bgub/frostlight/blob/main/";
+const repoBlob = "https://github.com/Unayung/omaportal/blob/main/";
 const overview = resolve(import.meta.dirname, "overview.md.in");
 
 const pagesSpec = [
@@ -35,10 +35,10 @@ const pagesSpec = [
     file: "sessions",
     navTitle: "Sessions & Screen Sharing",
     summary:
-      "How shared login sessions, frostlight Stage, clean-room SRP-6a remote unlock, and TCC/Gatekeeper click forwarding work.",
+      "How shared login sessions, Omaportal Stage, clean-room SRP-6a remote unlock, and TCC/Gatekeeper click forwarding work.",
   },
   {
-    path: resolve(root, "crates/frostlight-launcher/LINUX.md"),
+    path: resolve(root, "crates/omaportal-launcher/LINUX.md"),
     section: "guides",
     slug: "linux",
     file: "linux",
@@ -77,7 +77,7 @@ const pagesSpec = [
     section: "architecture",
     slug: "overview",
     file: "architecture",
-    navTitle: "How Frostlight works",
+    navTitle: "How Omaportal works",
     summary:
       "Process boundaries from launcher and SSH queries to ScreenCaptureKit, VideoToolbox, QUIC, and SDL.",
   },
@@ -87,7 +87,7 @@ const pagesSpec = [
     slug: "transport",
     file: "transport",
     navTitle: "Stream transport",
-    summary: "FROST2 framing, QUIC transport, SSH fallback, and recovery.",
+    summary: "PORTAL2 framing, QUIC transport, SSH fallback, and recovery.",
   },
   {
     path: resolve(root, "docs/adaptive.md"),
@@ -127,7 +127,7 @@ const pagesSpec = [
     slug: "why-ssh",
     file: "why-ssh",
     navTitle: "Why SSH",
-    summary: "Why Frostlight bootstraps sessions over OpenSSH.",
+    summary: "Why Omaportal bootstraps sessions over OpenSSH.",
   },
   {
     path: resolve(root, "SECURITY.md"),
@@ -320,11 +320,11 @@ export function generate() {
 
 function agentIndex(pages) {
   const lines = [
-    "# Frostlight",
+    "# Omaportal",
     "",
     "> Stream individual macOS apps or the full Mac desktop to Linux/Wayland over SSH-bootstrapped QUIC, with optional clean-room remote unlock and TCC/Gatekeeper click support via Apple Screen Sharing.",
     "",
-    "- Repository: https://github.com/bgub/frostlight",
+    "- Repository: https://github.com/Unayung/omaportal",
     "- Full documentation bundle: {{origin}}/llms-full.txt",
     "- Tip: Append `.md` to any docs URL (or send `Accept: text/markdown`) for raw Markdown.",
     "",
@@ -350,9 +350,9 @@ function agentIndex(pages) {
 
 function agentFull(pages, documents) {
   const chunks = [
-    "# Frostlight — Full Documentation",
+    "# Omaportal — Full Documentation",
     "",
-    "> Source: {{origin}}/llms.txt · Repository: https://github.com/bgub/frostlight",
+    "> Source: {{origin}}/llms.txt · Repository: https://github.com/Unayung/omaportal",
   ];
   for (const page of pages) {
     chunks.push(

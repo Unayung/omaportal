@@ -1,4 +1,4 @@
-#import "../crates/frostlight-mac/mac/Awake.m"
+#import "../crates/omaportal-mac/mac/Awake.m"
 #include <assert.h>
 
 // The viewer hears when the app starts and stops keeping the display on. Music
@@ -6,7 +6,7 @@
 static int records;
 static uint8_t last;
 
-void frostlightRecord(uint32_t kind, const uint8_t *bytes, size_t length) {
+void omaportalRecord(uint32_t kind, const uint8_t *bytes, size_t length) {
     assert(kind == RECORD_AWAKE && length == 1);
     last = *bytes;
     records++;
@@ -14,7 +14,7 @@ void frostlightRecord(uint32_t kind, const uint8_t *bytes, size_t length) {
 
 static IOPMAssertionID hold(CFStringRef type) {
     IOPMAssertionID held;
-    assert(IOPMAssertionCreateWithName(type, kIOPMAssertionLevelOn, CFSTR("frostlight test"), &held) ==
+    assert(IOPMAssertionCreateWithName(type, kIOPMAssertionLevelOn, CFSTR("omaportal test"), &held) ==
            kIOReturnSuccess);
     return held;
 }

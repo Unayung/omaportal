@@ -1,0 +1,18 @@
+[package]
+name = "omaportal-mac"
+version.workspace = true
+edition.workspace = true
+license = "MPL-2.0"
+publish = false
+
+[[bin]]
+name = "omaportal"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+omaportal-proto = { path = "../omaportal-proto" }
+tempfile = "3"
+
+[build-dependencies]
+cc = "1"

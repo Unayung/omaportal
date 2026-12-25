@@ -1818,98 +1818,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "frostlight-launcher"
-version = "0.3.0"
-dependencies = [
- "anyhow",
- "base64",
- "frostlight-session",
- "gpui",
- "serde",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "frostlight-linux"
-version = "0.3.0"
-dependencies = [
- "anyhow",
- "base64",
- "cairo-rs",
- "cc",
- "frostlight-proto",
- "frostlight-session",
- "libc",
- "opus",
- "pkg-config",
- "sdl3-sys",
- "serde_json",
- "tempfile",
- "url",
- "wayland-backend",
- "wayland-client",
- "wayland-protocols 0.32.13",
- "wayland-protocols-misc",
- "wayland-protocols-wlr",
-]
-
-[[package]]
-name = "frostlight-mac"
-version = "0.3.0"
-dependencies = [
- "anyhow",
- "cc",
- "frostlight-proto",
- "tempfile",
-]
-
-[[package]]
-name = "frostlight-proto"
-version = "0.3.0"
-dependencies = [
- "anyhow",
- "quinn",
- "rcgen",
- "rustls",
- "sha2 0.10.9",
- "tokio",
-]
-
-[[package]]
-name = "frostlight-session"
-version = "0.3.0"
-dependencies = [
- "anyhow",
- "frostlight-proto",
- "libc",
- "serde",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "frostlight-unlock"
-version = "0.3.0"
-dependencies = [
- "aes",
- "anyhow",
- "frostlight-session",
- "hmac",
- "libc",
- "num-bigint",
- "pbkdf2",
- "rand 0.8.8",
- "rsa",
- "serde",
- "serde_json",
- "sha1",
- "sha2 0.10.9",
- "subtle",
- "zeroize",
-]
-
-[[package]]
 name = "futf"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3626,6 +3534,98 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2e5a6c098c7a3b6547378093f5cc30bc54fd361ce711e05293a5cc589562739b"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "omaportal-launcher"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "base64",
+ "gpui",
+ "omaportal-session",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "omaportal-linux"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "base64",
+ "cairo-rs",
+ "cc",
+ "libc",
+ "omaportal-proto",
+ "omaportal-session",
+ "opus",
+ "pkg-config",
+ "sdl3-sys",
+ "serde_json",
+ "tempfile",
+ "url",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols 0.32.13",
+ "wayland-protocols-misc",
+ "wayland-protocols-wlr",
+]
+
+[[package]]
+name = "omaportal-mac"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "cc",
+ "omaportal-proto",
+ "tempfile",
+]
+
+[[package]]
+name = "omaportal-proto"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "quinn",
+ "rcgen",
+ "rustls",
+ "sha2 0.10.9",
+ "tokio",
+]
+
+[[package]]
+name = "omaportal-session"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "libc",
+ "omaportal-proto",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "omaportal-unlock"
+version = "0.3.0"
+dependencies = [
+ "aes",
+ "anyhow",
+ "hmac",
+ "libc",
+ "num-bigint",
+ "omaportal-session",
+ "pbkdf2",
+ "rand 0.8.8",
+ "rsa",
+ "serde",
+ "serde_json",
+ "sha1",
+ "sha2 0.10.9",
+ "subtle",
+ "zeroize",
 ]
 
 [[package]]

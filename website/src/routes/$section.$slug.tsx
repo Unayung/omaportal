@@ -31,7 +31,7 @@ export const Route = createFileRoute("/$section/$slug")({
     return {
       links: markdownHead(page),
       meta: [
-        { title: page.title + " · Frostlight Docs" },
+        { title: page.title + " · Omaportal Docs" },
         { name: "description", content: page.summary },
       ],
     };
@@ -45,7 +45,7 @@ function Article() {
   return (
     <Layout page={page}>
       <div class="article-top">
-        <div class="eyebrow">Frostlight · {page.section}</div>
+        <div class="eyebrow">Omaportal · {page.section}</div>
         <DocumentLinks page={page} />
       </div>
       <h1>{page.title}</h1>

@@ -9,7 +9,7 @@ export const DEMO_VIDEO: {
 } = {
   youtubeId: "D7_c2Q1395s",
   poster: "https://i.ytimg.com/vi/D7_c2Q1395s/maxres3.jpg",
-  title: "Frostlight — Mac apps on Linux and Wayland",
+  title: "Omaportal — Mac apps on Linux and Wayland",
   caption:
     "Stream the full Mac desktop or individual apps like Messages tiled on Wayland, resize seamlessly, paste from Linux, and drag in screenshots.",
 };
@@ -27,7 +27,7 @@ export const SCREENSHOTS: ScreenshotItem[] = [
     id: "window-mirror",
     title: "Per-window Wayland mirrors",
     caption:
-      "Messages, Xcode, or any macOS app runs as its own Wayland window with HiDPI scaling on frostlight Stage, native cursor shapes, and per-app Opus audio.",
+      "Messages, Xcode, or any macOS app runs as its own Wayland window with HiDPI scaling on Omaportal Stage, native cursor shapes, and per-app Opus audio.",
     badge: "QUIC · 60 fps",
   },
   {

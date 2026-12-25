@@ -1,13 +1,13 @@
 // Runs the real encoder. A window can have any size, and whatever comes out
 // must start with everything that the viewer needs.
-#import "../crates/frostlight-mac/mac/Video.m"
+#import "../crates/omaportal-mac/mac/Video.m"
 #include <assert.h>
 
 static NSMutableArray<NSData *> *packets;
 static dispatch_semaphore_t arrived;
 static bool broken;
 
-void frostlightMedia(const uint8_t *bytes, size_t length, uint64_t timeUs, uint64_t geometry,
+void omaportalMedia(const uint8_t *bytes, size_t length, uint64_t timeUs, uint64_t geometry,
                      bool audio) {
     (void)timeUs;
     assert(!audio && geometry == 7);
@@ -35,9 +35,9 @@ void fail(NSString *message) {
     exit(0);
 }
 
-void frostlightExit(int32_t code) { exit(code ?: 1); }
+void omaportalExit(int32_t code) { exit(code ?: 1); }
 
-uint64_t frostlightGeometry(void) { return 7; }
+uint64_t omaportalGeometry(void) { return 7; }
 
 void mainFrameAcknowledged(void) {}
 

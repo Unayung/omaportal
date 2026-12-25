@@ -166,7 +166,7 @@ class Connections(unittest.TestCase):
 
     def test_notifications_follow_the_connection(self):
         lab = self.lab
-        told, helper = lab.root / "told", lab.bin / "frostlight-notifications"
+        told, helper = lab.root / "told", lab.bin / "omaportal-notifications"
         helper.write_text('#!/bin/sh\necho $$ > "$HOME/helper"\nexec /usr/bin/cat > "$HOME/told"\n')
         helper.chmod(0o755)
 
@@ -202,7 +202,7 @@ class Connections(unittest.TestCase):
         (lab.root / "events").write_text("")
         wanted = lab.root / "config/systemd/user/graphical-session.target.wants"
         wanted.mkdir(parents=True)
-        (wanted / "frostlight-manager.service").symlink_to("/somewhere/frostlight-manager.service")
+        (wanted / "omaportal-manager.service").symlink_to("/somewhere/omaportal-manager.service")
         lab.serve(state=None)
         lab.wait_state("connected")
         self.assertTrue(autostart())
@@ -211,7 +211,7 @@ class Connections(unittest.TestCase):
             result = lab.cli("manager", "autostart", state, check=False)
             self.assertIn(f"Could not {verb}", result.stderr)  # says our systemctl
             self.assertTrue(lab.events("systemctl", args=["--user", "--quiet", verb,
-                                                          "frostlight-manager.service"]))
+                                                          "omaportal-manager.service"]))
 
     def test_heartbeat_replaces_stalled_master(self):
         lab = self.lab
@@ -253,8 +253,8 @@ class Connections(unittest.TestCase):
         count = len(self.masters())
         states = until(lambda: len(self.masters()) > count and [lab.status()["state"]], 10)
         self.assertEqual(states, ["offline"])
-        unreachable.write_text("127 zsh:1: no such file or directory: frostlight\n")
-        until(lambda: lab.status().get("reason") == "Frostlight isn’t installed on studio", 10)
+        unreachable.write_text("127 zsh:1: no such file or directory: omaportal\n")
+        until(lambda: lab.status().get("reason") == "Omaportal isn’t installed on studio", 10)
         unreachable.unlink()
         lab.cli("manager", "reconnect")
         lab.wait_state("connected")
@@ -316,7 +316,7 @@ class Connections(unittest.TestCase):
         self.assertFalse(lab.events("systemctl"))
         self.assertFalse(lab.events("ssh"))
         self.assertIn("Synthetic", lab.cli("list").stdout)
-        self.assertIn(["--user", "start", "--no-block", "frostlight-manager.service"],
+        self.assertIn(["--user", "start", "--no-block", "omaportal-manager.service"],
                       [row["args"] for row in lab.events("systemctl")])
         lab.launch()
         self.assertFalse(lab.sock.exists())
@@ -364,15 +364,15 @@ class Connections(unittest.TestCase):
             self.assertIn(" mirror ", initial["request"])
             self.assertEqual(retry["request"], "quic wire2 view window 42 7 20")
 
-    @unittest.skipUnless(os.environ.get("FROSTLIGHT_TEST_WESTON") == "1", "requires Weston")
+    @unittest.skipUnless(os.environ.get("OMAPORTAL_TEST_WESTON") == "1", "requires Weston")
     def test_headless_wayland(self):
         self.check_wayland("weston")
 
-    @unittest.skipUnless(os.environ.get("FROSTLIGHT_TEST_SWAY") == "1", "requires Sway")
+    @unittest.skipUnless(os.environ.get("OMAPORTAL_TEST_SWAY") == "1", "requires Sway")
     def test_headless_sway(self):
         self.check_wayland("sway")
 
-    @unittest.skipUnless(os.environ.get("FROSTLIGHT_TEST_XWAYLAND") == "1", "requires Weston and Xwayland")
+    @unittest.skipUnless(os.environ.get("OMAPORTAL_TEST_XWAYLAND") == "1", "requires Weston and Xwayland")
     def test_mixed_display_and_overrides(self):
         lab = self.lab
         with lab.wayland("weston"), lab.xwayland():
@@ -418,7 +418,7 @@ class Connections(unittest.TestCase):
     def test_disabled(self):
         lab = self.lab
         lab.serve()
-        lab.env["FROSTLIGHT_MANAGER"] = "0"
+        lab.env["OMAPORTAL_MANAGER"] = "0"
         self.assertIn("Synthetic", lab.cli("list").stdout)
         lab.launch()
         self.assertTrue(lab.events("ssh", request="targets"))

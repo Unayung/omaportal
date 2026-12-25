@@ -10,9 +10,9 @@ unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET DBUS_SESSION_BUS_ADDRESS INVOCATION
 # A lost connection comes back sooner than in reality.
 times='SOON, NOW_AND_THEN, LATER, MUCH_LATER'
 sed "s/^$times = .*/$times = 1, 1, 300, 3600/" \
-    linux/frostlight-notifications > "$root/frostlight-notifications"
-grep -q "^$times = 1, 1," "$root/frostlight-notifications"
-cat > "$root/frostlight" <<'SH'
+    linux/omaportal-notifications > "$root/omaportal-notifications"
+grep -q "^$times = 1, 1," "$root/omaportal-notifications"
+cat > "$root/omaportal" <<'SH'
 #!/usr/bin/env bash
 echo "$* ${XDG_ACTIVATION_TOKEN:--}" >> "$HOME/opened"
 SH
@@ -30,11 +30,11 @@ threading.Thread(target=up, daemon=True).start()
 while data := mac.recv(4096):
     os.write(1, data)
 PY
-chmod +x "$root"/{frostlight,frostlight-notifications,mac}
+chmod +x "$root"/{omaportal,omaportal-notifications,mac}
 cd "$root"
 
 # Without a session bus, there is nothing to do.
-if ./frostlight-notifications < /dev/null 2> error; then exit 1; fi
+if ./omaportal-notifications < /dev/null 2> error; then exit 1; fi
 grep -q 'session bus' error
 
 dbus-run-session -- python3 - <<'PY'
@@ -142,12 +142,12 @@ data = Path(os.environ["XDG_DATA_HOME"])
 (data / "applications").mkdir(parents=True)
 icon = data / "ice con.png"
 icon.write_bytes(b"\x89PNG")
-entry = f"frostlight-mirror-{ID}-org.example.Mail"
+entry = f"omaportal-mirror-{ID}-org.example.Mail"
 (data / f"applications/{entry}.desktop").write_text(
     f"[Desktop Entry]\nType=Application\nName=Mail (studio)\nIcon={icon}\n")
 
 server = serve()
-helper = subprocess.Popen(["./frostlight-notifications"], stdin=subprocess.PIPE, stderr=open("log", "w"),
+helper = subprocess.Popen(["./omaportal-notifications"], stdin=subprocess.PIPE, stderr=open("log", "w"),
                           env=os.environ | dict(XDG_ACTIVATION_TOKEN="used"))
 
 
@@ -237,11 +237,11 @@ older = mac("one.sock", id="f" * 16)
 tell(mac("two.sock"), older)
 for _ in range(3):
     old = Line(listener)
-    old.say("FAIL2 failed Enable Accessibility for frostlight")
+    old.say("FAIL2 failed Enable Accessibility for omaportal")
     old.socket.close()
 assert Path("log").read_text().count("Accessibility") == 1
 
-# If its Frostlight is too old, it doesn't get asked again and again.
+# If its Omaportal is too old, it doesn't get asked again and again.
 old = Line(listener)
 old.say("ERROR Unsupported request")
 old.socket.close()

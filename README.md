@@ -1,4 +1,4 @@
-# Frostlight
+# Omaportal
 
 Open a Mac app from your Linux app menu. Its window runs on the Mac and
 appears alongside your Wayland windows, with its own icon, audio and input.
@@ -9,7 +9,7 @@ Linux desktop that can reach it over SSH. Both computers share the Mac's
 real session. Someone at the Mac can see your work, change focus or move the
 pointer. Copy and paste can replace either clipboard.
 
-[Docs](https://frostlight.bgub.dev) · [Install and uninstall](docs/install.md) ·
+[Docs](https://omaportal.bgub.dev) · [Install and uninstall](docs/install.md) ·
 [Compatibility](docs/compatibility.md) · [Security](SECURITY.md)
 
 ## Install
@@ -29,7 +29,7 @@ Use a Wayland desktop with Debian 13, Ubuntu 26.04, Fedora 44, Arch Linux or
 something newer. As your own user, without root, run
 
 ```sh
-curl -fsSL https://github.com/bgub/frostlight/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/Unayung/omaportal/releases/latest/download/install.sh | sh
 ```
 
 If something is missing, it names the command that gets it. There is also [a
@@ -41,7 +41,7 @@ yourself](docs/install.md#linux).
 Use your account and the Mac's name, or an SSH alias that you already have.
 
 ```sh
-frostlight setup sam@studio.local
+omaportal setup sam@studio.local
 ```
 
 It creates an SSH key if you have none, has you compare the Mac's fingerprint,
@@ -50,11 +50,11 @@ Audio Recording** and **Accessibility**. No developer account is required.
 [What it does in detail](docs/install.md#connect-a-mac), also for doing it by
 hand.
 
-A mirror says when one of the computers has an older Frostlight. Then this
+A mirror says when one of the computers has an older Omaportal. Then this
 brings both to the same version:
 
 ```sh
-frostlight update
+omaportal update
 ```
 
 ## Try your first app
@@ -62,14 +62,14 @@ frostlight update
 For this walkthrough, leave the Mac unlocked with a blank TextEdit document
 open.
 
-**With the app palette**, run `frostlight launcher`. In **Apps**, search for **TextEdit** and press **Enter**.
+**With the app palette**, run `omaportal launcher`. In **Apps**, search for **TextEdit** and press **Enter**.
 Select the window if prompted. Use **Ctrl+P** on an app in **Apps** to
 add or remove its Linux menu shortcut.
 
 **With the SDL picker**, for desktops without Vulkan, select the open TextEdit window.
 
 ```sh
-FROSTLIGHT_LAUNCHER=sdl frostlight launcher
+OMAPORTAL_LAUNCHER=sdl omaportal launcher
 ```
 
 Click inside the mirror to focus TextEdit. With Accessibility granted,
@@ -87,15 +87,15 @@ change it. Your Linux input method and keyboard layout
 
 | To do this | Use |
 | --- | --- |
-| Pick an existing window | **Windows** in the launcher or `frostlight pick` |
-| See the menu bar, system dialogs or multiple apps | `frostlight desktop` |
+| Pick an existing window | **Windows** in the launcher or `omaportal pick` |
+| See the menu bar, system dialogs or multiple apps | `omaportal desktop` |
 | Use a command from the Mac's menu bar | **Ctrl+Shift+P**, then type its name ([more](docs/shortcuts.md#find-a-menu-command)) |
-| View without remote input, resize or clipboard | `frostlight desktop --view-only` |
+| View without remote input, resize or clipboard | `omaportal desktop --view-only` |
 | Show colored text as crisp as on the Mac | **Settings → Sharp colors** or `--sharp` ([more](docs/decoder.md#which-format-a-mirror-uses)) |
 | Toggle fullscreen or audio | **Ctrl+Shift+Enter** or **Ctrl+Shift+M** |
 | Disconnect if your desktop reserves Escape | **Ctrl+Shift+F12** |
 | Add another Mac or test its connection | **Machines** in the launcher |
-| Target a saved Mac explicitly | `frostlight --machine studio list` |
+| Target a saved Mac explicitly | `omaportal --machine studio list` |
 
 Copy and paste work both ways, with shortcuts, the right-click menu or an
 app's own buttons. Pasting gives whatever you copied last on either computer.
@@ -111,32 +111,32 @@ desktop mode. Use `--mute` to start silently. **Settings → Clipboard and files
 controls transfers. Use `--no-clipboard` for a single session. File drops
 paste into the active Mac target. Files dragged out of a Mac app, such as an
 email's attachments, go wherever you drop them and stay in your Downloads
-folder. Copied files are temporary until you paste them. See [Linux controls and file handling](crates/frostlight-launcher/LINUX.md).
+folder. Copied files are temporary until you paste them. See [Linux controls and file handling](crates/omaportal-launcher/LINUX.md).
 
 Mirrors stream over SSH-bootstrapped QUIC by default (falling back to SSH if
-UDP is blocked, or force SSH with `FROSTLIGHT_TRANSPORT=ssh`) and reconnect
+UDP is blocked, or force SSH with `OMAPORTAL_TRANSPORT=ssh`) and reconnect
 after network interruptions. Closing the viewer doesn't lock the Mac.
 
 ### Remote unlock (optional)
 
 With **Screen Sharing** turned on, opening an app of a locked Mac asks for your
 password there and unlocks it. That also makes the clicks on macOS's own
-permission dialogs work in desktop mode. `frostlight setup` offers to turn it
-on. [More about it](docs/install.md#remote-unlock-optional). `frostlight unlock
+permission dialogs work in desktop mode. `omaportal setup` offers to turn it
+on. [More about it](docs/install.md#remote-unlock-optional). `omaportal unlock
 stop` locks the Mac again.
 
 ## If something goes wrong
 
 The mirror's window, the launcher and the tray say what is wrong and, if
 there is something you can do about it, offer that. A mirror continues by
-itself once the Mac is back. `frostlight doctor studio` checks everything
+itself once the Mac is back. `omaportal doctor studio` checks everything
 from a terminal.
 
 - **SSH fails.** Check the hostname, Remote Login account and desktop SSH
   agent. Verify a changed host key directly on the Mac before trusting it.
 - **Connected but no video or input.** Unlock the Mac. Reopen the host setup,
   recheck permissions and close setup. A rebuild with an ad hoc signature
-  can require granting access again. Rerun `frostlight doctor studio`.
+  can require granting access again. Rerun `omaportal doctor studio`.
 - **Launcher fails.** Run it from a Wayland terminal and try the SDL picker.
   Check [Linux compatibility](docs/compatibility.md) and the
   [connection manager](docs/manager.md) before filing a report.
@@ -149,7 +149,7 @@ from a terminal.
 
 ## License
 
-Frostlight's original source is licensed under the
+Omaportal's original source is licensed under the
 [Mozilla Public License 2.0](LICENSE). Third-party components retain their
 own licenses. See the [licensing notes](docs/licensing.md) and
 [third-party notices](THIRD_PARTY_NOTICES.md).

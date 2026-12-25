@@ -1,6 +1,6 @@
 # Security of the source alpha
 
-Use Frostlight only between trusted accounts on computers you control.
+Use Omaportal only between trusted accounts on computers you control.
 The viewer operates your real Mac login. A compromised viewer, an SSH key
 holder with shell access or another process running as your user can have
 much more access than the window on screen suggests.
@@ -17,13 +17,13 @@ much more access than the window on screen suggests.
 3. Grant Screen & System Audio Recording only to the build you trust.
    Grant Accessibility only for control. Test with a disposable document
    first. Avoid sensitive work on either device during the test.
-4. Unlock the Mac locally, or opt in to remote unlock via `frostlight unlock`
+4. Unlock the Mac locally, or opt in to remote unlock via `omaportal unlock`
    using Apple Screen Sharing over SSH. Never enter your Mac password into an
    unexpected prompt.
 
 ## Installing and updating
 
-The one-line installer and `frostlight update` get a release from the GitHub
+The one-line installer and `omaportal update` get a release from the GitHub
 repository that published it, over HTTPS, and compare it with the checksums
 there. That detects damage. It doesn't protect against somebody who can publish
 releases in that repository. Packages are built [by a public
@@ -48,9 +48,9 @@ app, just as they can run anything else in your Mac account.
   recognize each other by what they exchanged over SSH: the viewer by the Mac's
   certificate, the Mac by a secret, which are new for each session. Nobody else
   gets an answer beyond that certificate. Mirrors use SSH alone if a side has a
-  version before 0.3.0, or with `FROSTLIGHT_TRANSPORT=ssh` on Linux.
+  version before 0.3.0, or with `OMAPORTAL_TRANSPORT=ssh` on Linux.
 - **Local processes.** The Linux manager, Mac query and stream bridges, and
-  optional remote-unlock pointer relay (`$XDG_RUNTIME_DIR/frostlight/unlock-<id>.sock`)
+  optional remote-unlock pointer relay (`$XDG_RUNTIME_DIR/omaportal/unlock-<id>.sock`)
   use Unix sockets with private directories and same-user peer checks. The Linux
   manager can keep an authenticated SSH connection open and lend it to
   viewers. Treat its control sockets and any active unlock socket like the
@@ -62,10 +62,10 @@ app, just as they can run anything else in your Mac account.
   checks process and window identity, geometry and focus where applicable.
   Focus can change between checking and delivering input. Menus, dialogs,
   keyboard shortcuts and drag operations can affect other windows. When
-  `frostlight-unlock` is running, main-display desktop clicks and drags are
+  `omaportal-unlock` is running, main-display desktop clicks and drags are
   delivered over Apple Screen Sharing's encrypted control channel, which can
   also interact with macOS TCC and Gatekeeper dialogs (set
-  `FROSTLIGHT_UNLOCK_INPUT=0` to keep clicks on `CGEventPost` only). Avoid
+  `OMAPORTAL_UNLOCK_INPUT=0` to keep clicks on `CGEventPost` only). Avoid
   concurrent local input. Use `--view-only` to suppress remote input
   and transfers. Opening an app or creating a virtual display can still
   change the desktop. An SSH user can request a different session.

@@ -2,7 +2,7 @@
 # The notification about saved files, against programs that only take notes.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-saved=$PWD/linux/frostlight-saved
+saved=$PWD/linux/omaportal-saved
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
 export HOME="$root" LOG="$root/log" PATH="$root/bin:/usr/bin:/bin"
@@ -33,7 +33,7 @@ check() { # what is said and done, one line each
     diff -u <(printf '%s\n' "$@") "$LOG" || { echo "Failed at line ${BASH_LINENO[0]}" >&2; exit 1; }
     rm "$LOG"
 }
-app='[--app-name=Frostlight] [--icon=folder-download]'
+app='[--app-name=Omaportal] [--icon=folder-download]'
 folder='[--action=folder=Show in folder]'
 dir="$root/My <&> Files"
 to='Saved to My &lt;&amp;&gt; Files'

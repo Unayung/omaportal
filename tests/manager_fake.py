@@ -56,7 +56,7 @@ def serve():
     if flag("old"):
         send(b"ERROR unknown command\n")
         return
-    send(b"FROSTLIGHT-RESIDENT 1\n")
+    send(b"OMAPORTAL-RESIDENT 1\n")
     for line in sys.stdin.buffer:
         op = line.decode("ascii").rstrip("\n")
         log("resident", op=op)
@@ -88,13 +88,13 @@ def stream(request):
         raise ValueError(request)
     elif flag("partial"):
         (ROOT / "partial").unlink()
-        send(b"FROST2 32")
+        send(b"PORTAL2 32")
         return
     elif flag("locked"):
         (ROOT / "locked").unlink()
         send(b"FAIL2 locked Synthetic lock\n")
         return
-    send(b"FROST2 320 200 0 0 0 0\n")
+    send(b"PORTAL2 320 200 0 0 0 0\n")
     frame = (ROOT / "frame.h264").read_bytes()
     if not 0 < len(frame) <= 16384:
         raise ValueError("expected one video chunk")
@@ -143,7 +143,7 @@ def ssh():
     elif request.startswith("wire2 "):
         stream(request)
     elif request == "capabilities":
-        send(b"FROST2\n")
+        send(b"PORTAL2\n")
     else:
         send(reply(request))
 

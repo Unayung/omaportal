@@ -1,12 +1,12 @@
 #!/bin/bash
-# The Mac's part of "frostlight setup" and "frostlight update", sent there over
+# The Mac's part of "omaportal setup" and "omaportal update", sent there over
 # SSH. build.sh uses it too. Only building needs more than macOS itself.
 set -euo pipefail
 export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH:/usr/libexec/ApplicationFirewall"
 export COPYFILE_DISABLE=1
-apps="${FROSTLIGHT_APP_DIR:-$HOME/Applications}"
-app="$apps/frostlight.app"
-work="$HOME/Library/Caches/frostlight/build"
+apps="${OMAPORTAL_APP_DIR:-$HOME/Applications}"
+app="$apps/Omaportal.app"
+work="$HOME/Library/Caches/omaportal/build"
 
 fail() { echo "$1" >&2; exit 1; }
 info() { plutil -extract "$2" raw "$1/Contents/Info.plist" 2>/dev/null || true; }
@@ -28,7 +28,7 @@ probe() {
     echo "arch=$(uname -m)"
     if [[ -d $app ]]; then
         echo "version=$(info "$app" CFBundleShortVersionString)"
-        echo "source=$(info "$app" FrostlightSource)"
+        echo "source=$(info "$app" OmaportalSource)"
         echo "signer=$(requirement "$app")"
     fi
     # Asking the tools themselves would open an installer on the Mac's screen.
@@ -46,7 +46,7 @@ probe() {
 # permissions with it. Without it, every update would ask for them again. The
 # key can't be used for anything else, and only this account can read it.
 identity() {
-    local dir="$HOME/Library/Application Support/Frostlight" keychain temp hash
+    local dir="$HOME/Library/Application Support/Omaportal" keychain temp hash
     keychain="$dir/signing.keychain-db"
     if [[ ! -f $keychain || ! -f $dir/signing.password ]]; then
         (
@@ -61,7 +61,7 @@ distinguished_name = name
 x509_extensions = extensions
 prompt = no
 [name]
-CN = Frostlight on this Mac
+CN = Omaportal on this Mac
 [extensions]
 basicConstraints = critical,CA:false
 keyUsage = critical,digitalSignature
@@ -93,10 +93,10 @@ CNF
 # The name of an identity has spaces, so its keychain comes on the next line.
 signer() {
     local needed='' apple
-    case ${FROSTLIGHT_SIGN:-} in
+    case ${OMAPORTAL_SIGN:-} in
         '') ;;
         local) identity; return ;;
-        *) echo "$FROSTLIGHT_SIGN"; return ;;
+        *) echo "$OMAPORTAL_SIGN"; return ;;
     esac
     if [[ -d $app ]]; then needed=$(requirement "$app"); fi
     apple=$(security find-identity -v -p codesigning | awk '/"Apple Development:/ {print $2; exit}') || apple=''
@@ -122,7 +122,7 @@ sign() {
         quietly=(sandbox-exec -p '(version 1)(allow default)
             (deny process-exec (literal "/usr/bin/codesign_allocate"))')
     fi
-    for bundle in "$1/Contents/Helpers/Frostlight Links.app" "$1"; do
+    for bundle in "$1/Contents/Helpers/Omaportal Links.app" "$1"; do
         HOME=$home ${quietly[@]+"${quietly[@]}"} codesign --force --sign "$identity" \
             ${keychain:+--keychain "$keychain"} "$bundle"
     done
@@ -131,7 +131,7 @@ sign() {
 # Signs and installs an app that nobody has signed yet, from an archive on
 # standard input. Unless this Mac built it, its earlier builds are of no use now.
 adopt() {
-    local identity code reason='' new="$work/app/frostlight.app"
+    local identity code reason='' new="$work/app/Omaportal.app"
     if [[ ${2:-} != built ]]; then rm -rf "$work"; fi
     mkdir -p "$work"
     cat > "$work/app.tar.gz"
@@ -148,7 +148,7 @@ adopt() {
         fi
         # As a condition, it would go on after an error.
         set +e
-        reason=$(set -e; FROSTLIGHT_SIGN=$identity; sign "$new" 2>&1)
+        reason=$(set -e; OMAPORTAL_SIGN=$identity; sign "$new" 2>&1)
         code=$?
         set -e
         if [[ $code == 0 ]]; then break; fi
@@ -192,14 +192,14 @@ unmixed() {
 # signs it.
 build() {
     local code=0
-    export FROSTLIGHT_SOURCE=$1 FROSTLIGHT_SIGN=- FROSTLIGHT_TESTS=0
-    export CARGO_TARGET_DIR="$work/target" FROSTLIGHT_APP_DIR="$work/app"
+    export OMAPORTAL_SOURCE=$1 OMAPORTAL_SIGN=- OMAPORTAL_TESTS=0
+    export CARGO_TARGET_DIR="$work/target" OMAPORTAL_APP_DIR="$work/app"
     unmixed "$1"
-    rm -rf "$work/app" "$work/frostlight.tar.gz"
+    rm -rf "$work/app" "$work/omaportal.tar.gz"
     (cd "$work/src" && ./build.sh </dev/null) || code=$?
     unmixed "$1"
     if [[ $code != 0 ]]; then exit "$code"; fi
-    tar -czf "$work/frostlight.tar.gz" -C "$work/app" frostlight.app
+    tar -czf "$work/omaportal.tar.gz" -C "$work/app" Omaportal.app
     rm -rf "$work/app"
 }
 
@@ -209,21 +209,21 @@ install() {
     local new=${1:-} needed permissions=new
     mkdir -p "$apps"
     # On the same volume, so that the exchange can't stop halfway.
-    stage=$(mktemp -d "$apps/.frostlight.XXXXXX")
+    stage=$(mktemp -d "$apps/.omaportal.XXXXXX")
     trap 'rm -rf "$stage"' EXIT
-    if [[ -n $new ]]; then mv "$new" "$stage/frostlight.app"; else tar -xzf - -C "$stage"; fi
-    new="$stage/frostlight.app"
+    if [[ -n $new ]]; then mv "$new" "$stage/Omaportal.app"; else tar -xzf - -C "$stage"; fi
+    new="$stage/Omaportal.app"
     codesign --verify --strict "$new"
-    "$new/Contents/MacOS/frostlight" --bridge capabilities >/dev/null || fail "This build doesn't run on this Mac"
+    "$new/Contents/MacOS/omaportal" --bridge capabilities >/dev/null || fail "This build doesn't run on this Mac"
     [[ ! -L $app ]] || fail "Unrelated symlink at $app"
     if [[ -e $app ]]; then
-        [[ $(info "$app" CFBundleIdentifier) == com.bgub.beam ]] || fail "Unrelated app at $app"
+        [[ $(info "$app" CFBundleIdentifier) == io.github.unayung.omaportal ]] || fail "Unrelated app at $app"
         codesign --verify --strict "$app"
         needed=$(requirement "$app")
         if [[ -n $needed ]]; then
             if codesign --verify -R="$needed" "$new" 2>/dev/null; then permissions=kept
-            elif [[ ${FROSTLIGHT_NEW_SIGNER:-} != 1 ]]; then
-                fail "The installed app has another signer. FROSTLIGHT_NEW_SIGNER=1 replaces it. macOS then asks for its permissions again."
+            elif [[ ${OMAPORTAL_NEW_SIGNER:-} != 1 ]]; then
+                fail "The installed app has another signer. OMAPORTAL_NEW_SIGNER=1 replaces it. macOS then asks for its permissions again."
             fi
         fi
         mv "$app" "$stage/previous.app"
@@ -235,8 +235,8 @@ install() {
     # System Settings would go on to show the old app's permissions as given,
     # but the new one doesn't have them until they are switched off and on.
     if [[ $permissions == new && -d $stage/previous.app ]]; then
-        tccutil reset ScreenCapture com.bgub.beam >/dev/null 2>&1 || true
-        tccutil reset Accessibility com.bgub.beam >/dev/null 2>&1 || true
+        tccutil reset ScreenCapture io.github.unayung.omaportal >/dev/null 2>&1 || true
+        tccutil reset Accessibility io.github.unayung.omaportal >/dev/null 2>&1 || true
     fi
     echo "permissions=$permissions"
 }
@@ -246,17 +246,17 @@ case ${1:-} in
     sign | unpack | build) "$1" "$2" ;;
     adopt) adopt "$2" "${3:-}" ;;
     install) install "${2:-}" ;;
-    fetch) cat "$work/frostlight.tar.gz" ;;
+    fetch) cat "$work/omaportal.tar.gz" ;;
     tools) brew install rust opus </dev/null ;;
     permissions) open -n "$app" ;;
-    console) "$app/Contents/MacOS/frostlight" --bridge unlock-console ;;
+    console) "$app/Contents/MacOS/omaportal" --bridge unlock-console ;;
     # Whether links come to Linux, and with on or off a question on the Mac.
-    links) "$app/Contents/MacOS/frostlight" --bridge links ${2:+"$2"} ;;
+    links) "$app/Contents/MacOS/omaportal" --bridge links ${2:+"$2"} ;;
     sharing) open "x-apple.systempreferences:com.apple.Sharing-Settings.extension" ;;
     status)
         # A running host keeps what macOS told it at its start.
-        "$app/Contents/MacOS/frostlight" --bridge retire >/dev/null 2>&1 || true
-        "$app/Contents/MacOS/frostlight" --bridge status
+        "$app/Contents/MacOS/omaportal" --bridge retire >/dev/null 2>&1 || true
+        "$app/Contents/MacOS/omaportal" --bridge status
         ;;
     *) fail "Usage: packaging/mac-setup probe | signer | sign APP | install [APP]" ;;
 esac

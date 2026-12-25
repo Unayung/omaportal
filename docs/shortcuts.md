@@ -1,7 +1,7 @@
 # Shortcuts in app mirrors
 
 Super is your desktop's modifier and also the Mac's Command key. In an app
-mirror, Frostlight shares it, in a window or fullscreen. **Settings → Share
+mirror, Omaportal shares it, in a window or fullscreen. **Settings → Share
 Super with Mac apps** turns this off.
 
 | You press | Who gets it |
@@ -30,13 +30,13 @@ Option (Alt), ⇧ is Shift and ⌘ is Command (Super). In app mirrors,
 Super+Shift+/ opens the search as well, as it does in many Mac apps.
 
 The search covers the mirrored app, or the one in front in desktop mode. It
-needs Accessibility on the Mac and Frostlight 0.3 or newer there. With an older
+needs Accessibility on the Mac and Omaportal 0.3 or newer there. With an older
 version, Ctrl+Shift+P goes to the Mac.
 
 ## Give a shortcut to the other side
 
 Add `shortcut_owners` to a Mac's `settings` in
-`~/.config/frostlight/machines.json`. This keeps Super+J and Super+K on Linux
+`~/.config/omaportal/machines.json`. This keeps Super+J and Super+K on Linux
 and sends Super+Return and Ctrl+Alt+T to the Mac:
 
 ```json
@@ -56,7 +56,7 @@ as on a Mac, instead of only closing the mirror.
 
 Sharing needs the `keyboard-shortcuts-inhibit` and `virtual-keyboard` Wayland
 protocols. Hyprland, Sway and similar compositors have both. Hyprland also
-lists its shortcuts, so Frostlight knows which ones are free. Other desktops
+lists its shortcuts, so Omaportal knows which ones are free. Other desktops
 are asked by pressing the key for them and seeing whether it comes back.
 
 GNOME and Plasma don't let an app hand a shortcut back. There, Linux keeps
@@ -64,6 +64,6 @@ every shortcut it uses while the mirror is a window, and the Mac gets all of
 them while it is fullscreen. **Settings → Capture app shortcuts** always sends
 them to the Mac, and turns sharing off on any desktop.
 
-Frostlight holds back your desktop's shortcuts only while Super alone is down,
+Omaportal holds back your desktop's shortcuts only while Super alone is down,
 or the other keys of a shortcut that you gave to the Mac. It needs a moment to
 do so. A letter typed within a few milliseconds of Super can still reach Linux.

@@ -44,7 +44,7 @@ class Release(unittest.TestCase):
         self.address = f"http://127.0.0.1:{server.server_port}/releases"
 
     def pack(self, machine):
-        name = f"frostlight-{VERSION}-linux-{machine}"
+        name = f"omaportal-{VERSION}-linux-{machine}"
         script = b'#!/bin/sh\necho "$0" > "$HOME/ran"\n'
         with tarfile.open(self.files / f"{name}.tar.gz", "w:gz") as out:
             item = tarfile.TarInfo(f"{name}/install-linux")
@@ -68,7 +68,7 @@ class Release(unittest.TestCase):
         self.assertEqual(ran.exists(), "Getting" in done.stdout and not code)
         ran.unlink(missing_ok=True)
 
-    @unittest.skipIf(Path("/usr/lib/frostlight").exists(), "a package manager has installed Frostlight here")
+    @unittest.skipIf(Path("/usr/lib/omaportal").exists(), "a package manager has installed Omaportal here")
     def test_installer(self):
         package = self.pack(MACHINE)
         self.pack("other")
@@ -89,7 +89,7 @@ class Release(unittest.TestCase):
         source = self.files / "ffmpeg-9.1.tar.xz"
         source.write_bytes(b"source")
         # What packaging/linux leaves for a single package.
-        (self.files / "frostlight.tar.gz.sha256").write_text("")
+        (self.files / "omaportal.tar.gz.sha256").write_text("")
         self.finish()
         subprocess.run(["sha256sum", "-c", "--quiet", "SHA256SUMS"], cwd=self.files, check=True)
         listed = [line.split("  ")[1] for line in (self.files / "SHA256SUMS").read_text().splitlines()]

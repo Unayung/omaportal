@@ -1,12 +1,12 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/frostlight-proto",
-    "crates/frostlight-session",
-    "crates/frostlight-mac",
-    "crates/frostlight-linux",
-    "crates/frostlight-launcher",
-    "crates/frostlight-unlock",
+    "crates/omaportal-proto",
+    "crates/omaportal-session",
+    "crates/omaportal-mac",
+    "crates/omaportal-linux",
+    "crates/omaportal-launcher",
+    "crates/omaportal-unlock",
 ]
 
 [workspace.package]
@@ -19,10 +19,10 @@ debug = 0
 [profile.release.package.gpui]
 opt-level = 1
 
-[profile.release.package.frostlight-launcher]
+[profile.release.package.omaportal-launcher]
 opt-level = 1
 
 # zed-async-tar still requests the old 0.2 interface which relies on
 # libc::ENOATTR, removed on Linux. Forward it to the maintained crate.
 [patch.crates-io]
-xattr = { path = "crates/frostlight-launcher/xattr-compat" }
+xattr = { path = "crates/omaportal-launcher/xattr-compat" }

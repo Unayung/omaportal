@@ -16,7 +16,7 @@ run() {
     "$stage/$name"
 }
 
-run audio     -fobjc-arc -Wall -I"$OPUS_PREFIX/include" tests/audio.m crates/frostlight-mac/mac/Audio.m "$OPUS_PREFIX/lib/libopus.a" -framework Cocoa -framework CoreMedia
+run audio     -fobjc-arc -Wall -I"$OPUS_PREFIX/include" tests/audio.m crates/omaportal-mac/mac/Audio.m "$OPUS_PREFIX/lib/libopus.a" -framework Cocoa -framework CoreMedia
 run rate      -Wall -Wextra -Werror tests/rate.c
 run corners   -Wall -Wextra -Werror tests/corners.c
 run display   -Wall -Wextra -Werror tests/display.c
