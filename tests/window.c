@@ -49,14 +49,22 @@ int main(void) {
 
     // On a Retina display and on others.
     for (int density = 1; density <= 2; density++) {
-        assert(CGSizeEqualToSize(pictureSize(CGSizeMake(1512, 982), density, 4096),
+        assert(CGSizeEqualToSize(pictureSize(CGSizeMake(1512, 982), density, 4096, 2),
                                  CGSizeMake(3024, 1964)));
-        assert(CGSizeEqualToSize(pictureSize(CGSizeMake(2048, 701.5), density, 4096),
+        assert(CGSizeEqualToSize(pictureSize(CGSizeMake(2048, 701.5), density, 4096, 2),
                                  CGSizeMake(4096, 1402)));
-        assert(CGSizeEqualToSize(pictureSize(CGSizeMake(8192, 1), density, 4096), CGSizeMake(4096, 2)));
+        assert(CGSizeEqualToSize(pictureSize(CGSizeMake(8192, 1), density, 4096, 2),
+                                 CGSizeMake(4096, 2)));
+        // For screens of the viewer with other scales.
+        assert(CGSizeEqualToSize(pictureSize(CGSizeMake(1000, 700), density, 4096, 1.25),
+                                 CGSizeMake(1250, 874)));
+        assert(CGSizeEqualToSize(pictureSize(CGSizeMake(3000, 700), density, 4096, 1),
+                                 CGSizeMake(3000, 700)));
+        assert(CGSizeEqualToSize(pictureSize(CGSizeMake(1000, 700), density, 4096, 3),
+                                 CGSizeMake(2000, 1400)));
     }
-    assert(CGSizeEqualToSize(pictureSize(CGSizeMake(3440, 1440), 1, 4096), CGSizeMake(3440, 1440)));
-    assert(CGSizeEqualToSize(pictureSize(CGSizeMake(3440, 1440), 2, 4096), CGSizeMake(4096, 1714)));
+    assert(CGSizeEqualToSize(pictureSize(CGSizeMake(3440, 1440), 1, 4096, 2), CGSizeMake(3440, 1440)));
+    assert(CGSizeEqualToSize(pictureSize(CGSizeMake(3440, 1440), 2, 4096, 2), CGSizeMake(4096, 1714)));
 
     // Carets as macOS 27 reports them. In a text view, first on its second line,
     // then in an empty one. In a text area on a web page, with and without text.

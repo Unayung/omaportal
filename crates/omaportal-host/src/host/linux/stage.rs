@@ -9,7 +9,7 @@ use super::{
     screens::{self, Screen},
     windows::{self, Window, action},
 };
-use crate::protocol::Size;
+use crate::protocol::{Scale, Size};
 use anyhow::{Context, Result};
 use omaportal_session::hyprland;
 use serde_json::Value;
@@ -27,8 +27,8 @@ const NAME: &str = "omaportal-";
 const DESKTOP: &str = "omaportal-desktop";
 /// For a session with a screen that was there before.
 const GUEST: &str = "omaportal-guest";
-/// Pixels for every point. Text looks as it does on a good display.
-pub const SCALE: i32 = 2;
+/// A screen may have this many pixels less than the viewer asked for.
+const ROUNDING: i32 = 32;
 /// Screens may not touch each other, or the pointer could wander from one to the
 /// next. Hyprland puts new ones of the user's at zero and above.
 const FAR: i64 = 5000;
@@ -43,9 +43,9 @@ pub struct Stage {
     /// What Hyprland calls it in its lists.
     screen: i64,
     /// What the viewer asked for.
-    asked: Size,
+    asked: (Size, Scale),
     /// What it is now. Some dialogs need more.
-    size: Size,
+    now: (Size, Scale),
     place: Place,
     /// What a window here has covered.
     bars: Vec<String>,
@@ -57,18 +57,39 @@ pub struct Stage {
     over: bool,
 }
 
-/// The size of a screen that has room for these dialogs. It keeps the proportions that
-/// the viewer asked for. So the picture still fills the window over there, only smaller.
-fn room(asked: Size, dialogs: &[Window]) -> Size {
-    let Size(w, h) = asked;
-    let part = |points: i64, pixels: i32| points as f64 * f64::from(SCALE) / f64::from(pixels);
+/// The fewest pixels that are whole points at this scale. H.264 wants two at least.
+fn step(Scale(scale): Scale) -> i32 {
+    let common = (1..=120).rev().find(|n| scale % n == 0 && 120 % n == 0);
+    let pixels = scale / common.unwrap_or(1);
+    pixels * (1 + pixels % 2)
+}
+
+/// The screen that comes closest to this one. H.264 and decoders have their limits, and
+/// without whole points Hyprland would choose another scale. There are about as many
+/// points in any case, so that everything has the size that it should have.
+fn possible((Size(w, h), scale): (Size, Scale)) -> (Size, Scale) {
+    let size = rate::possible(w, h);
+    let Scale(ideal) = scale.resized(w, size.0);
+    let near = (0..ideal).flat_map(|away| [ideal - away, ideal + away].map(Scale));
+    let mut near = near.filter(|scale| step(*scale) <= ROUNDING);
+    let scale = near.next().unwrap_or(Scale::TWO);
+    let whole = |pixels: i32| pixels / step(scale) * step(scale);
+    (Size(whole(size.0), whole(size.1)), scale)
+}
+
+/// A screen that has room for these dialogs. It keeps the proportions that the viewer
+/// asked for. So the picture still fills the window over there, only smaller.
+fn room(asked: (Size, Scale), dialogs: &[Window]) -> (Size, Scale) {
+    let (Size(w, h), scale) = asked;
+    let part = |points: i64, pixels: i32| points as f64 * scale.pixels() / f64::from(pixels);
     let needs = |dialog: &Window| part(dialog.size.0, w).max(part(dialog.size.1, h));
     let most = dialogs.iter().map(needs).fold(1., f64::max);
     if most == 1. {
-        return asked;
+        return possible(asked);
     }
-    let grown = |pixels: i32| (f64::from(pixels / SCALE) * most).ceil() as i32 * SCALE;
-    rate::possible(grown(w), grown(h))
+    // Not a pixel less.
+    let grown = |pixels: i32| (f64::from(pixels) * most).ceil() as i32 + step(scale) - 1;
+    possible((Size(grown(w), grown(h)), scale))
 }
 
 /// What the viewer borrows from whoever sits here.
@@ -269,14 +290,15 @@ fn visible(name: &str, screen: &str, yes: bool) -> String {
 /// The workspace of a window needs a number, or Omarchy can't cope with it. A large
 /// one is out of the way, but Omarchy may still choose another. New windows open
 /// behind the first, so that they get a mirror of their own. Dialogs stay in front.
-fn rules(name: &str, Size(w, h): Size, place: &Place) -> String {
+fn rules(name: &str, (Size(w, h), scale): (Size, Scale), place: &Place) -> String {
     let position = match place {
         Place::Far(x, y) => format!("{x}x{y}"),
         Place::Beside => "auto-right".into(),
         Place::Of(screen) => return visible(name, screen, true),
     };
+    let scale = scale.pixels();
     let screen = format!(
-        "hl.monitor({{output=\"{name}\",mode=\"{w}x{h}@60\",position=\"{position}\",scale={SCALE}}}) {}",
+        "hl.monitor({{output=\"{name}\",mode=\"{w}x{h}@60\",position=\"{position}\",scale={scale}}}) {}",
         visible(name, name, true)
     );
     let Some(number) = number(name) else {
@@ -384,8 +406,8 @@ impl Stage {
         let mut stage = Self {
             name,
             screen: -1,
-            asked: size,
-            size,
+            asked: (size, Scale::TWO),
+            now: (size, Scale::TWO),
             place,
             bars: vec![],
             before,
@@ -412,7 +434,7 @@ impl Stage {
 
     /// Tells Hyprland about it. After a new configuration, it has forgotten.
     pub fn rule(&self) -> Result<()> {
-        windows::run(&rules(&self.name, self.size, &self.place))
+        windows::run(&rules(&self.name, self.now, &self.place))
     }
 
     /// The viewer goes on with another screen that was there before.
@@ -421,8 +443,8 @@ impl Stage {
         self.rule()
     }
 
-    pub fn resize(&mut self, size: Size) -> Result<()> {
-        self.asked = size;
+    pub fn resize(&mut self, size: Size, scale: Scale) -> Result<()> {
+        self.asked = (size, scale);
         self.settle(None)
     }
 
@@ -430,14 +452,14 @@ impl Stage {
     fn settle(&mut self, new: Option<&Window>) -> Result<()> {
         let mut dialogs = windows::all()?;
         dialogs.retain(|w| w.floating && w.fullscreen.0 == 0 && self.shows(w));
-        let size = match self.place {
+        let wanted = match self.place {
             Place::Far(..) => room(self.asked, &dialogs),
-            _ => self.asked,
+            _ => possible(self.asked),
         };
-        if size == self.size {
+        if wanted == self.now {
             dialogs.retain(|w| new.is_some_and(|new| new.address == w.address));
         } else {
-            self.size = size;
+            self.now = wanted;
             self.rule()?;
         }
         if dialogs.is_empty() {
@@ -445,7 +467,9 @@ impl Stage {
         }
         // They stay where they are, and that may be nowhere now.
         let begin = Instant::now();
-        let other = |s: Screen| s.pixels != (size.0.into(), size.1.into());
+        let (size, scale) = wanted;
+        let other =
+            |s: Screen| s.pixels != (size.0.into(), size.1.into()) || Scale::new(s.scale) != scale;
         while self.screen().is_some_and(other) && begin.elapsed() < RESIZING {
             thread::sleep(Duration::from_millis(4));
         }
@@ -455,7 +479,7 @@ impl Stage {
 
     /// A window has closed. If it was a dialog, nothing needs its room any more.
     pub fn less(&mut self) -> Result<()> {
-        if self.size == self.asked {
+        if self.now == possible(self.asked) {
             return Ok(());
         }
         self.settle(None)
@@ -521,7 +545,7 @@ impl Stage {
     pub fn join(&mut self, dialog: &Window) -> Result<()> {
         if !self.shows(dialog) {
             windows::run(&self.fetch(&dialog.address))?;
-        } else if room(self.size, std::slice::from_ref(dialog)) == self.size {
+        } else if room(self.now, std::slice::from_ref(dialog)) == self.now {
             // The app may have a reason for its place.
             return Ok(());
         }
@@ -557,8 +581,11 @@ impl Stage {
         window.screen == self.screen
     }
 
-    pub fn size(&self) -> Size {
-        self.size
+    /// In pixels, and in points.
+    pub fn size(&self) -> (Size, Size) {
+        let (size, scale) = self.now;
+        let points = |pixels: i32| (f64::from(pixels) / scale.pixels()).round() as i32;
+        (size, Size(points(size.0), points(size.1)))
     }
 
     /// Puts everything back and goes away.
@@ -744,20 +771,47 @@ mod tests {
             size: (w, h),
             ..Window::default()
         };
-        let asked = Size(1200, 800);
+        let two = |w, h| (Size(w, h), Scale::TWO);
+        let asked = two(1200, 800);
         assert_eq!(room(asked, &[]), asked);
         assert_eq!(room(asked, &[dialog(600, 400), dialog(300, 90)]), asked);
         // One is too wide, and the other one too high.
-        assert_eq!(room(asked, &[dialog(900, 90)]), Size(1800, 1200));
-        assert_eq!(
-            room(asked, &[dialog(900, 90), dialog(300, 800)]),
-            Size(2400, 1600)
-        );
-        let Size(w, h) = room(Size(1238, 758), &[dialog(875, 600)]);
-        assert!((1750..1980).contains(&w) && (1200..1210).contains(&h) && w % 2 + h % 2 == 0);
+        assert_eq!(room(asked, &[dialog(900, 90)]), two(1800, 1200));
+        let both = [dialog(900, 90), dialog(300, 800)];
+        assert_eq!(room(asked, &both), two(2400, 1600));
+        assert_eq!(room(two(1238, 758), &[dialog(875, 600)]), two(1960, 1200));
+        // With another scale, too. It doesn't grow again after that.
+        let asked = (Size(1000, 500), Scale(150));
+        let grown = room(asked, &[dialog(875, 300)]);
+        assert_eq!(grown, (Size(1100, 550), Scale(150)));
+        assert_eq!(room(grown, &[dialog(875, 300)]), grown);
         // A decoder has its limits.
-        let Size(w, h) = room(Size(4000, 600), &[dialog(900, 900)]);
-        assert!(w <= 4096 && h > 600);
+        let (Size(w, h), scale) = room(two(4000, 600), &[dialog(900, 900)]);
+        assert!(w <= 4096 && h > 600 && scale.0 < 240);
+    }
+
+    #[test]
+    fn screens_have_whole_points() {
+        for (size, scale, wanted) in [
+            (Size(1250, 875), 150, (Size(1250, 870), 150)),
+            (Size(1919, 1079), 120, (Size(1918, 1078), 120)),
+            (Size(1601, 901), 160, (Size(1600, 900), 160)),
+            (Size(2000, 1000), 225, (Size(1980, 990), 225)),
+            // Hyprland would have to throw away too much.
+            (Size(1600, 900), 204, (Size(1600, 900), 200)),
+            // As many points in fewer pixels.
+            (Size(5120, 2880), 240, (Size(4096, 2304), 192)),
+        ] {
+            let (size, Scale(scale)) = possible((size, Scale(scale)));
+            assert_eq!((size, scale), wanted);
+            assert_eq!(possible((size, Scale(scale))), (size, Scale(scale)));
+        }
+        for scale in 30..=1200 {
+            let (Size(w, h), scale) = possible((Size(1501, 903), Scale(scale)));
+            let whole = |pixels: i32| pixels % 2 == 0 && pixels * 120 % scale.0 == 0;
+            assert!(whole(w) && whole(h), "{w}x{h} at {scale:?}");
+            assert!(w > 1501 - 34 && h > 903 - 34, "{w}x{h} at {scale:?}");
+        }
     }
 
     #[test]
@@ -813,10 +867,10 @@ mod tests {
     #[test]
     fn a_workspace_out_of_the_way() {
         let place = Place::Far(-5000, -10_000);
-        let lua = rules("omaportal-12", Size(2400, 1600), &place);
+        let lua = rules("omaportal-12", (Size(2400, 1600), Scale(150)), &place);
         for part in [
             "workspace=\"9012\",monitor=\"omaportal-12\"",
-            "mode=\"2400x1600@60\",position=\"-5000x-10000\",scale=2",
+            "mode=\"2400x1600@60\",position=\"-5000x-10000\",scale=1.25",
             "match={workspace=\"m[omaportal-12]\",float=false}",
             "match={workspace=\"m[omaportal-12]\"},no_screen_share=false,enabled=true",
         ] {
@@ -826,11 +880,12 @@ mod tests {
 
     #[test]
     fn screens_for_a_desktop() {
-        let lua = rules(DESKTOP, Size(2400, 1600), &Place::Beside);
+        let lua = rules(DESKTOP, (Size(2400, 1600), Scale::TWO), &Place::Beside);
         assert!(lua.contains("mode=\"2400x1600@60\",position=\"auto-right\",scale=2"));
         assert!(!lua.contains("workspace_rule") && !lua.contains("no_anim"));
         // This one belongs to someone else.
-        let lua = rules("omaportal-guest-1", Size(0, 0), &Place::Of("eDP-1".into()));
+        let none = (Size(0, 0), Scale::TWO);
+        let lua = rules("omaportal-guest-1", none, &Place::Of("eDP-1".into()));
         assert_eq!(
             lua,
             "hl.window_rule({name=\"omaportal-guest-1-visible\",match={workspace=\"m[eDP-1]\"},\

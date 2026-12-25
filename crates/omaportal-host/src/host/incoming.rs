@@ -141,7 +141,7 @@ fn current_input(cmd: Command, g: u64, actual: u64) -> bool {
                 | Picture(_)
                 | Menu(_)
                 | Link(_)
-                | Resize(_)
+                | Resize(..)
         )
 }
 #[test]

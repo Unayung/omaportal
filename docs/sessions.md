@@ -61,6 +61,19 @@ the app hangs at that moment, the next mirror of the window puts it back. A
 window that opened during the mirror has no place to go back to, so it keeps the
 size it has.
 
+### How large everything is
+
+A mirror is as large as the window that it is in, counted in points and not in
+pixels. So the text of an app from the other computer is as large as that of the
+apps around it, on a laptop's display as well as on an external one with another
+scale. It adapts when you move the mirror from one to the other.
+
+A Mac draws everything with two pixels for each point and sends only as many as
+your screen has. A computer with Hyprland gives its hidden screen the same scale
+as yours, which keeps the text sharp with any of them. If a window is too large
+for the stage, such as one that fills an ultrawide display, everything in it is a
+bit larger.
+
 ### Companion windows and blocked input
 
 Some Mac apps open detached secondary windows (for example, Quick Look

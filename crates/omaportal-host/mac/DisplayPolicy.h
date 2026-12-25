@@ -1,4 +1,5 @@
 #pragma once
+#include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -60,6 +61,21 @@ static inline uint32_t uniquePrimary(const uint32_t *ids, uint32_t count,
 static inline bool sameMain(MainTarget bound, MainTarget current) {
     return !bound.id || (bound.id == current.id && bound.width == current.width &&
                          bound.height == current.height);
+}
+
+typedef struct {
+    int width, height;
+    bool retina;
+} VirtualMode;
+
+// For a picture of this size, whose viewer shows a point with so many pixels. macOS
+// draws it with two or with one. Two are better for anything above one, if there is
+// room for them. Otherwise, points are pixels, since enlarging would only blur them.
+static inline VirtualMode virtualMode(int width, int height, double pixels, int limit) {
+    VirtualMode mode = {(int)round(width / pixels), (int)round(height / pixels), pixels > 1};
+    if (!mode.retina || 2 * mode.width > limit || 2 * mode.height > limit)
+        return (VirtualMode){width, height, false};
+    return mode;
 }
 
 static inline bool mainSize(MainTarget target, int limit, int *width, int *height) {

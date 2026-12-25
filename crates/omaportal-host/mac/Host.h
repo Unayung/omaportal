@@ -34,7 +34,7 @@ void startWindow(SCWindow *target, int rate, bool allowed);
 void startWindowVideo(SCWindow *target, int width, int height, int rate, bool showCursor);
 void trackWindow(void);
 void restoreWindow(void);
-bool resizeWindow(int w, int h);
+bool resizeWindow(int w, int h, double density);
 CGRect inputBounds(CGDirectDisplayID display);
 // The kind w stands for more of a scroll that was delivered as W before.
 bool deliverInput(CGEventRef event, uint8_t kind, bool down);

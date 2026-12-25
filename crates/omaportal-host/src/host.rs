@@ -383,7 +383,7 @@ fn read(screen: u32, allowed: bool) {
                     }
                     system::menu(row as u32);
                 }
-                Command::Resize(size) if !out.view => system::resize(size),
+                Command::Resize(size, scale) if !out.view => system::resize(size, scale),
                 _ if allowed => hands.apply(cmd),
                 _ => {}
             },

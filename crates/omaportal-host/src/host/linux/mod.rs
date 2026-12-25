@@ -22,7 +22,7 @@ mod whole;
 mod windows;
 
 use super::output::Feedback;
-use crate::protocol::{LINUX, Size};
+use crate::protocol::{LINUX, Scale, Size};
 use anyhow::{Result, bail};
 use omaportal_session::hyprland;
 use std::{
@@ -138,8 +138,8 @@ pub fn focused() -> bool {
 pub fn focus() {
     focused();
 }
-pub fn resize(size: Size) {
-    whole::resize(size).unwrap_or_else(|| mirror::resize(size));
+pub fn resize(size: Size, scale: Scale) {
+    whole::resize(size, scale).unwrap_or_else(|| mirror::resize(size, scale));
 }
 
 /// The viewer says what it runs on and whose it is.

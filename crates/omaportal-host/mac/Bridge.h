@@ -83,7 +83,8 @@ void omaportalNotifications(void);
 void openNotification(uint32_t number);
 // Whether Omaportal Links is the default browser.
 bool linksComeHere(void);
-void requestResize(int32_t width, int32_t height);
+// The scale is how many pixels make a point, in parts of 120.
+void requestResize(int32_t width, int32_t height, int32_t scale);
 _Noreturn void omaportalExit(int32_t code);
 
 // Rust callbacks

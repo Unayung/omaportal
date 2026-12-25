@@ -74,6 +74,27 @@ static void staleInput(void) {
     assert(mainAction(true, true, &positioned, 'W', 1) == PostInput);
 }
 
+static void virtualModes(void) {
+    struct {
+        int width, height;
+        double pixels;
+        VirtualMode mode;
+    } all[] = {
+        {3024, 1964, 2, {1512, 982, true}},
+        {4096, 2304, 2, {2048, 1152, true}},
+        {1920, 1080, 1.25, {1536, 864, true}},
+        {1920, 1080, 1, {1920, 1080, false}},
+        // Twice as many pixels would be too many.
+        {3440, 1440, 1.25, {3440, 1440, false}},
+        {3000, 2000, 3, {1000, 667, true}},
+    };
+    for (unsigned i = 0; i < sizeof all / sizeof *all; i++) {
+        VirtualMode mode = virtualMode(all[i].width, all[i].height, all[i].pixels, 4096);
+        assert(mode.width == all[i].mode.width && mode.height == all[i].mode.height &&
+               mode.retina == all[i].mode.retina);
+    }
+}
+
 int main(void) {
     assert(appleShareDisplay(0x6161706c, 0x1234));
     assert(!appleShareDisplay(0x6267, 1));
@@ -82,5 +103,6 @@ int main(void) {
     sleepAndWake();
     selectPrimary();
     followPrimary();
+    virtualModes();
     staleInput();
 }

@@ -1257,7 +1257,7 @@ mod tests {
         mac.tx.paste(None)?;
         for cmd in [
             Command::Key(2, true, false, 0),
-            Command::Resize(crate::protocol::Size(640, 480)),
+            Command::Resize(crate::protocol::Size(640, 480), crate::protocol::Scale(150)),
             Command::Menu(0),
             Command::Menu(3),
             Command::Link(1),
@@ -1267,7 +1267,7 @@ mod tests {
         mac.tx.drag_out()?;
         mac.tx.focus_lost(false)?;
         release.send(())?;
-        mac.expect(&["I 7 S 640 480", "I 7 N 0", "I 7 H 1", "I 7 D", "I 7 R 0 0 0 0"])
+        mac.expect(&["I 7 S 640 480 150", "I 7 N 0", "I 7 H 1", "I 7 D", "I 7 R 0 0 0 0"])
     }
 
     #[test]

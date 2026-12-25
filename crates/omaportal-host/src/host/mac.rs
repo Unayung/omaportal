@@ -1,7 +1,7 @@
 //! What is different on macOS. Objective-C does the work, and Bridge.h says what
 //! both sides promise each other.
 use super::{Desktop, output::Feedback, service};
-use crate::protocol::{COMMAND, MAC, Size};
+use crate::protocol::{COMMAND, MAC, Scale, Size};
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     env,
@@ -53,7 +53,7 @@ unsafe extern "C" {
     fn useMenu(number: u32);
     fn omaportalNotifications();
     fn openNotification(number: u32);
-    fn requestResize(width: i32, height: i32);
+    fn requestResize(width: i32, height: i32, scale: i32);
     fn omaportalExit(code: i32) -> !;
     fn omaportalRunQueries();
     fn omaportalQuery(kind: *const c_char, wid: u32, pid: i32, out: *mut c_void);
@@ -276,8 +276,8 @@ pub fn mute(mute: bool) {
 pub fn picture(codec: i32) {
     unsafe { selectPicture(codec) };
 }
-pub fn resize(Size(w, h): Size) {
-    unsafe { requestResize(w, h) };
+pub fn resize(Size(w, h): Size, Scale(scale): Scale) {
+    unsafe { requestResize(w, h, scale) };
 }
 
 pub fn opened_by_mirror(pid: i32) -> bool {

@@ -9,12 +9,12 @@ use super::{
     hands::Hands,
     keys, rate, screens,
     sign::{self, Seen},
-    stage::{SCALE, Stage, lua},
+    stage::{Stage, lua},
     video,
     windows::{self, Window},
 };
 use crate::protocol::{
-    COMMAND, Size,
+    COMMAND, Scale, Size,
     wire::{CHILD_WINDOW, END},
 };
 use anyhow::{Context, Result, anyhow, bail};
@@ -57,9 +57,10 @@ pub fn worthwhile(window: &Window) -> bool {
     window.size.0 >= 100 && window.size.1 >= 60
 }
 
-/// The size of a stage that shows this window as it is.
+/// The size of a stage that shows this window as it is, until the viewer says what it
+/// wants.
 fn size(window: &Window) -> Size {
-    let pixels = |points: i64| points.clamp(100, 2048) as i32 * SCALE;
+    let pixels = |points: i64| points.clamp(100, 2048) as i32 * 2;
     let (w, h) = rate::fit(pixels(window.size.0), pixels(window.size.1));
     Size(w, h)
 }
@@ -133,7 +134,7 @@ fn show(mut stage: Stage, window: Window, name: String, rate: i32, allowed: bool
     let camera = Camera::new(&Subject::Screen(&stage.name), true)?;
     let hands = allowed.then(|| Hands::new(&stage.name, false));
     let hands = hands.transpose()?;
-    let size = stage.size();
+    let (size, points) = stage.size();
     let app = window.pid;
     let session = SESSION.get_or_init(|| Session {
         stage: Mutex::new(stage),
@@ -143,7 +144,7 @@ fn show(mut stage: Stage, window: Window, name: String, rate: i32, allowed: bool
         focused: AtomicBool::new(screens::locked()),
     });
     sign::show(Seen::App(name), allowed);
-    greet(size, Size(size.0 / SCALE, size.1 / SCALE), 0, allowed);
+    greet(size, points, 0, allowed);
     video::start(rate, |error| fail(&error));
     audio::start(app);
     thread::spawn(|| session.follow(events));
@@ -363,12 +364,11 @@ pub fn paste() -> i32 {
     keys::shortcut(b'K', PASTE, COMMAND, terminal)
 }
 
-pub fn resize(Size(w, h): Size) {
-    if let Some(session) = SESSION.get() {
-        let (w, h) = rate::fit(w & !1, h & !1);
-        if let Err(error) = session.stage().resize(Size(w, h)) {
-            eprintln!("Could not resize: {error}");
-        }
+pub fn resize(size: Size, scale: Scale) {
+    if let Some(session) = SESSION.get()
+        && let Err(error) = session.stage().resize(size, scale)
+    {
+        eprintln!("Could not resize: {error}");
     }
 }
 

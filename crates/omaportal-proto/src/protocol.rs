@@ -34,6 +34,29 @@ impl Size {
     }
 }
 
+/// How many pixels make a point, in parts of 120. That is how Wayland counts, and a Mac
+/// has one or two of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Scale(pub i32);
+impl Scale {
+    const ONE: f64 = 120.;
+    /// Until the viewer says something else.
+    pub const TWO: Self = Self(240);
+    pub fn new(pixels: f64) -> Self {
+        Self((pixels * Self::ONE).round() as i32)
+    }
+    pub fn valid(self) -> bool {
+        (30..=1200).contains(&self.0)
+    }
+    pub fn pixels(self) -> f64 {
+        f64::from(self.0) / Self::ONE
+    }
+    /// The same points in a picture of another size.
+    pub fn resized(self, from: i32, to: i32) -> Self {
+        Self::new(self.pixels() * f64::from(to) / f64::from(from))
+    }
+}
+
 // What Command::Offer says is on the Linux clipboard.
 pub const TEXT: i32 = 1;
 pub const IMAGE: i32 = 2;
@@ -203,7 +226,8 @@ pub enum Command {
     Group,
     Close,
     Mute(bool),
-    Resize(Size),
+    /// How large the picture should be, and how large a point is in it.
+    Resize(Size, Scale),
     Reset,
     Key(i32, bool, bool, i32),
     /// What an input method on Linux composed. Only for a host with that
@@ -236,7 +260,7 @@ impl fmt::Display for Command {
             Group => write!(f, "G"),
             Close => write!(f, "Q"),
             Mute(b) => write!(f, "U {}", b as u8),
-            Resize(Size(w, h)) => write!(f, "S {w} {h}"),
+            Resize(Size(w, h), Scale(scale)) => write!(f, "S {w} {h} {scale}"),
             Reset => write!(f, "R 0 0 0 0"),
             Key(k, d, r, m) => write!(f, "K {k} {} {} {m}", d as u8, r as u8),
             Text(text) => {
@@ -312,8 +336,9 @@ impl std::str::FromStr for Command {
             }
             Some("S") => {
                 let size = Size(number()?, number()?);
-                ensure!(size.valid());
-                Resize(size)
+                let scale = Scale(number()?);
+                ensure!(size.valid() && scale.valid());
+                Resize(size, scale)
             }
             _ => {
                 let (a, b, c, m) = (number()?, number()?, number()?, number()?);
@@ -437,6 +462,16 @@ mod tests {
         }
     }
     #[test]
+    fn scales() {
+        assert_eq!(Scale::new(2.), Scale::TWO);
+        assert_eq!(Scale::new(1.3333334), Scale(160));
+        assert_eq!(Scale(150).pixels(), 1.25);
+        // Half as many pixels for the same points.
+        assert_eq!(Scale::TWO.resized(5120, 2560), Scale(120));
+        // One that was odd.
+        assert_eq!(Scale(150).resized(1253, 1252), Scale(150));
+    }
+    #[test]
     fn commands() {
         for cmd in [
             Clipboard,
@@ -446,7 +481,7 @@ mod tests {
             Group,
             Close,
             Mute(true),
-            Resize(Size(640, 400)),
+            Resize(Size(640, 400), Scale(150)),
             Reset,
             Key(8, true, false, COMMAND),
             Text(Typed::new("中 文").unwrap()),
@@ -492,7 +527,9 @@ mod tests {
             "T 0a",
             "T 61 61",
             "A A",
-            "S 641 400",
+            "S 641 400 240",
+            "S 640 400",
+            "S 640 400 0",
         ] {
             assert!(invalid.parse::<Command>().is_err());
         }

@@ -31,7 +31,7 @@ mod typing;
 mod video;
 
 use crate::helper::{Said, reap_within};
-use crate::protocol::{Command, Size};
+use crate::protocol::{Command, Scale, Size};
 use crate::trouble::{self, Kind, Trouble};
 use crate::versions;
 use anyhow::{Context, Result, ensure};
@@ -621,7 +621,7 @@ struct Frames {
 // Wayland can leave the window at its creation size until the first buffer
 // is committed. Never resize a Mac app to that provisional geometry.
 struct Resize {
-    requested: Size,
+    requested: (Size, Scale),
     waiting_for_frame: bool,
     pending: Option<Instant>,
 }
@@ -629,7 +629,7 @@ struct Resize {
 impl Resize {
     fn new(size: Size, window: bool, now: Instant) -> Self {
         Self {
-            requested: size,
+            requested: (size, Scale::TWO),
             waiting_for_frame: window,
             pending: (!window).then_some(now),
         }
@@ -640,8 +640,8 @@ impl Resize {
         now: Instant,
         presented: bool,
         changed: bool,
-        pixels: impl FnOnce() -> Size,
-    ) -> Option<Size> {
+        window: impl FnOnce() -> (Size, Scale),
+    ) -> Option<(Size, Scale)> {
         if self.waiting_for_frame {
             if !presented {
                 return None;
@@ -655,12 +655,15 @@ impl Resize {
             return None;
         }
         self.pending = None;
-        let size = pixels().fit()?;
-        if size == self.requested {
+        let (pixels, scale) = window();
+        let size = pixels.fit()?;
+        // As many points as in any other window of this size, whatever the picture has.
+        let wanted = (size, scale.resized(pixels.0, size.0));
+        if wanted == self.requested {
             return None;
         }
-        self.requested = size;
-        Some(size)
+        self.requested = wanted;
+        Some(wanted)
     }
 }
 
@@ -798,14 +801,14 @@ fn render(
             }
         }
         if let Some(resize) = &mut resize
-            && let Some(size) =
+            && let Some((size, scale)) =
                 resize.poll(Instant::now(), frames.count > 0, change.resized, || {
                     d.remember_size();
-                    d.pixels()
+                    (d.pixels(), d.scale())
                 })
             && follows
         {
-            tx.send(Command::Resize(size))?;
+            tx.send(Command::Resize(size, scale))?;
         }
         if let Some(m) = &mut metrics {
             m.sample(frames.count, stream.bytes(), || stream.telemetry(tx));
@@ -899,16 +902,33 @@ mod tests {
         assert_eq!(resize.poll(at(550), true, false, provisional), None);
         assert_eq!(resize.poll(at(630), true, true, provisional), None);
         assert_eq!(resize.poll(at(750), true, false, provisional), None);
-        assert_eq!(resize.poll(at(810), true, false, || Size(2851, 1779)), None);
+        let odd = || (Size(2851, 1779), Scale::TWO);
+        assert_eq!(resize.poll(at(810), true, false, odd), None);
 
         // A later drag still follows the final size exactly once.
         assert_eq!(resize.poll(at(900), true, true, provisional), None);
         assert_eq!(resize.poll(at(1020), true, true, provisional), None);
         assert_eq!(
-            resize.poll(at(1200), true, false, || Size(1601, 901)),
-            Some(Size(1600, 900))
+            resize.poll(at(1200), true, false, || (Size(1601, 901), Scale::TWO)),
+            Some((Size(1600, 900), Scale::TWO))
         );
         assert_eq!(resize.poll(at(1500), true, false, provisional), None);
+
+        // The same pixels are more points on another screen.
+        assert_eq!(resize.poll(at(1600), true, true, provisional), None);
+        assert_eq!(
+            resize.poll(at(1800), true, false, || (Size(1601, 901), Scale(150))),
+            Some((Size(1600, 900), Scale(150)))
+        );
+        // Neither the largest nor the smallest pictures change how many there are.
+        for (pixels, wanted) in [
+            (Size(5120, 2880), (Size(4096, 2304), Scale(192))),
+            (Size(480, 300), (Size(640, 400), Scale(320))),
+        ] {
+            resize.pending = Some(start);
+            let poll = resize.poll(at(2000), true, false, || (pixels, Scale::TWO));
+            assert_eq!(poll, Some(wanted));
+        }
     }
 
     #[test]
@@ -916,10 +936,10 @@ mod tests {
         let start = Instant::now();
         let later = start + Duration::from_millis(180);
         let mut mirror = Resize::new(Size(1416, 1778), true, start);
-        let pixels = || Size(2850, 1778);
-        assert_eq!(mirror.poll(start, true, false, pixels), None);
-        assert_eq!(mirror.poll(later, true, false, pixels), Some(pixels()));
+        let window = || (Size(2850, 1778), Scale::TWO);
+        assert_eq!(mirror.poll(start, true, false, window), None);
+        assert_eq!(mirror.poll(later, true, false, window), Some(window()));
         let mut desktop = Resize::new(Size(1280, 800), false, start);
-        assert_eq!(desktop.poll(later, false, false, pixels), Some(pixels()));
+        assert_eq!(desktop.poll(later, false, false, window), Some(window()));
     }
 }

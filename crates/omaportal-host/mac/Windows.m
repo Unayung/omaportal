@@ -617,13 +617,23 @@ static void fitMirror(CGSize requested) {
     [place.lock unlock];
 }
 
-bool resizeWindow(int w, int h) {
+// Pixels of a point on the viewer's screen. Only for the main thread.
+static double viewerDensity = 2;
+static CGSize pixels(CGRect window);
+
+bool resizeWindow(int w, int h, double density) {
     if (!mirror.selected)
         return false;
-    if (mirror.window)
-        dispatch_async(dispatch_get_main_queue(), ^{
-            fitMirror(CGSizeMake(w / 2., h / 2.));
-        });
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (viewerDensity != density) {
+            // The window may keep its size, so this doesn't follow from it.
+            viewerDensity = density;
+            CGSize size = pixels(inputBounds(0));
+            resizeCapture(size.width, size.height);
+        }
+        if (mirror.window)
+            fitMirror(CGSizeMake(w / density, h / density));
+    });
     return true;
 }
 
@@ -781,7 +791,7 @@ static CGSize pixels(CGRect window) {
     if (mode && CGDisplayModeGetWidth(mode))
         density = (CGFloat)CGDisplayModeGetPixelWidth(mode) / CGDisplayModeGetWidth(mode);
     CGDisplayModeRelease(mode);
-    return pictureSize(window.size, density, MAX_DIMENSION);
+    return pictureSize(window.size, density, MAX_DIMENSION, viewerDensity);
 }
 
 // Scan on-screen windows of the owning app in front-to-back order, updating

@@ -11,7 +11,10 @@ use super::{
     stage::{self, Stage, lua},
     video, windows,
 };
-use crate::{host::output, protocol::Size};
+use crate::{
+    host::output,
+    protocol::{Scale, Size},
+};
 use anyhow::{Context, Result, anyhow, ensure};
 use omaportal_session::hyprland;
 use std::{
@@ -207,13 +210,12 @@ pub fn text(text: &str) -> Option<bool> {
 }
 
 /// Only the screen that is here for the viewer can have another size.
-pub fn resize(Size(w, h): Size) -> Option<()> {
+pub fn resize(size: Size, scale: Scale) -> Option<()> {
     let session = SESSION.get()?;
-    if let Some(stage) = session.stage.as_ref().filter(|_| !session.own) {
-        let (w, h) = rate::fit(w & !1, h & !1);
-        if let Err(error) = stage.lock().unwrap().resize(Size(w, h)) {
-            eprintln!("Could not resize: {error}");
-        }
+    if let Some(stage) = session.stage.as_ref().filter(|_| !session.own)
+        && let Err(error) = stage.lock().unwrap().resize(size, scale)
+    {
+        eprintln!("Could not resize: {error}");
     }
     Some(())
 }

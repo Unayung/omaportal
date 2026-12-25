@@ -98,28 +98,34 @@ static CGVirtualDisplay *monitor;
 static CGDirectDisplayID screen;
 static int width, height;
 
+// Pixels of a point on the viewer's screen.
+static double density = 2;
+
 static BOOL canResize;
 
-static BOOL applyMode(int width, int height) {
+static BOOL applyMode(int width, int height, double density) {
+    VirtualMode mode = virtualMode(width, height, density, MAX_DIMENSION);
     CGVirtualDisplaySettings *settings = [CGVirtualDisplaySettings new];
-    settings.hiDPI = 1;
-    settings.modes = @[ [[CGVirtualDisplayMode alloc] initWithWidth:width / 2
-                                                             height:height / 2
+    settings.hiDPI = mode.retina;
+    settings.modes = @[ [[CGVirtualDisplayMode alloc] initWithWidth:mode.width
+                                                             height:mode.height
                                                         refreshRate:60] ];
     return [monitor applySettings:settings];
 }
 
-void requestResize(int w, int h) {
-    if (resizeWindow(w, h) || !canResize)
+void requestResize(int w, int h, int scale) {
+    double wanted = scale / 120.;
+    if (resizeWindow(w, h, wanted) || !canResize)
         return;
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (width == w && height == h)
+        if (width == w && height == h && density == wanted)
             return;
-        if (!applyMode(w, h))
+        if (!applyMode(w, h, wanted))
             return;
         omaportalGeometryChanged();
         width = w;
         height = h;
+        density = wanted;
         resizeCapture(w, h);
     });
 }
@@ -138,7 +144,7 @@ static bool createDisplay(unsigned serial, NSString *name) {
     d.maxPixelsHigh = MAX_DIMENSION;
     d.sizeInMillimeters = CGSizeMake(width * 0.115, height * 0.115);
     monitor = [[CGVirtualDisplay alloc] initWithDescriptor:d];
-    if (!applyMode(width, height))
+    if (!applyMode(width, height, density))
         return false;
     screen = monitor.displayID;
     return screen != kCGNullDirectDisplay;

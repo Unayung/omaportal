@@ -6,7 +6,7 @@ use super::{
     style::{self, style},
     system::{self, canvas::Image, codec::Frame, screen::Screen},
 };
-use crate::protocol::Size;
+use crate::protocol::{Scale, Size};
 
 use anyhow::{Result, ensure};
 use omaportal_session::look::Color;
@@ -108,10 +108,23 @@ pub(super) unsafe fn upload_surface(
     Ok(())
 }
 
-unsafe fn set_letterbox(r: *mut SDL_Renderer, Size(w, h): Size) -> Result<()> {
+/// How a picture gets into the window. If only a few pixels are missing, it stays as it
+/// is, because text gets blurred by even a little scaling.
+fn presentation(picture: Size, room: Size) -> SDL_RendererLogicalPresentation {
+    let nearly = |picture, room| (picture..picture + 32).contains(&room);
+    if nearly(picture.0, room.0) && nearly(picture.1, room.1) {
+        SDL_LOGICAL_PRESENTATION_INTEGER_SCALE
+    } else {
+        SDL_LOGICAL_PRESENTATION_LETTERBOX
+    }
+}
+
+unsafe fn set_letterbox(r: *mut SDL_Renderer, size: Size) -> Result<()> {
+    let mut room = Size(0, 0);
     ensure!(
         unsafe {
-            SDL_SetRenderLogicalPresentation(r, w, h, SDL_LOGICAL_PRESENTATION_LETTERBOX)
+            SDL_GetRenderOutputSize(r, &mut room.0, &mut room.1)
+                && SDL_SetRenderLogicalPresentation(r, size.0, size.1, presentation(size, room))
         },
         error()
     );
@@ -487,6 +500,13 @@ impl Display {
         }
         s
     }
+    /// How large everything else is on this screen.
+    pub fn scale(&self) -> Scale {
+        match unsafe { SDL_GetWindowDisplayScale(self.window) } {
+            scale if scale > 0. => Scale::new(scale.into()),
+            _ => Scale::TWO,
+        }
+    }
     /// Window coordinates of a point on the Mac, in pointer units.
     pub fn place(&self, x: u16, y: u16) -> Option<(f32, f32)> {
         let Size(w, h) = self.size;
@@ -535,6 +555,8 @@ impl Display {
     pub fn present(&mut self, ui: Option<Overlays>) -> Result<()> {
         let r = self.renderer;
         unsafe {
+            // The window may have another size since the last one.
+            set_letterbox(r, self.size)?;
             clear(r, self.full())?;
             ensure!(SDL_RenderTexture(r, self.screen.texture(), null(), null()), error());
             if let Some(Overlays {

@@ -28,7 +28,7 @@ doesn't matter whether PulseAudio or PipeWire plays it.
 
 | What you open | What the other computer does |
 | --- | --- |
-| An app or a window | The window moves to a hidden screen that is as large as your window here, and fills it. |
+| An app or a window | The window moves to a hidden screen that is as large as your window here, with [the same scale](sessions.md#how-large-everything-is), and fills it. |
 | `omaportal desktop` | You see the screen that is in front, as it is. |
 | `omaportal desktop --virtual` | There is one more screen in the size of your window. |
 
