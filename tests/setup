@@ -34,7 +34,7 @@ class Connecting(Lab):
         self.in_order(text, "Wake it", "needs a key of its own", "ssh-ed25519 test-key sam", "Remote Login",
                       "ssh-keygen -lf", "Type your password", "Connected to sam@studio", "building the app",
                       "installed version", "allow Screen & System Audio", "Accessibility is allowed",
-                      "studio is ready")
+                      "studio is ready. Open")
         self.assertEqual(self.events(), [f"made {self.home}/.ssh/id_ed25519", "signed in to sam@studio with a password",
                                          "launcher --add-machine sam@studio"])
         self.assertEqual((self.studio / ".ssh/authorized_keys").read_text(), "ssh-ed25519 test-key sam\n")
@@ -337,7 +337,7 @@ class Macs(Lab):
             self.assertIsNone(tool.poll())
         tool.send_signal(signal.SIGINT)
         text = tool.communicate(timeout=60)[0]
-        self.in_order(text, "Unlock studio from here", "studio is ready")
+        self.in_order(text, "Unlock studio from here", "studio is ready as soon as you have allowed that")
         self.assertEqual(tool.returncode, 0)
 
     def test_a_newer_one_stays_newer(self):

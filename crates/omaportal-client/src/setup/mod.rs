@@ -98,7 +98,7 @@ fn setup(host: Option<&str>) -> Result<()> {
         .filter(|m| computer.lacks_tools() && m.host != host);
     let others: Vec<_> = others.filter_map(|m| meet(m, &source).ok()).collect();
     computer.install(&others.iter().collect::<Vec<_>>(), false)?;
-    computer.prepare()?;
+    let allowed = computer.prepare()?;
     if !saved.iter().any(|m| m.host == host) {
         let mut launcher = Command::new(settings::program("omaportal-launcher"));
         let added = launcher.args(["--add-machine", &host]).output()?;
@@ -106,7 +106,12 @@ fn setup(host: Option<&str>) -> Result<()> {
         ensure!(added.status.success(), "Could not save it. {}", said.trim());
     }
     let name = &computer.name;
-    println!("\n{name} is ready. Open its apps with omaportal launcher.");
+    let when = if allowed {
+        ""
+    } else {
+        " as soon as you have allowed that"
+    };
+    println!("\n{name} is ready{when}. Open its apps with omaportal launcher.");
     Ok(())
 }
 

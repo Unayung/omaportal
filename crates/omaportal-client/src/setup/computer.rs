@@ -219,11 +219,12 @@ impl<'s> Computer<'s> {
         Ok(result)
     }
 
-    /// Everything else that it takes to open its windows.
-    pub fn prepare(&self) -> Result<()> {
+    /// Everything else that it takes to open its windows. Says whether that is allowed
+    /// over there by now.
+    pub fn prepare(&self) -> Result<bool> {
         match self.system {
             System::Mac => mac::prepare(self),
-            System::Linux => linux::prepare(self),
+            System::Linux => linux::prepare(self).map(|()| true),
         }
     }
 

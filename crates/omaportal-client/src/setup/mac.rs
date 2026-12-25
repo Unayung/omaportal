@@ -229,8 +229,8 @@ fn permissions(mac: &Computer) -> Result<HashMap<String, bool>> {
         .collect())
 }
 
-/// Waits until macOS lets Omaportal do its work.
-pub fn allow(mac: &Computer) -> Result<()> {
+/// Waits until macOS lets Omaportal do its work, and says whether it does.
+pub fn allow(mac: &Computer) -> Result<bool> {
     let is_given = |given: &HashMap<_, _>, word: &str| given.get(word) == Some(&true);
     let mut given = permissions(mac)?;
     let missing = PERMISSIONS
@@ -238,7 +238,7 @@ pub fn allow(mac: &Computer) -> Result<()> {
         .filter(|(word, _)| !is_given(&given, word));
     let missing: Vec<_> = missing.map(|(_, name)| *name).collect();
     if missing.is_empty() {
-        return Ok(());
+        return Ok(true);
     }
     mac.run(&["permissions"])?;
     println!(
@@ -247,7 +247,7 @@ pub fn allow(mac: &Computer) -> Result<()> {
         missing.join(" and ")
     );
     if !attended() {
-        return Ok(());
+        return Ok(false);
     }
     println!("Waiting for that. Ctrl+C stops waiting. You can allow it any time later.");
     wait_until(|| {
@@ -259,12 +259,11 @@ pub fn allow(mac: &Computer) -> Result<()> {
         }
         given = now;
         Ok(PERMISSIONS.iter().all(|(word, _)| is_given(&given, word)))
-    })?;
-    Ok(())
+    })
 }
 
-pub fn prepare(mac: &Computer) -> Result<()> {
-    allow(mac)?;
+pub fn prepare(mac: &Computer) -> Result<bool> {
+    let allowed = allow(mac)?;
     let name = &mac.name;
     if !mac.known("firewall").is_empty() {
         println!(
@@ -298,7 +297,8 @@ pub fn prepare(mac: &Computer) -> Result<()> {
         "\nmacOS now asks about the default browser on that Mac's screen. Choose Omaportal Links \
          there.\nWaiting for that. Ctrl+C stops waiting.",
         "Links open here now.",
-    )
+    )?;
+    Ok(allowed)
 }
 
 /// Something that isn't needed, and that somebody has to turn on over there.
