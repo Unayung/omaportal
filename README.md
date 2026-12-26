@@ -29,7 +29,7 @@ sound](https://github.com/Unayung/omaportal/raw/media/portal-line-keynote.mp4).
 On Linux, Omaportal wears the theme of [Omarchy](https://omarchy.org), and works on other
 Wayland desktops, too. It isn't an official part of Omarchy.
 
-**Source alpha.** Start with a computer you control, awake and signed in, and
+**Alpha.** Start with a computer you control, awake and signed in, and
 another one that can reach it over SSH. Both share its real session. Someone who
 sits there can see your work, change focus or move the pointer. Copy and paste can
 replace either clipboard.
@@ -69,17 +69,15 @@ page, and Chromium on Omarchy doesn't. One letter in Neovim fixes it.
 
 ## Install
 
-> **There is no release yet**, so the first command finds nothing to download. Until
-> then, [build it from source](docs/install.md#from-source).
-
 Two commands on the computer that you sit at do it. The second one also installs
 Omaportal on the other one and says what is left for you to do there. Nothing has to be
 compiled.
 
 ### 1. Install it here
 
-Use macOS 15 or later, or a Wayland desktop with Debian 13, Ubuntu 26.04, Fedora 44,
-Arch Linux or something newer. As your own user, without root, run
+Use a Mac with Apple silicon and macOS 15 or newer, or a Wayland desktop on an x86-64 or
+ARM computer with Debian 13, Ubuntu 26.04, Fedora 44, Arch Linux or something newer. As
+your own user, without root, run
 
 ```sh
 curl -fsSL https://github.com/Unayung/omaportal/releases/latest/download/install.sh | sh
@@ -87,7 +85,8 @@ curl -fsSL https://github.com/Unayung/omaportal/releases/latest/download/install
 
 If something is missing, it names the command that gets it. There is also [a
 package for Arch Linux](docs/install.md#as-a-package-of-arch-linux) and [a way to build
-everything yourself](docs/install.md#from-source).
+everything yourself](docs/install.md#from-source), which a Mac with an Intel processor
+needs.
 
 ### 2. Let it reach the other one
 
@@ -111,12 +110,18 @@ computer and installs Omaportal there. On a Mac, it then opens a window. Allow *
 & System Audio Recording** and **Accessibility** in it. No developer account is
 required. [What it does in detail](docs/install.md#connect-another-computer).
 
-A mirror says when one of the computers has an older Omaportal. Then this
-brings both to the same version:
+### Update or remove it
+
+A mirror says when one of the computers has an older Omaportal. This brings both to the
+latest release:
 
 ```sh
 omaportal update
 ```
+
+To remove it, run `~/.local/lib/omaportal/install-linux --uninstall` on Linux. On a Mac,
+move **Omaportal** from the Applications folder of your home to the Trash. [What stays
+behind](docs/install.md#upgrade-roll-back-or-uninstall).
 
 ## Try your first app
 
