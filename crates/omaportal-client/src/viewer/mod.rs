@@ -46,7 +46,7 @@ use controls::Controls;
 use display::{Display, Sdl};
 use errands::{ARRIVALS, PASTES};
 use offline::{Choice, Offline};
-use omaportal_session::system::attach;
+use omaportal_session::{recent, system::attach};
 use options::{Options, Target};
 use overlay::Action;
 pub use password::{PROMPT, ask as ask_password};
@@ -136,6 +136,12 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
     let Some(mut o) = options::parse(args.iter().cloned())? else {
         return Ok(());
     };
+    if let Some(bundle) = o.target.bundle()
+        && !(o.bench || o.companion || o.floating)
+    {
+        // Without it, only the launcher has one row less.
+        let _ = recent::opened(&o.machine, bundle);
+    }
     if o.raise && o.target.bundle().is_some_and(|b| front::raise(&o.machine, b)) {
         return Ok(());
     }

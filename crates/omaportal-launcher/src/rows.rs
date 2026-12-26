@@ -5,6 +5,7 @@ use crate::{
     remote::RemoteWindow,
     settings::{Machine, System},
 };
+use omaportal_session::recent::Recent;
 use std::collections::HashMap;
 
 /// Machines go by their ID here, since others may be removed.
@@ -13,8 +14,12 @@ pub enum Place {
     /// What is open on every computer, and what is used often.
     #[default]
     Home,
-    /// Everything that is installed.
-    Apps,
+    /// Everything that is installed on one computer.
+    Apps {
+        machine: String,
+        /// Without what came with its system.
+        added: bool,
+    },
     /// Of one computer or all of them, and of one app or all of them.
     Windows {
         machine: Option<String>,
@@ -133,6 +138,9 @@ fn limit(computers: usize) -> usize {
     }
 }
 
+/// How many of the apps that were opened last are there, too.
+const RECENT: usize = 3;
+
 fn windows(count: usize) -> String {
     match count {
         1 => "1 window".into(),
@@ -180,6 +188,7 @@ fn rank(query: &str, name: &str, rest: &str) -> Option<u8> {
 pub struct View<'a> {
     pub saved: &'a Machines,
     pub states: &'a HashMap<String, State>,
+    pub recent: &'a Recent,
     /// Only this computer, if one was asked for.
     pub scope: Option<&'a str>,
     pub place: &'a Place,
@@ -211,7 +220,8 @@ impl<'a> View<'a> {
         let rows = match self.place {
             Place::Home if query.is_empty() => return self.home(),
             Place::Home => self.everything(),
-            Place::Apps => self.apps(),
+            // A search goes through all of them.
+            Place::Apps { machine, added } => self.apps(machine, *added && query.is_empty()),
             Place::Windows { machine, bundle } => {
                 self.windows(machine.as_deref(), bundle.as_deref())
             }
@@ -337,15 +347,20 @@ impl<'a> View<'a> {
                     let name = format!("{} more windows", count - shown);
                     group.push(Row::new(Some(i), Action::Go(place), &name, ""));
                 }
-                let mut favorites: Vec<_> = catalog
-                    .apps
-                    .iter()
-                    .filter(|(bundle, _)| m.settings.favorites.contains(*bundle))
-                    .filter(|(_, app)| !app.windows.iter().any(|w| *w < shown))
-                    .collect();
-                favorites.sort_by_key(|(_, app)| app.name.to_lowercase());
-                group.extend(favorites.iter().map(|(b, _)| self.app(i, state, b)));
+                // What is there already isn't there twice.
+                let missing = |bundle: &str| {
+                    let app = catalog.apps.get(bundle);
+                    app.is_some_and(|app| !app.windows.iter().any(|w| *w < shown))
+                };
+                let favorites = &m.settings.favorites;
+                let recent = self.recent.get(&m.id).into_iter().flatten();
+                let recent = recent.filter(|b| missing(b) && !favorites.contains(*b));
+                group.extend(recent.take(RECENT).map(|b| self.app(i, state, b)));
+                let mut favorites: Vec<_> = favorites.iter().filter(|b| missing(b)).collect();
+                favorites.sort_by_key(|b| catalog.apps[*b].name.to_lowercase());
+                group.extend(favorites.iter().map(|b| self.app(i, state, b)));
                 group.push(self.desktop(i, false));
+                group.push(self.installed(i, m, &catalog.apps.len().to_string()));
             }
             self.group(&mut rows, group, m, state);
         }
@@ -353,10 +368,18 @@ impl<'a> View<'a> {
         rows
     }
 
+    /// The way to all apps of a computer.
+    fn installed(&self, i: usize, machine: &Machine, note: &str) -> Row {
+        let place = Place::Apps {
+            machine: machine.id.clone(),
+            added: false,
+        };
+        Row::new(Some(i), Action::Go(place), "Apps", note)
+    }
+
     fn places(&self) -> Vec<Row> {
         let settings = Place::Settings(self.scope.unwrap_or(&self.saved.default).into());
         let mut rows = vec![
-            Row::new(None, Action::Go(Place::Apps), "All apps", ""),
             Row::new(None, Action::Go(settings), "Settings", ""),
             Row::new(None, Action::Go(Place::Computers), "Computers", ""),
         ];
@@ -378,6 +401,7 @@ impl<'a> View<'a> {
             if m.system != System::Windows {
                 rows.push(self.desktop(i, true));
             }
+            rows.push(self.installed(i, m, m.name()));
         }
         rows.extend(self.places());
         rows.extend(self.machines().map(|(i, m, _)| {
@@ -441,18 +465,18 @@ impl<'a> View<'a> {
             .collect()
     }
 
-    fn apps(&self) -> Vec<Row> {
-        let mut rows = vec![];
-        for (i, m, state) in self.machines() {
-            let mut apps: Vec<_> = state.catalog.apps.iter().collect();
-            apps.sort_by_key(|(bundle, app)| (app.name.to_lowercase(), bundle.as_str()));
-            let mut group: Vec<_> = apps.iter().map(|(b, _)| self.app(i, state, b)).collect();
-            if group.is_empty() {
-                group.push(self.pending(i, m, state));
-            }
-            self.group(&mut rows, group, m, state);
+    fn apps(&self, id: &str, added: bool) -> Vec<Row> {
+        let Some(i) = self.index(id) else {
+            return vec![];
+        };
+        let state = &self.states[id];
+        if state.catalog.apps.is_empty() {
+            return vec![self.pending(i, &self.saved.machines[i], state)];
         }
-        rows
+        let apps = state.catalog.apps.iter();
+        let mut apps: Vec<_> = apps.filter(|(_, app)| !(added && app.system)).collect();
+        apps.sort_by_key(|(bundle, app)| (app.name.to_lowercase(), bundle.as_str()));
+        apps.iter().map(|(b, _)| self.app(i, state, b)).collect()
     }
 
     fn windows(&self, machine: Option<&str>, bundle: Option<&str>) -> Vec<Row> {
@@ -639,6 +663,7 @@ mod tests {
     struct Desk {
         saved: Machines,
         states: HashMap<String, State>,
+        recent: Recent,
     }
     impl Desk {
         fn new(machines: &[(&str, &str, &str)]) -> Self {
@@ -648,6 +673,7 @@ mod tests {
                     machines: vec![],
                 },
                 states: HashMap::new(),
+                recent: Recent::new(),
             };
             for (id, host, catalog) in machines {
                 desk.saved.machines.push(Machine {
@@ -668,6 +694,7 @@ mod tests {
             let view = View {
                 saved: &self.saved,
                 states: &self.states,
+                recent: &self.recent,
                 scope: None,
                 place: &place,
                 query,
@@ -680,6 +707,11 @@ mod tests {
             let rows = self.rows(place, query);
             rows.into_iter().map(|row| row.name).collect()
         }
+    }
+
+    fn apps(machine: &str, added: bool) -> Place {
+        let machine = machine.into();
+        Place::Apps { machine, added }
     }
 
     fn catalog(windows: usize) -> String {
@@ -695,8 +727,8 @@ mod tests {
             .collect();
         format!(
             r#"{{"apps":{{"com.apple.mail":{{"name":"信箱","running":true,"icon":""}},
-            "com.apple.Notes":{{"name":"Notes","running":true,"icon":""}},
-            "com.apple.Music":{{"name":"Music","running":false,"icon":""}},
+            "com.apple.Notes":{{"name":"Notes","running":true,"icon":"","system":true}},
+            "com.apple.Music":{{"name":"Music","running":false,"icon":"","system":true}},
             "us.zoom.xos":{{"name":"zoom.us","running":false,"icon":""}}}},
             "windows":[{}]}}"#,
             windows.join(",")
@@ -706,8 +738,8 @@ mod tests {
     #[test]
     fn home_starts_with_what_is_open() {
         let mut desk = Desk::new(&[(FIRST, "me@studio.local", &catalog(3))]);
-        let places = ["All apps", "Settings", "Computers"];
-        let mut expected = vec!["Title 1", "Title 2", "Title 3", "Desktop"];
+        let places = ["Settings", "Computers"];
+        let mut expected = vec!["Title 1", "Title 2", "Title 3", "Desktop", "Apps"];
         expected.extend(places);
         let rows = desk.rows(Place::Home, "");
         assert_eq!(
@@ -720,13 +752,75 @@ mod tests {
             (rows[0].note.as_str(), rows[1].note.as_str()),
             ("Notes", "信箱")
         );
-        assert!(rows[4].line && !rows[5].line);
+        assert_eq!(rows[4].note, "4");
+        assert!(rows[5].line && !rows[6].line);
 
         // A favorite that is already there isn't there twice.
         let favorites = &mut desk.saved.machines[0].settings.favorites;
         favorites.extend(["com.apple.Notes", "com.apple.Music", "gone.App"].map(String::from));
         let names = desk.names(Place::Home, "");
         assert_eq!(names[3..5], ["Music", "Desktop"]);
+    }
+
+    #[test]
+    fn what_was_opened_last_is_at_hand() {
+        let mut desk = Desk::new(&[
+            (FIRST, "studio", &catalog(1)),
+            (SECOND, "book", &catalog(0)),
+        ]);
+        let last = [
+            "gone.App",
+            "us.zoom.xos",
+            "com.apple.Notes",
+            "com.apple.mail",
+        ];
+        let last = last.map(String::from).to_vec();
+        desk.recent.insert(FIRST.into(), last.clone());
+        // Notes has a window there already.
+        let names = desk.names(Place::Home, "");
+        assert_eq!(
+            names[..5],
+            ["Title 1", "zoom.us", "信箱", "Desktop", "Apps"]
+        );
+        assert_eq!(names[5..7], ["Desktop", "Apps"]);
+        // Favorites have their own place.
+        let favorites = &mut desk.saved.machines[0].settings.favorites;
+        favorites.insert("us.zoom.xos".into());
+        let names = desk.names(Place::Home, "");
+        assert_eq!(names[1..3], ["信箱", "zoom.us"]);
+        // Not more than three.
+        let more = [last, vec!["com.apple.Music".into()]].concat();
+        desk.recent.insert(SECOND.into(), more);
+        let names = desk.names(Place::Home, "");
+        assert_eq!(names[5..9], ["zoom.us", "Notes", "信箱", "Desktop"]);
+    }
+
+    #[test]
+    fn every_computer_has_apps_of_its_own() {
+        let desk = Desk::new(&[
+            (FIRST, "studio", &catalog(2)),
+            (
+                SECOND,
+                "book",
+                r#"{"apps":{"org.Maps":{"name":"Maps","running":false,"icon":""}},"windows":[]}"#,
+            ),
+        ]);
+        let all = ["Music", "Notes", "zoom.us", "信箱"];
+        assert_eq!(desk.names(apps(FIRST, false), ""), all);
+        assert_eq!(desk.names(apps(FIRST, true), ""), all[2..]);
+        // A search goes through all of them, but not through other computers.
+        assert_eq!(desk.names(apps(FIRST, true), "not"), ["Notes"]);
+        assert!(desk.names(apps(FIRST, false), "maps").is_empty());
+        // Older hosts don't say what came with the system.
+        assert_eq!(desk.names(apps(SECOND, true), ""), ["Maps"]);
+        assert!(desk.names(apps("gone", false), "").is_empty());
+        // Both ways lead there.
+        let home = desk.rows(Place::Home, "");
+        let ways: Vec<_> = home.iter().filter(|row| row.name == "Apps").collect();
+        assert_eq!(ways[1].action, Action::Go(apps(SECOND, false)));
+        let found = desk.rows(Place::Home, "apps book");
+        assert_eq!((found.len(), found[0].note.as_str()), (1, "book"));
+        assert_eq!(found[0].action, ways[1].action);
     }
 
     #[test]
@@ -742,11 +836,11 @@ mod tests {
         let rows = desk.rows(Place::Home, "");
         let names: Vec<_> = rows.iter().map(|r| r.name.as_str()).collect();
         assert_eq!(
-            names[3..7],
-            ["Title 4", "3 more windows", "Desktop", "Title 1"]
+            names[3..8],
+            ["Title 4", "3 more windows", "Desktop", "Apps", "Title 1"]
         );
         // A row that says that there is one more takes as much room.
-        assert_eq!(names[10..12], ["Title 5", "Desktop"]);
+        assert_eq!(names[11..13], ["Title 5", "Desktop"]);
         let headings = rows.iter().filter_map(|r| r.heading.as_ref());
         let headings: Vec<_> = headings
             .map(|h| (h.name.as_str(), h.note.as_str()))
@@ -777,11 +871,12 @@ mod tests {
             .map(|r| (r.name.as_str(), r.note.as_str()))
             .collect();
         let missing = ("Omaportal isn’t installed on studio", "Install…");
-        assert_eq!(names[..3], [("Title 1", "Notes"), ("Desktop", ""), missing]);
-        assert!(rows[2].heading.as_ref().unwrap().bad);
+        let there = [("Title 1", "Notes"), ("Desktop", ""), ("Apps", "4")];
+        assert_eq!((&names[..3], names[3]), (&there[..], missing));
+        assert!(rows[3].heading.as_ref().unwrap().bad);
         // Everywhere else, it says so, too.
         for place in [
-            Place::Apps,
+            apps(FIRST, false),
             Place::Windows {
                 machine: None,
                 bundle: None,
@@ -920,8 +1015,8 @@ mod tests {
     fn a_row_stays_the_same_when_the_list_changes() {
         let few = Desk::new(&[(FIRST, "studio", &catalog(2))]);
         let many = Desk::new(&[(FIRST, "studio", &catalog(6))]);
-        let old = few.rows(Place::Apps, "");
-        let new = many.rows(Place::Apps, "");
+        let old = few.rows(apps(FIRST, false), "");
+        let new = many.rows(apps(FIRST, false), "");
         assert!(
             old.iter()
                 .all(|row| new.iter().any(|other| row.same(other)))

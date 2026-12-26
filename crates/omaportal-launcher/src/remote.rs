@@ -18,6 +18,7 @@ fn icon<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Arc<Image>>, D:
     Ok(STANDARD
         .decode(raw)
         .ok()
+        .filter(|bytes| !bytes.is_empty())
         .map(|bytes| Arc::new(Image::from_bytes(ImageFormat::Png, bytes))))
 }
 
@@ -27,6 +28,9 @@ pub struct ApplicationInfo {
     #[serde(deserialize_with = "icon")]
     pub icon: Option<Arc<Image>>,
     pub running: bool,
+    /// It came with the system over there. Older hosts leave this out.
+    #[serde(default)]
+    pub system: bool,
     #[serde(skip)]
     pub windows: Vec<usize>,
 }
@@ -189,6 +193,7 @@ mod tests {
         assert_eq!(catalog.apps["org.Chat"].windows, [1]);
         let mail = &catalog.apps["org.Mail"];
         assert!(mail.icon.is_none());
+        assert!(catalog.apps["org.Cold"].icon.is_none());
         assert!(catalog.apps["org.Chat"].icon.is_some());
         assert_eq!(mail.windows, [0, 2]);
         assert_eq!(catalog.windows[mail.windows[1]].id, 5);

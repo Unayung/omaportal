@@ -20,8 +20,9 @@ says when they change. Everywhere else, Omaportal is dark.
 
 There is one list and one field. No tabs, no title.
 
-- The list starts with what is open on every computer. Favorites, the desktop
-  and the way to everything else follow. What can't be used now comes last.
+- The list starts with what is open on every computer. The apps that were
+  opened last, favorites, the desktop and the way to all apps follow. What
+  can't be used now comes last.
 - A search goes through windows, apps, computers and settings at once. It
   waits until an input method has finished a word.
 - Enter opens the selected row. Escape clears the text, then goes back, then
@@ -31,6 +32,9 @@ There is one list and one field. No tabs, no title.
   something, it is the first row that opens a window.
 - The pane on the right shows the selected window live, says where it is and
   has the actions. For everything else, it explains in a sentence.
+- All apps of a computer are tiles, because there are a hundred of them. What
+  the pane would say is in a line below. Everything is there at first, and one
+  key leaves out what came with the system.
 - Name the computer whenever there is more than one.
 
 ## Mirrors

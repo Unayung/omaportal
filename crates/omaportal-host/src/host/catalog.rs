@@ -23,7 +23,12 @@ fn catalog() -> Result<Vec<u8>> {
     let windows = windows(&apps)?;
     let mut list = Map::new();
     for (id, app) in apps.menu() {
-        let entry = json!({"name": app.name, "icon": apps.icon(id), "running": false});
+        let entry = json!({
+            "name": app.name,
+            "icon": apps.icon(id),
+            "running": false,
+            "system": apps.included(id),
+        });
         list.insert(id.clone(), entry);
     }
     for (id, window) in &windows {

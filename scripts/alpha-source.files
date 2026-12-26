@@ -227,6 +227,7 @@ crates/omaportal-session/src/pins.rs
 crates/omaportal-session/src/pins/linux.rs
 crates/omaportal-session/src/pins/mac.rs
 crates/omaportal-session/src/pins/windows.rs
+crates/omaportal-session/src/recent.rs
 crates/omaportal-session/src/settings.rs
 crates/omaportal-session/src/system/linux.rs
 crates/omaportal-session/src/system/mac.rs

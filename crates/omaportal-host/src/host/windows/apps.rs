@@ -41,6 +41,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use names::{clean, code, shareable};
 use std::{
     collections::BTreeMap,
+    env,
     ffi::c_void,
     path::Path,
     ptr,
@@ -189,6 +190,18 @@ impl App {
         app.then_some(Self { name, id, program })
     }
 
+    /// Whether it came with Windows, and nobody had to add it. Its own folder says so, or
+    /// the end that everything of Microsoft has in the Store.
+    fn included(&self) -> bool {
+        let (id, program) = (self.id.to_lowercase(), self.program.to_lowercase());
+        let own = env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        program.starts_with(&format!("{}\\", own.to_lowercase()))
+            || id.starts_with("microsoft.windows.")
+            || ["_8wekyb3d8bbwe!", "_cw5n1h2txyewy!"]
+                .iter()
+                .any(|maker| id.contains(maker))
+    }
+
     pub fn start(&self) -> Result<()> {
         com();
         let file = HSTRING::from(format!("{FOLDER}\\{}", self.id));
@@ -323,6 +336,10 @@ impl Apps {
         self.all.get(id)
     }
 
+    pub fn included(&self, id: &str) -> bool {
+        self.all.get(id).is_some_and(App::included)
+    }
+
     /// The icon of an app as text, or nothing. They stay for as long as this process.
     pub fn icon(&self, id: &str) -> String {
         static ICONS: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
@@ -375,6 +392,16 @@ mod tests {
         ] {
             assert_eq!(app(name, "x", program), None, "{name}");
         }
+    }
+
+    #[test]
+    fn windows_says_what_it_brought_along() {
+        let included = |id: &str, program: &str| app("x", id, program).unwrap().included();
+        assert!(included("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", ""));
+        assert!(included("Microsoft.Windows.Explorer", ""));
+        assert!(included("{x}\\cmd.exe", r"C:\WINDOWS\system32\cmd.exe"));
+        assert!(!included("Example.Chat_abc!App", ""));
+        assert!(!included("Notes", r"C:\Program Files\Notes\notes.exe"));
     }
 
     #[test]

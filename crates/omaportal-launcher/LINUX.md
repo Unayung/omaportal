@@ -37,18 +37,24 @@ skipped in explicit SDL mode. Other compositors need no control utility.
 
 ## Using the launcher
 
-The list starts with the windows that are open, your favorites and the desktop
-of each computer. Typing searches all windows, apps, computers and settings.
-The text field takes Linux input methods. A search starts once a word is
-finished.
+The list starts with the windows that are open on each computer, the three apps
+that you opened last, your favorites and the desktop. **Apps** shows everything
+that is installed there. Typing searches all windows, apps, computers and
+settings. The text field takes Linux input methods. A search starts once a word
+is finished.
+
+Among the apps, **Tab** leaves out what came with the system over there: with
+macOS, Omarchy or Windows. Other Linux systems don't say what that is. Which
+apps you opened last stays on this computer, in
+`~/.local/share/omaportal/recent.json`.
 
 | Key | What it does |
 | --- | --- |
 | **Enter** | Opens what is selected, or changes a setting |
 | **Shift+Enter** | Opens a desktop on a virtual display |
 | **Up**, **Down**, **Page Up**, **Page Down**, **Home**, **End** | Select another row |
-| **Tab**, **Shift+Tab** | Next or previous computer or group |
-| **Left**, **Right** | Change a value, go in or back, or move in the text |
+| **Tab**, **Shift+Tab** | Next or previous computer or group. Among apps, all or only those that were added |
+| **Left**, **Right** | Change a value, go in or back, or move in the text. Among apps, the next or previous one |
 | **Esc** | Clears the text, then goes back, then closes |
 | **Ctrl+P**, **Ctrl+D** | Pin an app to your app menu, keep it as a favorite |
 | **Ctrl+R** | Ask all computers again |

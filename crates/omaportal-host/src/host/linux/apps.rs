@@ -6,10 +6,10 @@ use super::{
 use anyhow::{Context, Result};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     env, fs,
     path::{Path, PathBuf},
-    sync::{Mutex, PoisonError},
+    sync::{Mutex, OnceLock, PoisonError},
     time::SystemTime,
 };
 
@@ -296,6 +296,47 @@ impl Apps {
     pub fn menu(&self) -> impl Iterator<Item = (&String, &App)> {
         self.all.iter().filter(|(_, app)| app.listed())
     }
+
+    /// Whether it came with Omarchy, and nobody had to add it. Finding that out takes a
+    /// while, so it stays for as long as this process.
+    pub fn included(&self, id: &str) -> bool {
+        static OMARCHY: OnceLock<BTreeSet<String>> = OnceLock::new();
+        OMARCHY.get_or_init(|| omarchy(Path::new("/"))).contains(id)
+    }
+}
+
+/// What Omarchy brings along: menu entries of its own, such as those of web apps, and those
+/// in the packages that it installs. Other systems don't say.
+fn omarchy(root: &Path) -> BTreeSet<String> {
+    let inside = |folder: PathBuf| {
+        let entries = fs::read_dir(folder).into_iter().flatten().flatten();
+        entries.map(|entry| entry.path())
+    };
+    let share = root.join("usr/share/omarchy");
+    let mut files = BTreeMap::new();
+    list(&share.join("applications"), "", &mut files);
+    let mut apps: BTreeSet<_> = files.keys().map(|id| code(id)).collect();
+    let lists = inside(share.join("install"))
+        .filter(|path| path.extension().is_some_and(|end| end == "packages"))
+        .filter_map(|path| fs::read_to_string(path).ok());
+    let lists: Vec<_> = lists.collect();
+    let names = lists.iter().flat_map(|list| list.lines());
+    let names = names.map(|line| line.split('#').next().unwrap_or_default().trim());
+    let packages: BTreeSet<_> = names.filter(|name| !name.is_empty()).collect();
+    for folder in inside(root.join("var/lib/pacman/local")) {
+        // Behind the name are the version and the release.
+        let name = folder.file_name().and_then(|name| name.to_str());
+        let name = name.and_then(|name| name.rsplitn(3, '-').nth(2));
+        if name.is_none_or(|name| !packages.contains(name)) {
+            continue;
+        }
+        let files = fs::read_to_string(folder.join("files")).unwrap_or_default();
+        apps.extend(files.lines().filter_map(|file| {
+            let id = file.strip_prefix("usr/share/applications/")?;
+            Some(code(&id.strip_suffix(".desktop")?.replace('/', "-")))
+        }));
+    }
+    apps
 }
 
 /// Finds the files of a folder and those inside. The first one with a name counts.
@@ -454,6 +495,33 @@ Exec=other
         assert_eq!(owner("org.keepassxc.KeePassXC"), None);
         let menu: Vec<_> = apps.menu().map(|(id, _)| id.as_str()).collect();
         assert_eq!(menu, ["Maps", "foot", "kde-part"]);
+    }
+
+    #[test]
+    fn omarchy_says_what_it_brought_along() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(omarchy(root.path()).is_empty());
+        let write = |path: &str, text: &str| {
+            let path = root.path().join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        write("usr/share/omarchy/applications/Google Maps.desktop", "");
+        write(
+            "usr/share/omarchy/install/base.packages",
+            "# Apps\nmy-files # new\n\n",
+        );
+        write("usr/share/omarchy/install/README", "other");
+        for package in ["my-files", "my", "other"] {
+            let files =
+                format!("%FILES%\nusr/bin/x\nusr/share/applications/org.{package}.desktop\n");
+            write(
+                &format!("var/lib/pacman/local/{package}-1:2.0-1/files"),
+                &files,
+            );
+        }
+        let apps: Vec<_> = omarchy(root.path()).into_iter().collect();
+        assert_eq!(apps, ["Google_20Maps", "org.my-files"]);
     }
 
     #[test]

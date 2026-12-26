@@ -17,6 +17,7 @@ use omaportal_session::{
     hyprland,
     look::{self, Look},
     pins::{Changes, MENU, Pins},
+    recent::{self, Recent},
 };
 use std::{
     collections::HashMap,
@@ -87,6 +88,7 @@ pub struct Palette {
     pub list: ScrollHandle,
     pub saved: Machines,
     pub states: HashMap<String, State>,
+    recent: Recent,
     scope: Option<String>,
     hosts: Vec<String>,
     preview: Option<(PreviewKey, Option<Arc<RenderImage>>)>,
@@ -138,6 +140,7 @@ impl Palette {
             query: String::new(),
             line: None,
             states: states.collect(),
+            recent: recent::load(),
             scope: (scoped && place != Place::Computers).then_some(id),
             place,
             trail: vec![],
@@ -227,6 +230,7 @@ impl Palette {
         let view = View {
             saved: &self.saved,
             states: &self.states,
+            recent: &self.recent,
             scope: self.scope.as_deref(),
             place: &self.place,
             query: &self.query,
@@ -242,6 +246,43 @@ impl Palette {
 
     pub fn state(&self, machine: usize) -> &State {
         &self.states[&self.saved.machines[machine].id]
+    }
+
+    /// The apps of a computer are tiles, as soon as it has answered.
+    pub fn tiled(&self) -> bool {
+        let Place::Apps { machine, .. } = &self.place else {
+            return false;
+        };
+        let state = self.states.get(machine);
+        state.is_some_and(|state| !state.catalog.apps.is_empty())
+    }
+
+    fn columns(&self) -> usize {
+        if self.tiled() { ui::COLUMNS } else { 1 }
+    }
+
+    /// How many apps this computer has, and how many without those that came with its
+    /// system. None if there is nothing to choose.
+    pub fn sets(&self) -> Option<(usize, usize)> {
+        let Place::Apps { machine, .. } = &self.place else {
+            return None;
+        };
+        let apps = &self.states.get(machine)?.catalog.apps;
+        let added = apps.values().filter(|app| !app.system).count();
+        let choice = self.query.is_empty() && (1..apps.len()).contains(&added);
+        choice.then_some((apps.len(), added))
+    }
+
+    /// Shows the other set of apps.
+    pub fn swap_sets(&mut self, cx: &mut Context<Self>) {
+        let before = self.selected();
+        if let Place::Apps { added, .. } = &mut self.place {
+            *added = !*added;
+        }
+        let rows = self.rows();
+        let same = before.and_then(|before| rows.iter().position(|row| before.same(row)));
+        self.list.set_offset(point(px(0.), px(0.)));
+        self.select(same.unwrap_or(0), cx)
     }
 
     // Places
@@ -413,7 +454,8 @@ impl Palette {
     fn preview_key(&self, row: &Row) -> Option<PreviewKey> {
         let machine = &self.saved.machines[row.machine?];
         let window = row.window.as_ref()?;
-        let wanted = row.opens() && machine.settings.previews;
+        // There is no room for it beside tiles.
+        let wanted = row.opens() && machine.settings.previews && !self.tiled();
         wanted.then(|| (machine.id.clone(), window.id, window.pid))
     }
 
@@ -493,11 +535,8 @@ impl Palette {
     /// Scrolls until the selected row and what comes next can be seen. After
     /// the last one, there is some room.
     fn reveal(&self, down: bool) {
-        let next = if down {
-            self.selection + 1
-        } else {
-            self.selection.saturating_sub(1)
-        };
+        let row = self.selection / self.columns();
+        let next = if down { row + 1 } else { row.saturating_sub(1) };
         self.list.scroll_to_item(next);
     }
 
@@ -514,8 +553,22 @@ impl Palette {
         }
     }
 
-    fn move_by(&mut self, by: isize, cx: &mut Context<Self>) {
-        self.select(self.selection.saturating_add_signed(by), cx)
+    /// Up or down.
+    fn move_by(&mut self, rows: isize, cx: &mut Context<Self>) {
+        let count = self.rows().len();
+        let next = vertically(self.selection, rows, self.columns(), count);
+        self.select(next, cx)
+    }
+
+    /// To the tile beside this one. From the first one, it goes back to where it came from,
+    /// but not by just holding the key.
+    fn move_along(&mut self, back: bool, held: bool, cx: &mut Context<Self>) {
+        match back {
+            false => self.select(self.selection + 1, cx),
+            true if self.selection > 0 => self.select(self.selection - 1, cx),
+            true if self.field.is_empty() && !held => self.back(cx),
+            true => {}
+        }
     }
 
     /// To the next heading, such as the next computer, or the one before.
@@ -867,10 +920,13 @@ impl Palette {
             Ok(removed)
         })?;
         self.states.remove(&removed.id);
+        // It never comes back under this ID.
+        let _ = recent::forget(&removed);
         self.clear_preview(cx);
         self.scope.take_if(|scope| *scope == removed.id);
         self.trail.retain(|(place, _)| match place {
-            Place::Home | Place::Apps | Place::Computers => true,
+            Place::Home | Place::Computers => true,
+            Place::Apps { machine, .. } => *machine != removed.id,
             Place::Windows { machine, .. } => machine.as_ref() != Some(&removed.id),
             Place::Settings(id) | Place::Computer(id) | Place::Remove(id) => *id != removed.id,
             Place::Address(id) => id.as_ref() != Some(&removed.id),
@@ -983,6 +1039,7 @@ impl Palette {
                     self.typed(cx);
                 }
                 "f1" => self.help = true,
+                "tab" if self.sets().is_some() => self.swap_sets(cx),
                 "tab" => self.move_group(shift, cx),
                 "up" => self.move_by(-1, cx),
                 "down" => self.move_by(1, cx),
@@ -993,6 +1050,9 @@ impl Palette {
                 "home" | "end" => self.field.go(Step::All, k.key == "home", shift),
                 "enter" if shift => self.activate_other(cx),
                 "enter" => self.activate(cx),
+                "left" | "right" if self.tiled() && !shift => {
+                    self.move_along(k.key == "left", e.is_held, cx)
+                }
                 "left" | "right" if empty => self.sideways(k.key == "left", cx),
                 "backspace" if empty && self.can_go_back() => self.back(cx),
                 // As Omarchy's own shortcuts paste and cut.
@@ -1018,6 +1078,13 @@ impl Palette {
             _ => {}
         }
     }
+}
+
+/// Where that many rows up or down lead. The last row may be shorter than the others.
+fn vertically(from: usize, rows: isize, columns: usize, count: usize) -> usize {
+    let last = count.saturating_sub(1);
+    let row = (from / columns).saturating_add_signed(rows);
+    (row.min(last / columns) * columns + from % columns).min(last)
 }
 
 /// What the keyboard and input methods type.
@@ -1104,5 +1171,23 @@ impl EntityInputHandler for Palette {
         let (line, origin) = self.line.as_ref()?;
         let i = line.closest_index_for_x(position.x - origin.x);
         Some(self.field.outside(&(0..i)).end)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::vertically;
+
+    #[test]
+    fn up_and_down_stay_in_a_column() {
+        // Seven, seven and three.
+        let go = |from, rows| vertically(from, rows, 7, 17);
+        assert_eq!((go(3, 1), go(10, -1), go(3, -1)), (10, 3, 3));
+        assert_eq!((go(8, 1), go(12, 1), go(16, 1)), (15, 16, 16));
+        assert_eq!((go(5, 9), go(16, -9)), (16, 2));
+        // A list has only one.
+        let go = |from, rows| vertically(from, rows, 1, 4);
+        assert_eq!((go(0, 1), go(1, 9), go(3, -2)), (1, 3, 1));
+        assert_eq!(vertically(0, 1, 1, 0), 0);
     }
 }

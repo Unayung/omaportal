@@ -3,6 +3,7 @@ use crate::{
     connection::destination,
     palette::Palette,
     preferences::{self, Value},
+    remote::ApplicationInfo,
     rows::{Action, Heading, Place, Row},
     settings::Machine,
 };
@@ -20,6 +21,8 @@ const PANE: f32 = 292.;
 const EDGE: f32 = 20.;
 const INSET: f32 = 12.;
 const FADE: f32 = 28.;
+/// Apps are tiles, this many in a row.
+pub const COLUMNS: usize = 7;
 
 /// How Hyprland recognizes the window.
 pub const CLASS: &str = "^omaportal-launcher$";
@@ -102,6 +105,7 @@ const WINDOW: &str = "M3 5h18v14H3zM3 9h18";
 const LAPTOP: &str = "M5 5h14v10H5zM2 19h20";
 const GRID: &str = "M4 4h5v5H4zM15 4h5v5h-5zM4 15h5v5H4zM15 15h5v5h-5z";
 const STAR: &str = "M12 2l3.1 6.3L22 9.4l-5 4.8 1.2 6.8-6.2-3.2L5.8 21 7 14.2 2 9.4l6.9-1.1z";
+const CLOCK: &str = "M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18M12 7v5l3 2";
 const SLIDERS: &str =
     "M3 7h5m4 0h9M3 17h9m4 0h5M12 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M16 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0";
 const SIGNAL: &str = "M4 19v-3m5 3v-7m5 7V8m5 11V4";
@@ -160,6 +164,26 @@ impl Pen {
     }
 }
 
+/// An icon that may be larger here than it was sent. GPUI leaves no space between pictures in
+/// its memory. When it enlarges one, its outermost pixels are mixed with those of another.
+fn enlarged(icon: Arc<Image>, size: Pixels) -> impl IntoElement {
+    let paint = move |bounds: Bounds<Pixels>, (), window: &mut Window, cx: &mut App| {
+        let Some(image) = icon.use_render_image(window, cx) else {
+            return;
+        };
+        let scale = window.scale_factor();
+        let inside = bounds
+            .map_origin(|at| (at * scale).floor() / scale)
+            .map_size(|size| (size * scale).ceil() / scale)
+            .inset(px(1. / scale));
+        window.with_content_mask(Some(ContentMask { bounds: inside }), |window| {
+            // Without it, there is still the name.
+            let _ = window.paint_image(bounds, Corners::default(), image, 0, false);
+        });
+    };
+    canvas(|_, _, _| (), paint).size(size).flex_none()
+}
+
 fn line() -> Div {
     div().flex().items_center()
 }
@@ -173,7 +197,7 @@ fn glyph(action: &Action) -> &'static str {
         Action::App { .. } | Action::Window => WINDOW,
         Action::Desktop { .. } => DISPLAY,
         Action::Go(place) => match place {
-            Place::Apps => GRID,
+            Place::Apps { .. } => GRID,
             Place::Windows { .. } => WINDOW,
             Place::Settings(_) => SLIDERS,
             Place::Address(None) => ADD,
@@ -196,7 +220,7 @@ fn glyph(action: &Action) -> &'static str {
 const KEYS: [(&str, &str); 14] = [
     ("Enter", "Open or change what is selected"),
     ("Shift Enter", "Open a desktop on a virtual display"),
-    ("Tab", "Next computer or group"),
+    ("Tab", "Next computer or group, or other apps"),
     ("Left, Right", "Change a value, go in or back"),
     ("Esc", "Clear, go back or close"),
     ("Ctrl P", "Pin to your app menu"),
@@ -225,7 +249,7 @@ impl Palette {
         let name = |id: &str| self.saved.by_id(id).map_or("", Machine::name);
         match &self.place {
             Place::Home => "Open…".into(),
-            Place::Apps => "All apps…".into(),
+            Place::Apps { machine, .. } => format!("Apps on {}…", name(machine)),
             Place::Windows { machine, bundle } => {
                 let app = machine
                     .as_ref()
@@ -359,6 +383,36 @@ impl Palette {
                     )
                     .child(self.typed_line(cx)),
             )
+            .children(self.choice(cx))
+    }
+
+    /// All apps of a computer, or only what somebody added to its system.
+    fn choice(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let pen = self.pen();
+        let (all, added) = self.sets()?;
+        let fewer = matches!(self.place, Place::Apps { added: true, .. });
+        // What is shown already has nothing to click.
+        let set = |id, name: String, size: f32, shown: bool| {
+            let color = if shown {
+                pen.strong
+            } else {
+                pen.text.fade(0.5)
+            };
+            line()
+                .id(id)
+                .when(!shown, |d| {
+                    d.cursor_pointer()
+                        .on_click(cx.listener(|s, _, _, cx| s.swap_sets(cx)))
+                })
+                .child(pen.label(name, size, color))
+        };
+        let choice = line()
+            .flex_none()
+            .gap(pen.px(14.))
+            .child(set("all", format!("All {all}"), 12., !fewer))
+            .child(set("added", format!("Installed {added}"), 12., fewer))
+            .child(set("tab", "Tab".into(), 11., false));
+        Some(choice)
     }
 
     fn heading(&self, heading: &Heading) -> Div {
@@ -450,21 +504,47 @@ impl Palette {
                 end.child(pen.label(row.note.clone(), 11., dim))
             }
             Action::Trouble => end.child(pen.label(row.note.clone(), 12., pen.strong)),
-            _ => {
-                let running = matches!(row.action, Action::App { windows: 0 })
-                    && row.machine.is_some_and(|i| {
-                        let apps = &self.state(i).catalog.apps;
-                        apps.get(&row.bundle).is_some_and(|app| app.running)
-                    });
-                end.when(running, |d| {
-                    d.child(div().size(pen.px(5.)).rounded_full().bg(ink(dim)))
-                })
-                .when(
-                    matches!(row.action, Action::App { .. }) && self.is_favorite(row),
-                    |d| d.child(pen.symbol(STAR, 12., dim, true)),
-                )
+            Action::App { windows } => {
+                let favorite = self.is_favorite(row);
+                // Nothing else brings an app to the first place.
+                let recent = !favorite && self.place == Place::Home && self.query.is_empty();
+                end.when(*windows == 0 && self.runs(row), |d| d.child(self.dot()))
+                    .when(favorite, |d| d.child(pen.symbol(STAR, 12., dim, true)))
+                    .when(recent, |d| d.child(pen.symbol(CLOCK, 12., dim, false)))
             }
+            _ => end,
         }
+    }
+
+    fn app(&self, row: &Row) -> Option<&ApplicationInfo> {
+        self.state(row.machine?).catalog.apps.get(&row.bundle)
+    }
+
+    fn runs(&self, row: &Row) -> bool {
+        self.app(row).is_some_and(|app| app.running)
+    }
+
+    /// Something runs.
+    fn dot(&self) -> Div {
+        let pen = self.pen();
+        let dot = div().flex_none().size(pen.px(5.)).rounded_full();
+        dot.bg(ink(pen.text.fade(0.5)))
+    }
+
+    /// Selects this entry when the pointer moves there, and opens it with a click.
+    fn reacts(&self, i: usize, entry: Div, cx: &mut Context<Self>) -> Stateful<Div> {
+        entry
+            .id(("entry", i))
+            .cursor_pointer()
+            .on_mouse_move(cx.listener(move |s, e: &MouseMoveEvent, _, cx| {
+                s.point(i, e.position, cx);
+            }))
+            .on_click(cx.listener(move |s, _, _, cx| {
+                if s.selection != i {
+                    s.select(i, cx);
+                }
+                s.activate(cx);
+            }))
     }
 
     fn row(&self, i: usize, row: &Row, cx: &mut Context<Self>) -> impl IntoElement {
@@ -475,10 +555,7 @@ impl Palette {
         } else {
             pen.text
         };
-        let icon = row.machine.and_then(|m| {
-            let app = self.state(m).catalog.apps.get(&row.bundle)?;
-            app.icon.clone()
-        });
+        let icon = self.app(row).and_then(|app| app.icon.clone());
         let slot = match (icon, &row.action) {
             (Some(icon), _) => Some(img(icon).size(pen.px(26.)).flex_none().into_any_element()),
             // Their names say it all.
@@ -503,22 +580,11 @@ impl Palette {
                 | Action::Trouble
         );
         let entry = line()
-            .id(("row", i))
             .h(pen.px(46.))
             .rounded(px(pen.radius.min(23.)))
             .px(pen.px(INSET))
             .gap(pen.px(INSET))
-            .cursor_pointer()
             .when(active, |d| d.bg(ink(self.look.selected)))
-            .on_mouse_move(cx.listener(move |s, e: &MouseMoveEvent, _, cx| {
-                s.point(i, e.position, cx);
-            }))
-            .on_click(cx.listener(move |s, _, _, cx| {
-                if s.selection != i {
-                    s.select(i, cx);
-                }
-                s.activate(cx);
-            }))
             .children(slot)
             .child(
                 pen.label(row.name.clone(), 15., color)
@@ -547,7 +613,64 @@ impl Palette {
                 )
             })
             .children(row.heading.as_ref().map(|heading| self.heading(heading)))
-            .child(entry)
+            .child(self.reacts(i, entry, cx))
+    }
+
+    /// An app among many others.
+    fn tile(&self, i: usize, row: &Row, cx: &mut Context<Self>) -> impl IntoElement {
+        let pen = self.pen();
+        let active = i == self.selection;
+        let color = if active {
+            self.look.selected_text
+        } else {
+            pen.text
+        };
+        let icon = match self.app(row).and_then(|app| app.icon.clone()) {
+            Some(icon) => enlarged(icon, pen.px(40.)).into_any_element(),
+            None => pen
+                .symbol(glyph(&row.action), 26., pen.text.fade(0.5), false)
+                .into_any_element(),
+        };
+        let marks = line()
+            .absolute()
+            .top_0()
+            .left(pen.px(44.))
+            .h(pen.px(10.))
+            .gap(pen.px(4.))
+            .when(self.runs(row), |d| d.child(self.dot()))
+            .when(self.is_favorite(row), |d| {
+                d.child(pen.symbol(STAR, 10., pen.text.fade(0.5), true))
+            });
+        let icon = line()
+            .relative()
+            .flex_none()
+            .size(pen.px(40.))
+            .justify_center()
+            .child(icon)
+            .child(marks);
+        // Many names need a second line, and the few long ones get no more.
+        let name = div()
+            .w_full()
+            .h(pen.px(28.))
+            .overflow_hidden()
+            .text_center()
+            .text_size(pen.px(11.))
+            .line_height(pen.px(14.))
+            .text_color(ink(color))
+            .child(row.name.clone());
+        let tile = column()
+            .flex_none()
+            .w(relative(1. / COLUMNS as f32))
+            .h(pen.px(84.))
+            .pt(pen.px(8.))
+            .px(pen.px(4.))
+            .gap(pen.px(4.))
+            .items_center()
+            .rounded(px(pen.radius.min(23.)))
+            .when(active, |d| d.bg(ink(self.look.selected)))
+            .child(icon)
+            .child(name);
+        self.reacts(i, tile, cx)
     }
 
     fn list(&self, rows: &[Row], cx: &mut Context<Self>) -> impl IntoElement {
@@ -571,8 +694,18 @@ impl Palette {
                 .into_any_element();
         }
         let mut entries = Vec::with_capacity(rows.len());
-        for (i, row) in rows.iter().enumerate() {
-            entries.push(self.row(i, row, cx).into_any_element());
+        if self.tiled() {
+            for (n, tiles) in rows.chunks(COLUMNS).enumerate() {
+                let mut line = line().flex_none();
+                for (i, row) in tiles.iter().enumerate() {
+                    line = line.child(self.tile(n * COLUMNS + i, row, cx));
+                }
+                entries.push(line.into_any_element());
+            }
+        } else {
+            for (i, row) in rows.iter().enumerate() {
+                entries.push(self.row(i, row, cx).into_any_element());
+            }
         }
         // Rows fade where there are more of them. How many there are is only
         // known once the list is laid out.
@@ -756,12 +889,8 @@ impl Palette {
                     .object_fit(ObjectFit::Contain),
             );
         }
-        let icon = row.machine.and_then(|i| {
-            let app = self.state(i).catalog.apps.get(&row.bundle)?;
-            app.icon.clone()
-        });
-        match icon {
-            Some(icon) => frame.child(img(icon).size(pen.px(72.)).flex_none()),
+        match self.app(row).and_then(|app| app.icon.clone()) {
+            Some(icon) => frame.child(enlarged(icon, pen.px(72.))),
             None => frame.child(pen.symbol(glyph(&row.action), 48., pen.strong, false)),
         }
     }
@@ -770,10 +899,7 @@ impl Palette {
     fn about(&self, row: &Row) -> (String, String) {
         let machine = row.machine.map(|i| &self.saved.machines[i]);
         let on = machine.map_or(String::new(), |m| format!(" on {}", m.name()));
-        let app = row
-            .machine
-            .and_then(|i| self.state(i).catalog.apps.get(&row.bundle));
-        let count: usize = self.states.values().map(|s| s.catalog.apps.len()).sum();
+        let app = self.app(row);
         let text = match &row.action {
             Action::Window => {
                 let name = app.map_or("", |app| &app.name);
@@ -798,7 +924,7 @@ impl Palette {
                 format!("A display of its own{on} that takes the size of the window here")
             }
             Action::Go(place) => match place {
-                Place::Apps => format!("{count} apps on all of your computers"),
+                Place::Apps { .. } => format!("Everything that is installed{on}"),
                 Place::Windows { .. } => format!("Everything that is open{on}"),
                 Place::Settings(id) => {
                     let name = self.saved.by_id(id).map_or("", Machine::name);
@@ -927,6 +1053,33 @@ impl Palette {
             .child(self.foot(row, cx))
     }
 
+    /// The same below tiles, in one line.
+    fn bar(&self, row: Option<&Row>, cx: &mut Context<Self>) -> Div {
+        let pen = self.pen();
+        let about = row.map(|row| self.about(row));
+        let (title, text) = about.unwrap_or_default();
+        let (text, color) = match &self.message {
+            Some(message) if message.bad => (message.text.clone(), self.look.alarm()),
+            Some(message) => (message.text.clone(), pen.strong),
+            None => (text, pen.text.fade(0.6)),
+        };
+        line()
+            .flex_none()
+            .h(pen.px(56.))
+            .px(pen.px(INSET))
+            .gap(pen.px(12.))
+            .border_t_1()
+            .border_color(ink(pen.text.fade(0.14)))
+            .child(
+                pen.label(title, 14., pen.text)
+                    .font_weight(FontWeight::MEDIUM)
+                    .min_w_0(),
+            )
+            .child(pen.label(text, 12., color).min_w_0())
+            .child(div().flex_1())
+            .children(row.map(|row| self.buttons(row, cx).flex_none()))
+    }
+
     fn foot(&self, row: Option<&Row>, cx: &mut Context<Self>) -> Div {
         let pen = self.pen();
         let only = (self.saved.machines.len() == 1).then_some(0);
@@ -1023,6 +1176,8 @@ impl Render for Palette {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pen = self.pen();
         let rows = self.rows();
+        let selected = rows.get(self.selection);
+        let tiled = self.tiled();
         let border = self.look.menu.border.colors[0];
         div()
             .flex()
@@ -1044,9 +1199,12 @@ impl Render for Palette {
                     .flex_1()
                     .min_w_0()
                     .child(self.header(cx))
-                    .child(self.list(&rows, cx)),
+                    .child(self.list(&rows, cx))
+                    .when(tiled, |d| d.child(self.bar(selected, cx))),
             )
-            .child(self.pane(rows.get(self.selection), cx).pb(pen.px(EDGE)))
+            .when(!tiled, |d| {
+                d.child(self.pane(selected, cx).pb(pen.px(EDGE)))
+            })
             .when(self.help, |d| d.child(self.help(cx)))
             .when(!framed(), |d| d.child(self.close()))
     }

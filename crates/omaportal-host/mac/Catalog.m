@@ -226,6 +226,11 @@ static NSData *queryError(NSString *reason) {
     return [[NSString stringWithFormat:@"ERROR %@\n", reason] dataUsingEncoding:NSUTF8StringEncoding];
 }
 
+// Whether it came with macOS. Only a link to Safari is in /Applications.
+static NSNumber *included(NSString *bid, NSURL *app) {
+    return @([app.path hasPrefix:@"/System/"] || [bid isEqualToString:@"com.apple.Safari"]);
+}
+
 static NSData *catalog(SCShareableContent *content) {
     NSMutableDictionary *apps = [NSMutableDictionary dictionary];
     [installedApps()
@@ -233,7 +238,8 @@ static NSData *catalog(SCShareableContent *content) {
             apps[bid] = @{
                 @"name" : url.lastPathComponent.stringByDeletingPathExtension,
                 @"icon" : iconData(url),
-                @"running" : @NO
+                @"running" : @NO,
+                @"system" : included(bid, url)
             };
         }];
     for (NSRunningApplication *running in NSWorkspace.sharedWorkspace.runningApplications) {
@@ -244,7 +250,8 @@ static NSData *catalog(SCShareableContent *content) {
         apps[bid] = @{
             @"name" : running.localizedName ?: bid,
             @"icon" : apps[bid][@"icon"] ?: iconData(running.bundleURL),
-            @"running" : @YES
+            @"running" : @YES,
+            @"system" : apps[bid][@"system"] ?: included(bid, running.bundleURL)
         };
     }
     NSMutableArray *windows = [NSMutableArray array];
