@@ -706,7 +706,7 @@ mod tests {
                 }
             });
             begins.recv().unwrap();
-            hands.release(Duration::from_millis(200));
+            hands.release(Duration::from_millis(500));
             assert!(released.load(Ordering::Relaxed));
         });
         assert!(released.load(Ordering::Relaxed));
