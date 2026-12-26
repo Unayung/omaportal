@@ -13,6 +13,19 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "unix.rs"]
+mod unix;
+pub use unix::*;
+
+/// Since this computer was started, with the time that it was suspended.
+pub fn boottime() -> Duration {
+    clock(libc::CLOCK_BOOTTIME)
+}
+/// The same without it.
+pub fn awake() -> Duration {
+    clock(libc::CLOCK_MONOTONIC)
+}
+
 /// The prefix of the installation that this program belongs to: ~/.local, or
 /// /usr for a package. None for a build that runs where it was made.
 fn installation() -> Option<PathBuf> {

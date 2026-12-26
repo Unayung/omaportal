@@ -7,10 +7,13 @@ use std::path::PathBuf;
 
 #[cfg_attr(target_os = "linux", path = "pins/linux.rs")]
 #[cfg_attr(target_os = "macos", path = "pins/mac.rs")]
+#[cfg_attr(windows, path = "pins/windows.rs")]
 mod system;
 pub use system::MENU;
 #[cfg(target_os = "macos")]
 pub(crate) use system::{enclosing, marked};
+#[cfg(windows)]
+pub(crate) use system::{Com, marked};
 #[cfg(target_os = "macos")]
 pub use system::{own_request, renewed};
 

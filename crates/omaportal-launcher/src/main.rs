@@ -1,4 +1,5 @@
 //! The window that opens what is on other computers.
+#![cfg_attr(not(test), windows_subsystem = "windows")]
 mod computers;
 mod field;
 mod palette;
@@ -11,16 +12,16 @@ use omaportal_session::{
     connection, hyprland,
     look::Look,
     pins::{Changes, Pins},
-    settings, trouble, versions,
+    settings,
+    system::{go_on_as, speak},
+    trouble, versions,
 };
 
 use gpui::{prelude::*, *};
 use palette::{Palette, State};
 use settings::Machines;
 use std::{
-    env,
-    os::unix::process::CommandExt,
-    panic,
+    env, panic,
     process::Command,
     sync::atomic::{AtomicBool, Ordering},
 };
@@ -91,7 +92,7 @@ fn run_palette(saved: Machines, args: LaunchArgs) -> bool {
     let result = panic::catch_unwind(move || {
         let look = Look::load();
         Application::new().run(move |cx| {
-            let size = ui::size(&look);
+            let size = ui::size(&look, cx);
             let floating = Some((size.width.into(), size.height.into()));
             hyprland::float("omaportal-palette", ui::CLASS, floating);
             let bounds = Bounds::centered(None, size, cx);
@@ -137,6 +138,8 @@ fn run_palette(saved: Machines, args: LaunchArgs) -> bool {
 
 const GPUI_NEEDS: &str = if cfg!(target_os = "macos") {
     "It needs a Mac with Metal, and somebody who is logged in. OMAPORTAL_LAUNCHER=sdl does without it."
+} else if cfg!(windows) {
+    "It needs Direct3D 11, and somebody who is logged in. OMAPORTAL_LAUNCHER=sdl does without it."
 } else {
     "Check WAYLAND_DISPLAY and Vulkan or set OMAPORTAL_LAUNCHER=sdl."
 };
@@ -144,7 +147,7 @@ const GPUI_NEEDS: &str = if cfg!(target_os = "macos") {
 /// Whether GPUI can open a window, too. It needs a display with a name. SDL also
 /// finds the default one of a session that only sets XDG_SESSION_TYPE.
 fn has_display() -> anyhow::Result<bool> {
-    if cfg!(target_os = "macos") {
+    if cfg!(not(target_os = "linux")) {
         return Ok(true);
     }
     let named = env::var_os("WAYLAND_DISPLAY").is_some_and(|s| !s.is_empty());
@@ -156,6 +159,7 @@ fn has_display() -> anyhow::Result<bool> {
 }
 
 fn main() -> anyhow::Result<()> {
+    speak();
     settings::move_in();
     let mut args = env::args().skip(1).peekable();
     match args.peek().map(String::as_str) {
@@ -205,6 +209,7 @@ OMAPORTAL_LAUNCHER=auto|gpui|sdl selects this window or the simple SDL window pi
     if !named {
         viewer.env_remove("WAYLAND_DISPLAY");
     }
-    let error = viewer.args(args).exec();
+    viewer.args(args);
+    let error = go_on_as(viewer);
     anyhow::bail!("Could not start the Omaportal viewer: {error}")
 }

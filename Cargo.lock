@@ -3568,6 +3568,9 @@ dependencies = [
  "wayland-protocols 0.32.13",
  "wayland-protocols-misc",
  "wayland-protocols-wlr",
+ "windows",
+ "windows-core",
+ "windows-numerics",
  "zeroize",
 ]
 
@@ -3602,10 +3605,12 @@ dependencies = [
  "cocoa 0.26.0",
  "gpui",
  "omaportal-session",
+ "raw-window-handle",
  "serde",
  "serde_json",
  "tempfile",
  "unicode-segmentation",
+ "windows",
 ]
 
 [[package]]
@@ -3617,6 +3622,8 @@ dependencies = [
  "rcgen",
  "rustls",
  "sha2 0.10.9",
+ "socket2",
+ "tempfile",
  "tokio",
 ]
 
@@ -3640,6 +3647,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "url",
+ "windows",
 ]
 
 [[package]]

@@ -5,9 +5,9 @@ use super::{
 };
 use crate::settings;
 use anyhow::{Context, Result, bail, ensure};
+use omaportal_session::system;
 use std::{
     env, fs, io,
-    os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -67,7 +67,8 @@ impl Source {
         text.trim().to_owned()
     }
 
-    fn releases(&self) -> Option<String> {
+    /// Where the package of this version came from, if it is one.
+    pub fn releases(&self) -> Option<String> {
         let given = env::var("OMAPORTAL_RELEASES").ok();
         given
             .or_else(|| Some(self.note("releases")))
@@ -145,17 +146,10 @@ pub fn released(source: &Source, system: &str, arch: &str) -> Result<Option<Vec<
     }
 }
 
-fn writable(folder: &Path) -> bool {
-    use std::os::unix::ffi::OsStrExt;
-    let path = std::ffi::CString::new(folder.as_os_str().as_bytes());
-    // SAFETY: The path is a string that outlives the call.
-    path.is_ok_and(|path| unsafe { libc::access(path.as_ptr(), libc::W_OK) } == 0)
-}
-
 /// Installs a newer version here, then goes on with that one.
 pub fn update() -> Result<()> {
     let source = Source::here()?;
-    if !writable(&source.folder) {
+    if !system::writable(&source.folder) {
         println!("This computer: your package manager updates Omaportal here.");
         return Ok(());
     }
@@ -170,19 +164,14 @@ pub fn update() -> Result<()> {
     }
     println!("This computer: updated.");
     let mut next = Command::new(settings::program("omaportal"));
-    Err(next
-        .args(env::args_os().skip(1))
-        .arg("--updated")
-        .exec()
-        .into())
+    next.args(env::args_os().skip(1)).arg("--updated");
+    Err(system::go_on_as(next).into())
 }
 
-/// Runs the installer of a newer version.
-fn install(installer: &Path, label: &str) -> Result<()> {
+/// Runs the installer of the newer version in this folder.
+fn install(folder: &Path, label: &str) -> Result<()> {
     let mut progress = Progress::new(format!("This computer: {label}"))?;
-    let mut run = Command::new("/bin/sh");
-    // What it says is one story.
-    run.args(["-c", r#"exec "$0" >&2"#]).arg(installer);
+    let mut run = system::installer(folder);
     let said = super::terminal::converse(&mut run, io::empty(), |line| progress.line(line))?;
     if !said.status.success() {
         let log = progress.path.display().to_string();
@@ -217,7 +206,7 @@ fn from_checkout(source: &Source, checkout: &Path) -> Result<bool> {
         println!("This computer: already has this version.");
         return Ok(false);
     }
-    install(&checkout.join("install-linux"), "building and testing")?;
+    install(checkout, "building and testing")?;
     Ok(true)
 }
 
@@ -230,10 +219,10 @@ fn from_release(source: &Source) -> Result<bool> {
     };
     println!("This computer: looking for a newer version on {releases}");
     let mac = cfg!(target_os = "macos");
-    let (system, arch) = match mac {
-        true => ("macos", env::consts::ARCH.replace("aarch64", "arm64")),
-        false => ("linux", env::consts::ARCH.to_owned()),
-    };
+    let (system, mut arch) = (env::consts::OS, env::consts::ARCH.to_owned());
+    if mac {
+        arch = arch.replace("aarch64", "arm64");
+    }
     let sums = match fetch(&format!("{releases}/latest/download/SHA256SUMS")) {
         Ok(sums) => String::from_utf8_lossy(&sums).into_owned(),
         Err(problem) => {
@@ -264,21 +253,20 @@ fn from_release(source: &Source) -> Result<bool> {
         |_| {},
     )?;
     ensure!(unpacked.status.success(), "{}", unpacked.reason());
-    install(
-        &folder.path().join(&package.name).join("install-linux"),
-        "installing",
-    )?;
+    install(&folder.path().join(&package.name), "installing")?;
     Ok(true)
 }
 
 #[test]
 fn finds_its_package() {
     let sums = "aa  omaportal-0.4.0-linux-x86_64.tar.gz\nbb  omaportal-0.4.0-linux-aarch64.tar.gz\n\
-                cc  omaportal-0.4.0-macos-arm64.tar.gz\ndd  install.sh\nee  omaportal-x-linux-riscv64.tar.gz";
+                cc  omaportal-0.4.0-macos-arm64.tar.gz\ndd  install.sh\nee  omaportal-x-linux-riscv64.tar.gz\n\
+                ff  omaportal-0.4.0-windows-x86_64.tar.gz";
     let found = |system, arch| listed(sums, system, arch).map(|p| (p.version, p.digest));
     let package = |digest: &str| Some(("0.4.0".to_owned(), digest.to_owned()));
     assert_eq!(found("linux", "aarch64"), package("bb"));
     assert_eq!(found("macos", "arm64"), package("cc"));
+    assert_eq!(found("windows", "x86_64"), package("ff"));
     assert_eq!(found("macos", "x86_64"), None);
     assert_eq!(found("linux", "riscv64"), None);
 }

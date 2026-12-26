@@ -32,20 +32,19 @@ pub fn announced(data: &[u8]) -> Option<Codec> {
     }
 }
 
-// Synthetic 16x16 Annex B IDR with a BT.709 matrix in its SPS.
+// Synthetic 48x48 Annex B IDR with a BT.709 matrix in its SPS. Windows takes no smaller
+// ones.
+pub const TINY: &str = "AAAAAWdkEAqsub01AgIBQAAAAwBAAAAeAQAAAAFo7gbLIsAAAAFliIQEv/7sz34FNumaS+x/UVymHx145jTfKMon6FDRjoc=";
 pub fn tiny() -> Result<Frame> {
     use base64::{Engine, engine::general_purpose::STANDARD};
-    let packet = STANDARD.decode(
-        "AAAAAWdkAAqssj2AtQICAUAAAAMAQAAADKPEiZIAAAABaOvAQyyLAAABZYiEOv7mwPmWV/gbf5L/PRgSoQ==",
-    )?;
-    Decoder::software()?.decode(&packet)
+    Decoder::software()?.decode(&STANDARD.decode(TINY)?)
 }
 
 // Exercise real first-frame decode without SDL initialization or a remote session.
 pub fn verify() -> Result<()> {
     let frame = tiny()?;
     ensure!(
-        frame.size == Size(16, 16)
+        frame.size == Size(48, 48)
             && frame.color.0 == sdl3_sys::everything::SDL_COLORSPACE_BT709_LIMITED.0,
         "The H.264 decoder failed the BT.709 first-frame check"
     );
@@ -58,10 +57,10 @@ fn video_matrix() -> Result<()> {
     verify()?;
     // Same swatch without color metadata, as on older hosts.
     let packet = STANDARD.decode(
-        "AAAAAWdkAAqssj2AiAAAAwAIAAADAZR4kTJAAAAAAWjrwEMsiwAAAWWIhDr+5sD5lldV43+oFD0r+OE=",
+        "AAAAAWdkEAqsub0IAAADAAgAAAMDwCAAAAABaO4GyyLAAAABZYiEBL/+7M9+BTbZnsvtYrlc458deOY03yjKJ+hQ0Y6H",
     )?;
     let frame = Decoder::software()?.decode(&packet)?;
-    assert_eq!(frame.size, Size(16, 16));
+    assert_eq!(frame.size, Size(48, 48));
     assert_eq!(
         frame.color.0,
         sdl3_sys::everything::SDL_COLORSPACE_BT601_LIMITED.0
@@ -112,10 +111,15 @@ pub const FROM_A_MAC: [&str; 4] = [
      D252gQH8g8MJfhfmwFN8yFL87PglwTC4XNJ/8xdZZmJFPjY5SHk2DEPV/5ZubqRK83ggvENu01W6tAAMtIWvkKh+\
      v9kABSDiuk4=",
 ];
+/// Those of them that this system knows.
 #[cfg(test)]
 pub fn from_a_mac() -> Result<Vec<Frame>> {
+    use super::system::codec::KNOWS_HEVC;
     use base64::{Engine, engine::general_purpose::STANDARD};
     let mut decoder = Decoder::software()?;
-    let mut decode = |text| decoder.decode(&STANDARD.decode(text)?);
-    FROM_A_MAC.into_iter().map(&mut decode).collect()
+    let packets = FROM_A_MAC.map(|text| STANDARD.decode(text).unwrap());
+    let known = packets
+        .iter()
+        .filter(|packet| KNOWS_HEVC || announced(packet) == Some(Codec::H264));
+    known.map(|packet| decoder.decode(packet)).collect()
 }

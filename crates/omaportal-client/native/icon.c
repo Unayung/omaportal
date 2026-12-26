@@ -4,7 +4,7 @@
 
 // Window icons are optional. SDL 3.2 lacks the PNG loader, including when a
 // binary built against newer headers runs on an older distribution.
-#if SDL_VERSION_ATLEAST(3, 4, 0) && !defined(__APPLE__)
+#if SDL_VERSION_ATLEAST(3, 4, 0) && defined(__linux__)
 #pragma weak SDL_LoadPNG_IO
 #endif
 void omaportal_window_icon(SDL_Window *window, const uint8_t *png, size_t len) {

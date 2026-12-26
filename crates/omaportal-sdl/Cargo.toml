@@ -7,7 +7,7 @@ publish = false
 # Tells whoever builds against it where the headers are.
 links = "omaportal_sdl"
 
-[target.'cfg(target_os = "macos")'.build-dependencies]
+[build-dependencies]
 cc = "1"
 # Has to be the version that sdl3-sys describes.
 sdl3-src = "=3.4.22"

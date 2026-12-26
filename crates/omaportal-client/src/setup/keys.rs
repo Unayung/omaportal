@@ -2,11 +2,11 @@
 use super::terminal::hear;
 use crate::settings;
 use anyhow::{Result, bail, ensure};
+use omaportal_session::system;
 use std::{
     env,
     ffi::{OsStr, OsString},
     fs,
-    os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -233,10 +233,7 @@ fn create(key: &Path, name: &str) -> Result<()> {
     );
     println!("\nThis computer needs a key of its own. Creating {path}. A passphrase is optional.");
     if let Some(folder) = key.parent() {
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(folder)?;
+        system::private_folder(folder)?;
     }
     let mut make = Command::new("ssh-keygen");
     let made = make.args(["-q", "-t", "ed25519", "-f"]).arg(key).status()?;

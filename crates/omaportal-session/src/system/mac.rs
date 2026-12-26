@@ -17,6 +17,19 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "unix.rs"]
+mod unix;
+pub use unix::*;
+
+/// Since this computer was started, with the time that it was suspended.
+pub fn boottime() -> Duration {
+    clock(libc::CLOCK_MONOTONIC_RAW)
+}
+/// The same without it.
+pub fn awake() -> Duration {
+    clock(libc::CLOCK_UPTIME_RAW)
+}
+
 /// Omaportal.app: the one with this program, unless this is a build that runs
 /// where it was made, or in one of the small apps of pins.
 fn app() -> PathBuf {

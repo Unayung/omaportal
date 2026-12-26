@@ -1,0 +1,18 @@
+#!/usr/bin/env python3
+"""Makes the icon of the Windows programs from the one for Linux. Needs rsvg-convert."""
+from pathlib import Path
+import struct
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[2]
+# Small ones at every scale of a screen, and the largest that Windows knows.
+SIZES = [16, 20, 24, 32, 40, 48, 64, 256]
+
+drawing = str(ROOT / "linux/omaportal.svg")
+pictures = [subprocess.check_output(["rsvg-convert", "-w", str(size), "-h", str(size), drawing]) for size in SIZES]
+entries, offset = b"", 6 + 16 * len(SIZES)
+for size, png in zip(SIZES, pictures):
+    # 256 doesn't fit in a byte, so it is a zero.
+    entries += struct.pack("<BBBBHHII", size % 256, size % 256, 0, 0, 1, 32, len(png), offset)
+    offset += len(png)
+(ROOT / "windows/omaportal.ico").write_bytes(struct.pack("<HHH", 0, 1, len(SIZES)) + entries + b"".join(pictures))

@@ -21,12 +21,14 @@ pub struct Style {
     pub look: Look,
     // Pixels for each unit of a window.
     density: f64,
+    // Units of a window for each one of a design. Windows counts in pixels.
+    zoom: f64,
     // Whatever was drawn with another number has to be drawn again.
     pub turn: u32,
 }
 impl Style {
     pub fn scale(&self) -> f64 {
-        self.look.scale.into()
+        f64::from(self.look.scale) * self.zoom
     }
 }
 
@@ -37,19 +39,20 @@ struct Current {
     awaited: bool,
 }
 impl Current {
-    fn wear(&mut self, look: Look, density: f64) {
+    fn wear(&mut self, look: Look, density: f64, zoom: f64) {
         let turn = self.style.turn + 1;
         self.awaited = false;
         self.style = Rc::new(Style {
             look,
             density,
+            zoom,
             turn,
         });
     }
 }
 
 thread_local!(static CURRENT: RefCell<Current> = RefCell::new(Current {
-    style: Rc::new(Style { look: Look::default(), density: 2., turn: 0 }),
+    style: Rc::new(Style { look: Look::default(), density: 2., zoom: 1., turn: 0 }),
     news: None,
     awaited: false,
 }));
@@ -76,18 +79,20 @@ pub fn changed() -> bool {
             .news
             .as_ref()
             .and_then(|news| news.try_iter().last());
-        let density = current.style.density;
-        look.map(|look| current.wear(look, density)).is_some()
+        let (density, zoom) = (current.style.density, current.style.zoom);
+        look.map(|look| current.wear(look, density, zoom)).is_some()
     })
 }
 
-/// Sharp on a display with this many pixels for each unit of a window.
-pub fn fit(density: f64) {
+/// Sharp and as large as everything else on a display with this many pixels for each
+/// unit of a window, and this many units for each one of a design.
+pub fn fit(density: f64, zoom: f64) {
     CURRENT.with_borrow_mut(|current| {
-        if density > 0. && density != current.style.density {
+        let known = (current.style.density, current.style.zoom);
+        if density > 0. && zoom > 0. && (density, zoom) != known {
             let look = current.style.look.clone();
             let awaited = current.awaited;
-            current.wear(look, density);
+            current.wear(look, density, zoom);
             current.awaited = awaited;
         }
     })
@@ -99,7 +104,7 @@ pub fn style() -> Rc<Style> {
             let news = current.news.as_ref();
             let first = news.and_then(|news| news.recv_timeout(Duration::from_millis(500)).ok());
             let look = first.unwrap_or_else(|| current.style.look.clone());
-            current.wear(look, current.style.density);
+            current.wear(look, current.style.density, current.style.zoom);
         }
         current.style.clone()
     })
@@ -107,7 +112,7 @@ pub fn style() -> Rc<Style> {
 
 #[cfg(test)]
 pub fn wear(look: Look) {
-    CURRENT.with_borrow_mut(|current| current.wear(look, 2.));
+    CURRENT.with_borrow_mut(|current| current.wear(look, 2., 1.));
 }
 
 /// How large something is drawn in a window that it has to fit into.
@@ -143,12 +148,13 @@ impl Pen {
         let pixels = style.density;
         Self::with(style, pixels, w, h)
     }
-    /// For Wayland, which wants whole numbers here.
+    /// For what hangs on the pointer. Wayland wants whole numbers here.
     pub fn doubled(w: f64, h: f64) -> Result<(Image, Self)> {
         let style = style();
         let scale = style.scale();
         let even = |v: f64| (v * scale).ceil() / scale;
-        Self::with(style, 2. * scale, even(w), even(h))
+        let density = if canvas::DOUBLED { 2. } else { style.density };
+        Self::with(style, density * scale, even(w), even(h))
     }
     /// Only to measure text.
     pub fn ruler() -> Result<Self> {
@@ -338,9 +344,9 @@ fn has_the_pixels_of_the_display() -> Result<()> {
     };
     assert_eq!(pixels(100., 50.), (200, 100));
     let before = style().turn;
-    fit(2.);
+    fit(2., 1.);
     assert_eq!(style().turn, before);
-    fit(1.5);
+    fit(1.5, 1.);
     assert_ne!(style().turn, before);
     assert_eq!(pixels(101., 50.), (152, 75));
     wear(Look {
@@ -373,13 +379,17 @@ fn takes_the_newest_look_once() {
         current.awaited = true;
     });
     // Another display doesn't end the wait for the first one.
-    fit(3.);
+    fit(3., 1.5);
     assert_eq!(style().look.radius, 1.);
+    assert_eq!(style().scale(), 1.5 * f64::from(style().look.scale));
     assert!(!changed());
     let before = style().turn;
     tell.send(look(2.)).unwrap();
     tell.send(look(3.)).unwrap();
     assert!(changed() && !changed());
-    assert_eq!((style().look.radius, style().density), (3., 3.));
+    assert_eq!(
+        (style().look.radius, style().density, style().zoom),
+        (3., 3., 1.5)
+    );
     assert_ne!(style().turn, before);
 }

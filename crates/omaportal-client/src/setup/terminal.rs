@@ -1,12 +1,12 @@
 //! What the user sees of it, and other programs that take a while.
 use crate::settings;
 use anyhow::{Context, Result, bail};
+use omaportal_session::system::Undaunted;
 use std::{
     env, fs,
     io::{self, BufRead, BufReader, IsTerminal, Read, Write},
     path::PathBuf,
     process::{Command, ExitStatus, Stdio},
-    sync::atomic::{AtomicBool, Ordering},
     thread,
     time::Duration,
 };
@@ -56,28 +56,20 @@ pub fn pause(seconds: u64) {
     });
 }
 
-static STOPPED: AtomicBool = AtomicBool::new(false);
-extern "C" fn stop(_: libc::c_int) {
-    STOPPED.store(true, Ordering::Relaxed);
-}
-
 /// Looks again and again until it is so. Ctrl+C ends only the waiting, so that the
 /// rest can still be done. The words that say so appear once that is true.
 pub fn wait_until(words: &str, mut so: impl FnMut() -> Result<bool>) -> Result<bool> {
-    STOPPED.store(false, Ordering::Relaxed);
-    let handler: extern "C" fn(libc::c_int) = stop;
-    // SAFETY: The handler only sets a flag.
-    let before = unsafe { libc::signal(libc::SIGINT, handler as libc::sighandler_t) };
+    let ctrl_c = Undaunted::start();
     println!("{words}");
-    let result = loop {
+    loop {
         for _ in 0..3 {
-            if !STOPPED.load(Ordering::Relaxed) {
+            if !ctrl_c.stopped() {
                 pause(1);
             }
         }
         // It also ends an ssh that is at work.
         let answer = so();
-        if STOPPED.load(Ordering::Relaxed) {
+        if ctrl_c.stopped() {
             println!();
             break Ok(false);
         }
@@ -85,10 +77,7 @@ pub fn wait_until(words: &str, mut so: impl FnMut() -> Result<bool>) -> Result<b
             Ok(false) => {}
             done => break done,
         }
-    };
-    // SAFETY: As it was.
-    unsafe { libc::signal(libc::SIGINT, before) };
-    result
+    }
 }
 
 /// The last line of a long story. The whole story goes to a log.
@@ -130,10 +119,14 @@ impl Progress {
 }
 impl Drop for Progress {
     fn drop(&mut self) {
-        if self.live {
-            print!("\r\x1b[K");
-            let _ = io::stdout().flush();
-        }
+        start_of_line();
+    }
+}
+/// Other words take the place of the progress.
+pub fn start_of_line() {
+    if io::stdout().is_terminal() {
+        print!("\r\x1b[K");
+        let _ = io::stdout().flush();
     }
 }
 
@@ -208,11 +201,17 @@ pub fn hear(command: &mut Command) -> io::Result<Said> {
 #[test]
 fn converses_with_programs() -> Result<()> {
     let mut lines = vec![];
-    let mut shell = Command::new("sh");
-    shell.args(["-c", "echo one >&2; echo >&2; wc -c; echo two >&2; exit 3"]);
+    use omaportal_session::system::shell;
+    let mut counts = shell(
+        "echo one >&2; echo >&2; wc -c; echo two >&2; exit 3",
+        r#"[Console]::Error.Write("one`n`n"); $all = [Console]::OpenStandardInput()
+        $part = New-Object byte[] 65536; $count = 0
+        while (($n = $all.Read($part, 0, 65536)) -gt 0) { $count += $n }
+        [Console]::Out.Write($count); [Console]::Error.Write("two`n"); exit 3"#,
+    );
     // More than any pipe holds.
     let input = vec![0; 1 << 20];
-    let said = converse(&mut shell, input.as_slice(), |line| {
+    let said = converse(&mut counts, input.as_slice(), |line| {
         lines.push(line.to_owned())
     })?;
     assert_eq!(
@@ -225,12 +224,9 @@ fn converses_with_programs() -> Result<()> {
     );
     assert_eq!(said.last(), "two");
     // It doesn't have to listen.
-    let said = converse(&mut Command::new("true"), input.as_slice(), |_| {})?;
+    let said = converse(&mut shell("true", ""), input.as_slice(), |_| {})?;
     assert!(said.status.success() && said.lines.is_empty());
-    assert!(
-        hear(&mut Command::new("false"))?
-            .reason()
-            .contains("exit status: 1")
-    );
+    let said = hear(&mut shell("false", "exit 1"))?;
+    assert!(said.reason().contains(&said.status.to_string()));
     Ok(())
 }

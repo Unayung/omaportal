@@ -39,6 +39,8 @@ pub fn wanted(sharp: bool) -> i32 {
     };
     best.min(KNOWN.load(Ordering::Relaxed))
 }
+#[cfg(test)]
+pub const KNOWS_HEVC: bool = true;
 
 /// In memory that the GPU can read, too.
 pub struct Frame {

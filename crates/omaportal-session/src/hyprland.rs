@@ -1,16 +1,16 @@
 //! What Hyprland knows and announces. Other desktops have none of this.
+use omaportal_proto::local::{self, Stream};
 use std::{
     env,
     io::{Read, Write},
-    os::unix::net::UnixStream,
     path::PathBuf,
     time::Duration,
 };
 
-fn connect(socket: &str) -> Option<UnixStream> {
+fn connect(socket: &str) -> Option<Stream> {
     let runtime = PathBuf::from(env::var_os("XDG_RUNTIME_DIR")?);
     let instance = env::var_os("HYPRLAND_INSTANCE_SIGNATURE")?;
-    UnixStream::connect(runtime.join("hypr").join(instance).join(socket)).ok()
+    local::connect(runtime.join("hypr").join(instance).join(socket)).ok()
 }
 
 /// Sends what `hyprctl` could send, and doesn't wait long for the answer.
@@ -66,6 +66,6 @@ pub fn option(name: &str) -> Option<serde_json::Value> {
 }
 
 /// One line for everything that happens, such as `configreloaded>>`.
-pub fn events() -> Option<UnixStream> {
+pub fn events() -> Option<Stream> {
     connect(".socket2.sock")
 }

@@ -20,7 +20,10 @@
 // overtake each other, which nobody has to expect who reads the other end, so
 // whatever depends on an order says so. If UDP cannot connect, the session
 // falls back transparently to the already-open SSH pipe.
-use crate::protocol::wire::{ABLE, AUDIO, CHUNK, HEADER, Header, VIDEO, takes_turns};
+use crate::{
+    local::{self, AsyncStream, OwnedWriteHalf, Stream},
+    protocol::wire::{ABLE, AUDIO, CHUNK, HEADER, Header, VIDEO, takes_turns},
+};
 use anyhow::{Context, Result, anyhow, ensure};
 use quinn::{
     ClientConfig, Endpoint, EndpointConfig, ServerConfig, TokioRuntime, TransportConfig,
@@ -36,13 +39,11 @@ use sha2::{Digest, Sha256};
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket},
-    os::unix::net::UnixStream as StdUnixStream,
     sync::Arc,
     time::Duration,
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader as AsyncBufReader},
-    net::{UnixStream as TokioUnixStream, unix::OwnedWriteHalf},
     sync::{Mutex as AsyncMutex, watch},
     task::JoinHandle,
 };
@@ -330,7 +331,7 @@ fn parse_bootstrap(line: &str) -> Option<(SocketAddr, String, Secret)> {
 
 pub enum ServeOutcome {
     Done,
-    Fallback(StdUnixStream),
+    Fallback(Stream),
 }
 
 /// Only the viewer that came over SSH knows the secret. Others can be faster,
@@ -374,11 +375,11 @@ async fn identify(incoming: quinn::Incoming, secret: Secret) -> Result<Viewer> {
 }
 
 /// Host side: bootstrap an ephemeral QUIC server over SSH stdout, then
-/// bridge the already-open worker `UnixStream` across QUIC streams and
+/// bridge the already-open worker's `Stream` across QUIC streams and
 /// unreliable datagrams. Returns `Fallback(socket)` if the client falls back
 /// to SSH or fails to connect over UDP within `HANDSHAKE_TIMEOUT`. The port is
 /// the one that the viewer comes from, or 0 if it says so later.
-pub fn serve(socket: StdUnixStream, port: u16) -> Result<ServeOutcome> {
+pub fn serve(socket: Stream, port: u16) -> Result<ServeOutcome> {
     let connection = std::env::var("SSH_CONNECTION").unwrap_or_default();
     let Some((bind_ip, viewer)) = ssh_ends(&connection) else {
         let mut out = io::stdout().lock();
@@ -397,7 +398,7 @@ pub fn serve(socket: StdUnixStream, port: u16) -> Result<ServeOutcome> {
 }
 
 fn serve_with_io<R, W>(
-    socket: StdUnixStream,
+    socket: Stream,
     advertised_ip: IpAddr,
     viewer: SocketAddr,
     mut ctrl_in: R,
@@ -504,7 +505,7 @@ where
 
     socket.set_nonblocking(true)?;
     let result = rt.block_on(async move {
-        let unix = TokioUnixStream::from_std(socket)?;
+        let unix = AsyncStream::from_std(socket)?;
         let (unix_read, unix_write) = unix.into_split();
         let unix_write = Arc::new(AsyncMutex::new(unix_write));
 
@@ -611,16 +612,16 @@ where
 
 pub enum ConnectOutcome {
     /// Connected over QUIC; read/write PORTAL2 on the returned local socketpair.
-    Quic(StdUnixStream),
+    Quic(Stream),
     /// QUIC bootstrap failed; continue over SSH on the returned socket.
-    Fallback(StdUnixStream),
+    Fallback(Stream),
     /// The same, because nothing came back by UDP. A firewall can be the reason.
-    Silence(StdUnixStream),
+    Silence(Stream),
     /// Host replied with a non-QUIC line (e.g. `FAIL2 ...` or legacy host error).
-    NonQuic(String, StdUnixStream),
+    NonQuic(String, Stream),
 }
 
-fn read_line_unbuffered(sock: &mut StdUnixStream) -> io::Result<String> {
+fn read_line_unbuffered(sock: &mut Stream) -> io::Result<String> {
     let mut bytes = Vec::with_capacity(128);
     let mut b = [0u8; 1];
     while bytes.len() < 16384 {
@@ -699,7 +700,7 @@ impl Caller {
 
 /// Opens the viewer's port by sending something, and waits until the host has done so,
 /// too. If that gets lost, QUIC may still get through.
-fn speak_first(host: SocketAddr, mut ssh: &StdUnixStream) -> io::Result<UdpSocket> {
+fn speak_first(host: SocketAddr, mut ssh: &Stream) -> io::Result<UdpSocket> {
     let any: IpAddr = match host {
         SocketAddr::V4(_) => Ipv4Addr::UNSPECIFIED.into(),
         SocketAddr::V6(_) => Ipv6Addr::UNSPECIFIED.into(),
@@ -715,8 +716,8 @@ fn speak_first(host: SocketAddr, mut ssh: &StdUnixStream) -> io::Result<UdpSocke
 
 /// Viewer side: read the `QUIC2` bootstrap line from `ssh_sock`, connect
 /// directly over QUIC with exact SHA-256 certificate pinning, and return a
-/// local `UnixStream` speaking standard PORTAL2 to `view()`.
-pub fn connect(caller: Caller, mut ssh_sock: StdUnixStream) -> Result<ConnectOutcome> {
+/// local `Stream` speaking standard PORTAL2 to `view()`.
+pub fn connect(caller: Caller, mut ssh_sock: Stream) -> Result<ConnectOutcome> {
     let prev_timeout = ssh_sock.read_timeout().ok().flatten();
     let _ = ssh_sock.set_read_timeout(Some(Duration::from_secs(10)));
     let line = read_line_unbuffered(&mut ssh_sock)?;
@@ -757,7 +758,7 @@ pub fn connect(caller: Caller, mut ssh_sock: StdUnixStream) -> Result<ConnectOut
         }
     };
 
-    let (viewer_sock, bridge_sock) = StdUnixStream::pair()?;
+    let (viewer_sock, bridge_sock) = local::pair()?;
     bridge_sock.set_nonblocking(true)?;
 
     std::thread::Builder::new()
@@ -777,9 +778,9 @@ pub fn connect(caller: Caller, mut ssh_sock: StdUnixStream) -> Result<ConnectOut
 
 /// Keeps ssh, which ends with this. The Mac closes the session along with ssh, so
 /// if that comes first, either the Mac's side died, or only ssh lost its network.
-async fn watch_ssh(ssh: StdUnixStream, conn: quinn::Connection) -> Result<()> {
+async fn watch_ssh(ssh: Stream, conn: quinn::Connection) -> Result<()> {
     ssh.set_nonblocking(true)?;
-    let mut ssh = TokioUnixStream::from_std(ssh)?;
+    let mut ssh = AsyncStream::from_std(ssh)?;
     while matches!(ssh.read(&mut [0; 64]).await, Ok(1..)) {}
     let answer = async {
         let mut nothing = conn.open_uni().await?;
@@ -797,9 +798,9 @@ async fn watch_ssh(ssh: StdUnixStream, conn: quinn::Connection) -> Result<()> {
 async fn run_client_bridge(
     conn: &quinn::Connection,
     secret: Secret,
-    bridge_sock: StdUnixStream,
+    bridge_sock: Stream,
 ) -> Result<()> {
-    let unix = TokioUnixStream::from_std(bridge_sock)?;
+    let unix = AsyncStream::from_std(bridge_sock)?;
     let (unix_read, unix_write) = unix.into_split();
     let unix_write = Arc::new(AsyncMutex::new(unix_write));
 
@@ -892,7 +893,7 @@ async fn run_client_bridge(
         }
     });
 
-    // Read viewer -> host commands from local UnixStream and route:
+    // Read viewer -> host commands from the local stream and route:
     // - X <id> <total> <offset> <len>\n + <len> bytes -> low-priority transfer stream
     // - A, PING -> a stream of their own
     // - anything else -> high-priority control stream
@@ -990,8 +991,8 @@ mod tests {
 
     /// The worker's end, ssh's end and what the Mac's side comes to.
     type Host = (
-        StdUnixStream,
-        StdUnixStream,
+        Stream,
+        Stream,
         std::thread::JoinHandle<Result<ServeOutcome>>,
     );
 
@@ -1000,8 +1001,8 @@ mod tests {
     }
 
     fn host_for(viewer: SocketAddr) -> Result<Host> {
-        let (worker, bridge) = StdUnixStream::pair()?;
-        let (ssh_host, ssh_client) = StdUnixStream::pair()?;
+        let (worker, bridge) = local::pair()?;
+        let (ssh_host, ssh_client) = local::pair()?;
         let out = ssh_host.try_clone()?;
         let ip = IpAddr::V4(Ipv4Addr::LOCALHOST);
         let patience = Duration::from_secs(5);
@@ -1009,7 +1010,7 @@ mod tests {
         Ok((worker, ssh_client, std::thread::spawn(serve)))
     }
 
-    fn quic(ssh: StdUnixStream) -> Result<StdUnixStream> {
+    fn quic(ssh: Stream) -> Result<Stream> {
         match connect(Caller::new()?, ssh)? {
             ConnectOutcome::Quic(viewer) => Ok(viewer),
             _ => bail!("expected QUIC connection"),
@@ -1041,15 +1042,15 @@ mod tests {
 
     /// Hands the line on, as if somebody had looked at the port meanwhile. Comes
     /// back with both ends of what the viewer takes for ssh.
-    fn relay(line: &str) -> Result<(StdUnixStream, StdUnixStream)> {
-        let (mut ssh, viewer) = StdUnixStream::pair()?;
+    fn relay(line: &str) -> Result<(Stream, Stream)> {
+        let (mut ssh, viewer) = local::pair()?;
         ssh.write_all(line.as_bytes())?;
         Ok((ssh, viewer))
     }
 
     /// Connects over a network that loses every fifth packet, so that streams
     /// really do overtake each other, and every packet once that is said.
-    fn poorly(host: &mut StdUnixStream) -> Result<(StdUnixStream, StdUnixStream, Arc<AtomicBool>)> {
+    fn poorly(host: &mut Stream) -> Result<(Stream, Stream, Arc<AtomicBool>)> {
         let line = read_line_unbuffered(host)?;
         let (addr, ..) = parse_bootstrap(&line).unwrap();
         let here = (Ipv4Addr::LOCALHOST, 0);
@@ -1542,7 +1543,9 @@ mod tests {
                 worker.write_all(&record(VIDEO, 1, &[1; CHUNK]))?;
                 std::thread::sleep(Duration::from_millis(50));
                 viewer.write_all(last.as_bytes())?;
-                drop(viewer);
+                let mut rest = viewer.try_clone()?;
+                local::hang_up(&viewer, || !matches!(rest.read(&mut [0; CHUNK]), Ok(1..)));
+                drop((viewer, rest));
             }
             worker.set_read_timeout(Some(Duration::from_secs(5)))?;
             std::thread::sleep(Duration::from_millis(100));
@@ -1596,8 +1599,8 @@ mod tests {
 
     #[test]
     fn a_mac_that_cannot_listen_uses_ssh() -> Result<()> {
-        let (_worker, bridge) = StdUnixStream::pair()?;
-        let (ssh_host, ssh) = StdUnixStream::pair()?;
+        let (_worker, bridge) = local::pair()?;
+        let (ssh_host, ssh) = local::pair()?;
         // Reserved for documentation, so no computer has it.
         let nowhere = IpAddr::from([192, 0, 2, 1]);
         let out = ssh_host.try_clone()?;
@@ -1611,7 +1614,7 @@ mod tests {
 
     #[test]
     fn non_quic_and_unavailable_outcomes() -> Result<()> {
-        let (mut host, client) = StdUnixStream::pair()?;
+        let (mut host, client) = local::pair()?;
         host.write_all(b"QUIC_UNAVAILABLE\n")?;
         drop(host);
         match connect(Caller::new()?, client)? {
@@ -1623,7 +1626,7 @@ mod tests {
             _ => bail!("expected Fallback"),
         }
 
-        let (mut host, client) = StdUnixStream::pair()?;
+        let (mut host, client) = local::pair()?;
         host.write_all(b"FAIL2 locked Wake and unlock the Mac\n")?;
         drop(host);
         match connect(Caller::new()?, client)? {
@@ -1640,15 +1643,16 @@ mod tests {
 
     #[test]
     fn fallback_when_udp_unreachable() -> Result<()> {
-        let (_host_worker, mut ssh_client, server_thread) = host()?;
+        let (mut worker, mut ssh_client, server_thread) = host()?;
         let line = read_line_unbuffered(&mut ssh_client)?;
         assert!(parse_bootstrap(&line).is_some());
         ssh_client.write_all(b"FALLBACK\n")?;
         ssh_client.flush()?;
 
         match server_thread.join().unwrap()? {
-            ServeOutcome::Fallback(sock) => {
-                assert!(sock.peer_addr().is_ok());
+            ServeOutcome::Fallback(mut sock) => {
+                worker.write_all(b"FAIL2\n")?;
+                assert_eq!(read_line_unbuffered(&mut sock)?, "FAIL2\n");
             }
             ServeOutcome::Done => bail!("expected Fallback"),
         }

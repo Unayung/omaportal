@@ -96,6 +96,7 @@ pub struct Palette {
     tested: Option<String>,
     active: bool,
     pub look: Look,
+    pub has_border: bool,
     pub message: Option<Message>,
     pub help: bool,
     pointer: Option<Point<Pixels>>,
@@ -151,6 +152,7 @@ impl Palette {
             tested: None,
             active: true,
             look,
+            has_border: ui::has_border(window),
             message: None,
             help: false,
             pointer: None,
@@ -212,8 +214,8 @@ impl Palette {
     }
 
     fn wear(&mut self, look: Look, window: &mut Window, cx: &mut Context<Self>) {
-        let size = ui::size(&look);
-        if size != ui::size(&self.look) {
+        let size = ui::size(&look, cx);
+        if size != ui::size(&self.look, cx) {
             window.resize(size);
             hyprland::resize(ui::CLASS, (size.width.into(), size.height.into()));
         }

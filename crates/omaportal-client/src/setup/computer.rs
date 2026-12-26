@@ -6,7 +6,7 @@ use super::{
     linux, mac,
     terminal::{Progress, Said, converse},
 };
-use crate::trouble::{self, Trouble};
+use crate::trouble;
 use anyhow::{Result, bail, ensure};
 use std::{
     collections::HashMap,
@@ -75,14 +75,7 @@ pub fn numbers(version: &str) -> Vec<u64> {
 impl<'s> Computer<'s> {
     pub fn meet(line: Line, source: &'s Source) -> Result<Self> {
         let name = trouble::name(&line.host).to_owned();
-        let said = line.run("uname -s", io::empty(), |_| {})?;
-        if let (255, Some(trouble)) = (
-            said.status.code().unwrap_or_default(),
-            Trouble::ssh(&line.host, Some(255), &said.lines.join("\n")),
-        ) {
-            bail!(trouble);
-        }
-        let system = match said.text().trim() {
+        let system = match line.system() {
             "Darwin" => System::Mac,
             "Linux" => System::Linux,
             _ => bail!("{name} runs neither macOS nor Linux."),
@@ -261,6 +254,8 @@ mod tests {
         let text = script(System::Linux, &["fail", "it's $HOME"], &[("WORD", "a 'b'")]);
         assert!(text.starts_with("export WORD='a '\\''b'\\'''\nomaportal_step() {\n"));
         assert!(text.ends_with("}\nomaportal_step 'fail' 'it'\\''s $HOME'; exit\n"));
+        // Windows has nothing to run them with.
+        #[cfg(unix)]
         for system in [System::Mac, System::Linux] {
             // Both parts are complete, and the step itself decides what comes next.
             let script = script(system, &["nonsense"], &[]);

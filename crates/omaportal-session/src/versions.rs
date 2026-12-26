@@ -73,5 +73,8 @@ fn offers_an_update_once() {
     assert!(!first_time(told.clone(), &old));
     assert!(first_time(told, &new));
     // Nowhere to remember it, so rather not at all.
-    assert!(!first_time("/dev/null/mac".into(), &old));
+    assert!(!first_time(
+        folder.path().join("new/mac/below a file"),
+        &old
+    ));
 }

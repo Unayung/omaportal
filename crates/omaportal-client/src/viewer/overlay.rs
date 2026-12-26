@@ -2,7 +2,10 @@ use super::{
     keys::{self, Keyboard, Rect},
     menu::VISIBLE,
     style::{Pen, inside, scale},
-    system::canvas::{Image, key_signs},
+    system::{
+        NAMES,
+        canvas::{Image, key_signs},
+    },
     typing::Draft,
 };
 use crate::protocol::Size;
@@ -697,13 +700,14 @@ fn key_parts(keys: &str, signs: bool) -> Vec<String> {
         .next()
         .filter(|c| "⌃⌥⇧⌘".contains(*c) && rest.chars().count() > 1)
     {
-        parts.push(match sign {
-            _ if signs => sign.to_string(),
-            '⌃' => "Ctrl+".into(),
-            '⌥' => "Alt+".into(),
-            '⇧' => "Shift+".into(),
-            _ => "Super+".into(),
-        });
+        let [control, option, shift, command] = NAMES;
+        let name = match sign {
+            '⌃' => control,
+            '⌥' => option,
+            '⇧' => shift,
+            _ => command,
+        };
+        parts.push(if signs { sign.into() } else { name.into() });
         rest = &rest[sign.len_utf8()..];
     }
     let key = match rest {
@@ -1175,7 +1179,8 @@ mod tests {
             }
             Ok(())
         })?;
-        assert_eq!(key_parts("⌃⌥⇧⌘E", false).concat(), "Ctrl+Alt+Shift+Super+E");
+        let names = NAMES.concat() + "E";
+        assert_eq!(key_parts("⌃⌥⇧⌘E", false).concat(), names);
         assert_eq!(key_parts("⌥↩", false), ["Alt+", "Enter"]);
         assert_eq!(key_parts("⇧⌘S", true), ["⇧", "⌘", "S"]);
         assert_eq!(key_parts("⌘", true), ["⌘"]);

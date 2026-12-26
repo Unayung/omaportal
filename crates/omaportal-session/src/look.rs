@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 #[cfg_attr(target_os = "linux", path = "look/omarchy.rs")]
 #[cfg_attr(target_os = "macos", path = "look/mac.rs")]
+#[cfg_attr(windows, path = "look/windows.rs")]
 mod desktop;
 
 /// Tells how everything should look, first now and then whenever that changes.

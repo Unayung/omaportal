@@ -1,24 +1,43 @@
-// SDL's own choice for macOS, without everything the viewer never asks for. An
-// app that can't use a camera doesn't have to explain why it could.
+// SDL's own choice for macOS and Windows, without everything the viewer never asks for.
+// An app that can't use a camera doesn't have to explain why it could.
+#ifdef _WIN32
+#include <SDL_build_config_windows.h>
+#else
 #include <SDL_build_config_macos.h>
+#endif
 
 #undef SDL_CAMERA_DRIVER_COREMEDIA
+#undef SDL_CAMERA_DRIVER_MEDIAFOUNDATION
+#undef SDL_JOYSTICK_DINPUT
+#undef SDL_JOYSTICK_GAMEINPUT
 #undef SDL_JOYSTICK_HIDAPI
 #undef SDL_JOYSTICK_IOKIT
 #undef SDL_JOYSTICK_MFI
+#undef SDL_JOYSTICK_RAWINPUT
 #undef SDL_JOYSTICK_VIRTUAL
+#undef SDL_JOYSTICK_WGI
+#undef SDL_JOYSTICK_XINPUT
+#undef SDL_HAPTIC_DINPUT
 #undef SDL_HAPTIC_IOKIT
+#undef SDL_SENSOR_WINDOWS
 #undef SDL_AUDIO_DRIVER_DISK
+#undef SDL_AUDIO_DRIVER_DSOUND
 #undef SDL_VIDEO_DRIVER_OFFSCREEN
 #undef SDL_VIDEO_OPENGL
 #undef SDL_VIDEO_OPENGL_CGL
 #undef SDL_VIDEO_OPENGL_EGL
 #undef SDL_VIDEO_OPENGL_ES2
 #undef SDL_VIDEO_OPENGL_GLX
+#undef SDL_VIDEO_OPENGL_WGL
+#undef SDL_VIDEO_RENDER_D3D
+#undef SDL_VIDEO_RENDER_D3D12
 #undef SDL_VIDEO_RENDER_OGL
 #undef SDL_VIDEO_RENDER_OGL_ES2
+#undef SDL_VIDEO_RENDER_VULKAN
 #undef SDL_VIDEO_VULKAN
 #undef SDL_VIDEO_RENDER_GPU
+#undef SDL_GPU_D3D11
+#undef SDL_GPU_D3D12
 #undef SDL_GPU_METAL
 #undef SDL_GPU_VULKAN
 
@@ -29,6 +48,7 @@
 #define SDL_HAPTIC_DUMMY 1
 #define SDL_HIDAPI_DISABLED 1
 #define SDL_SENSOR_DISABLED 1
+#define SDL_SENSOR_DUMMY 1
 #define SDL_GPU_DISABLED 1
 #define SDL_DIALOG_DISABLED 1
 #define SDL_DIALOG_DUMMY 1

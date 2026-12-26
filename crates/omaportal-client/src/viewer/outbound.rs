@@ -9,12 +9,12 @@ use crate::protocol::{
     Typed,
     wire::{CHUNK, KEPT_FOLDER, KEPT_NOTHING, KEPT_TOO_LARGE},
 };
+use crate::local::Stream;
 use anyhow::{Result, ensure};
 use std::{
     collections::VecDeque,
     io::{self, Write},
     net::Shutdown,
-    os::unix::net::UnixStream,
     path::PathBuf,
     sync::{
         Arc, Condvar, Mutex,
@@ -298,14 +298,14 @@ impl Drop for Sender {
 }
 /// The first thing to say. Whoever sits there sees who is using that computer, and
 /// Linux takes the keys of a Mac for what they mean there.
-pub fn introduce(mut socket: &UnixStream) -> io::Result<()> {
+pub fn introduce(mut socket: &Stream) -> io::Result<()> {
     let name = crate::settings::computer().replace(char::is_control, " ");
     let name: String = name.chars().take(60).collect();
     writeln!(socket, "FROM {} {name}", std::env::consts::OS)
 }
 impl Sender {
     pub fn start(
-        socket: &UnixStream,
+        socket: &Stream,
         transfers: bool,
         selection: Option<Arc<Selection>>,
     ) -> Result<Self> {
@@ -315,7 +315,7 @@ impl Sender {
         })
     }
     fn with_prepare(
-        socket: &UnixStream,
+        socket: &Stream,
         transfers: bool,
         selection: Option<Arc<Selection>>,
         prepare_fn: impl Fn(Paths) -> Result<Vec<u8>> + Send + 'static,
@@ -821,7 +821,7 @@ fn next_write_op(
     }
 }
 
-fn write_loop(s: &State, w: &mut UnixStream) -> io::Result<()> {
+fn write_loop(s: &State, w: &mut Stream) -> io::Result<()> {
     let mut active: Option<Transfer> = None;
     let mut next_ping = Instant::now();
     let mut ping = 0u64;
@@ -868,23 +868,28 @@ fn write_loop(s: &State, w: &mut UnixStream) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::local;
     use crate::protocol::line;
     use std::io::{BufRead, BufReader, Read};
 
     #[test]
     fn says_whose_viewer_it_is() -> Result<()> {
-        let (socket, peer) = UnixStream::pair()?;
+        let (socket, peer) = local::pair()?;
         introduce(&socket)?;
         drop(socket);
         let said: Vec<_> = BufReader::new(peer).lines().collect::<io::Result<_>>()?;
-        let system = if cfg!(target_os = "macos") { "macos" } else { "linux" };
+        let system = match () {
+            () if cfg!(target_os = "macos") => "macos",
+            () if cfg!(windows) => "windows",
+            () => "linux",
+        };
         assert_eq!(said, [format!("FROM {system} {}", crate::settings::computer())]);
         Ok(())
     }
 
     #[test]
     fn delayed_paste_does_not_starve_feedback() -> Result<()> {
-        let (socket, peer) = UnixStream::pair()?;
+        let (socket, peer) = local::pair()?;
         peer.set_read_timeout(Some(Duration::from_secs(3)))?;
         let mut reader = BufReader::new(peer);
         let (release, ready) = sync_channel(1);
@@ -966,14 +971,14 @@ mod tests {
     }
 
     struct Mac {
-        reader: BufReader<UnixStream>,
+        reader: BufReader<Stream>,
         tx: Sender,
         linux: Arc<Selection>,
         pings: u64,
     }
     impl Mac {
         fn new(prepare: impl Fn(Paths) -> Result<Vec<u8>> + Send + 'static) -> Result<Self> {
-            let (socket, peer) = UnixStream::pair()?;
+            let (socket, peer) = local::pair()?;
             peer.set_read_timeout(Some(Duration::from_secs(3)))?;
             let linux = Selection::without_desktop();
             let mut mac = Self {
@@ -1324,7 +1329,7 @@ mod tests {
     #[test]
     fn refocus_preserves_only_explicit_drops() -> Result<()> {
         for (file, restored) in [(true, true), (true, false), (false, true)] {
-            let (socket, peer) = UnixStream::pair()?;
+            let (socket, peer) = local::pair()?;
             peer.set_read_timeout(Some(Duration::from_secs(3)))?;
             let mut reader = BufReader::new(peer);
             let (release, gate) = sync_channel(1);
@@ -1362,7 +1367,7 @@ mod tests {
 
     #[test]
     fn reset_abandons_pending_paste() -> Result<()> {
-        let (socket, peer) = UnixStream::pair()?;
+        let (socket, peer) = local::pair()?;
         peer.set_read_timeout(Some(Duration::from_secs(1)))?;
         let mut reader = BufReader::new(peer);
         let (_hold, gate) = sync_channel::<()>(1);

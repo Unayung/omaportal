@@ -145,13 +145,25 @@ unsafe fn window_units(
         error()
     );
     let (sx, sy) = (f64::from(pw) / f64::from(w), f64::from(ph) / f64::from(h));
-    style::fit(sx);
+    style::fit(sx, unsafe { zoom(SDL_GetRenderWindow(r)) });
     Ok(move |Rect(x, y, w, h): Rect| SDL_FRect {
         x: (x * sx) as f32,
         y: (y * sy) as f32,
         w: (w * sx) as f32,
         h: (h * sy) as f32,
     })
+}
+
+/// How many units this window needs for each one of a design. Only Windows counts in pixels
+/// everywhere, and needs more than one.
+pub(super) unsafe fn zoom(window: *mut SDL_Window) -> f64 {
+    let pixels = unsafe { SDL_GetWindowDisplayScale(window) };
+    let density = unsafe { SDL_GetWindowPixelDensity(window) };
+    if pixels > 0. && density > 0. {
+        f64::from(pixels / density)
+    } else {
+        1.
+    }
 }
 
 /// Around a picture of another shape is the color of the desktop's windows, or
@@ -187,13 +199,19 @@ unsafe fn veil(r: *mut SDL_Renderer) -> Result<()> {
 }
 
 fn initial_size(size: Size, floating: bool, geometry: Option<&Geometry>) -> Size {
-    let mut bounds = SDL_Rect::default();
-    unsafe { SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &mut bounds) };
+    let (bounds, zoom) = first_display();
+    let times = |Size(w, h): Size, by: f64| {
+        Size(
+            (f64::from(w) * by).round() as i32,
+            (f64::from(h) * by).round() as i32,
+        )
+    };
     let default = if floating {
         let raw = Size((size.0 / 2).max(160), (size.1 / 2).max(100));
+        let Size(w, h) = times(bounds, 1. / zoom);
         let max = Size(
-            if bounds.w > 0 { (bounds.w * 85 / 100).max(320) } else { 1200 },
-            if bounds.h > 0 { (bounds.h * 85 / 100).max(240) } else { 900 },
+            if w > 0 { (w * 85 / 100).max(320) } else { 1200 },
+            if h > 0 { (h * 85 / 100).max(240) } else { 900 },
         );
         let fitted = super::geometry::fit_within(raw, max);
         Size(fitted.0.max(160), fitted.1.max(100))
@@ -201,7 +219,23 @@ fn initial_size(size: Size, floating: bool, geometry: Option<&Geometry>) -> Size
         let w = 1200.min(1000 * size.0 / size.1).max(160);
         Size(w, (w * size.1 / size.0).clamp(100, 1200))
     };
-    geometry.map_or(default, |g| g.initial(default, Size(bounds.w, bounds.h)))
+    let default = times(default, zoom);
+    geometry.map_or(default, |g| g.initial(default, bounds))
+}
+
+/// The room on the display where new windows open, and how many units they need there for
+/// each one of a design.
+pub(super) fn first_display() -> (Size, f64) {
+    let mut room = SDL_Rect::default();
+    let zoom = unsafe {
+        let display = SDL_GetPrimaryDisplay();
+        SDL_GetDisplayUsableBounds(display, &mut room);
+        SDL_GetDisplayContentScale(display)
+    };
+    (
+        Size(room.w, room.h),
+        if zoom > 0. { zoom.into() } else { 1. },
+    )
 }
 
 impl<T: Clone + Eq> Layer<T> {
@@ -371,6 +405,7 @@ impl Display {
                 extras: Default::default(),
             };
             ensure!(!d.renderer.is_null(), error());
+            d.show_all();
             d.resize(size)?;
             if control {
                 SDL_ShowCursor();
@@ -401,9 +436,42 @@ impl Display {
             if !self.live && !self.geometry.as_ref().is_some_and(Geometry::remembers) {
                 let Size(w, h) = initial_size(size, self.floating, None);
                 SDL_SetWindowSize(self.window, w, h);
+                self.show_all();
             }
         }
         self.resize(size)
+    }
+    /// Somebody has to be able to reach every edge of a new window, and its title above all.
+    fn show_all(&self) {
+        let (mut room, mut x, mut y, mut top, mut bottom) = (SDL_Rect::default(), 0, 0, 0, 0);
+        let known = unsafe {
+            SDL_GetDisplayUsableBounds(SDL_GetDisplayForWindow(self.window), &mut room)
+                && SDL_GetWindowPosition(self.window, &mut x, &mut y)
+                && SDL_GetWindowBordersSize(
+                    self.window,
+                    &mut top,
+                    null_mut(),
+                    &mut bottom,
+                    null_mut(),
+                )
+        };
+        if !known || self.full() {
+            return;
+        }
+        let high = room.h - top - bottom;
+        let size = self.window_size();
+        let Size(w, h) = super::geometry::fit_within(size, Size(room.w, high));
+        let within = |from: i32, length: i32, first: i32, room: i32| {
+            from >= first && from + length <= first + room
+        };
+        if size == Size(w, h) && within(x, w, room.x, room.w) && within(y - top, h, room.y, high) {
+            return;
+        }
+        unsafe {
+            SDL_SetWindowSize(self.window, w, h);
+            let (x, y) = (room.x + (room.w - w) / 2, room.y + top + (high - h) / 2);
+            SDL_SetWindowPosition(self.window, x, y);
+        }
     }
     pub fn title(&self, label: &str, host: &str, allowed: bool) -> Result<()> {
         let suffix = if allowed { "" } else { " · View only" };
@@ -667,7 +735,7 @@ pub(super) fn follows_the_size() -> Result<()> {
     let small = super::video::tiny;
     let large = || Ok::<_, anyhow::Error>(super::video::from_a_mac()?.remove(1));
     d.expect(Size(64, 64))?;
-    for (frame, size) in [(small()?, 16), (large()?, 64), (small()?, 16)] {
+    for (frame, size) in [(small()?, 48), (large()?, 64), (small()?, 48)] {
         d.upload(frame)?;
         assert_eq!(d.size, Size(size, size));
     }

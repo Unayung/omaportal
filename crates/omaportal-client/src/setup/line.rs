@@ -2,22 +2,26 @@
 //! name to one that needs no questions, and says on the way what is missing.
 //!
 //! Firewalls such as Omarchy's take five connections within half a minute and refuse
-//! the next ones. So whatever comes after signing in goes through the same one.
+//! the next ones. So whatever comes after signing in goes through the same one, or takes
+//! its time where ssh can't share it.
 use super::{
     keys,
-    terminal::{Said, converse, hear, pause},
+    terminal::{Said, converse, hear, pause, start_of_line},
 };
 use crate::connection::destination;
 use crate::settings;
 use crate::trouble::{Kind, Trouble, name};
 use anyhow::{Context, Result, bail, ensure};
+use omaportal_session::system::{SHARES, private_tempdir};
 use std::{
-    env, fs,
+    collections::VecDeque,
+    env,
     io::{self, Read},
     mem,
-    os::unix::fs::PermissionsExt,
     path::PathBuf,
     process::{Command, Stdio},
+    sync::{Mutex, OnceLock},
+    time::Instant,
 };
 use tempfile::TempDir;
 
@@ -31,7 +35,11 @@ enum Ask {
 
 pub struct Line {
     pub host: String,
+    /// What it calls its system, once there was a connection.
+    system: OnceLock<String>,
     folder: TempDir,
+    /// When the last connections began, if there has to be one for each command.
+    begun: Mutex<VecDeque<Instant>>,
 }
 
 /// Why there is no connection, with all that ssh said about it.
@@ -61,15 +69,18 @@ impl Line {
     fn new(host: &str) -> Result<Self> {
         // As short as possible, since the name of a socket has little room.
         let runtime = settings::runtime().filter(|folder| folder.is_dir());
-        let folder = tempfile::Builder::new()
-            .prefix("om")
-            .permissions(fs::Permissions::from_mode(0o700))
-            .tempdir_in(runtime.unwrap_or_else(env::temp_dir))
+        let folder = private_tempdir("om", &runtime.unwrap_or_else(env::temp_dir))
             .context("Could not make a folder for the connection")?;
         Ok(Self {
             host: host.into(),
+            system: OnceLock::new(),
             folder,
+            begun: Mutex::default(),
         })
+    }
+
+    pub fn system(&self) -> &str {
+        self.system.get().map_or("", String::as_str)
     }
 
     fn socket(&self) -> PathBuf {
@@ -78,9 +89,13 @@ impl Line {
 
     fn ssh(&self, options: &[&str]) -> Command {
         let mut ssh = Command::new("ssh");
-        ssh.arg("-S").arg(self.socket()).args([
-            "-oControlMaster=auto",
-            "-oControlPersist=60",
+        if SHARES {
+            let shared = ["-oControlMaster=auto", "-oControlPersist=60"];
+            ssh.arg("-S").arg(self.socket()).args(shared);
+        } else {
+            self.take_time();
+        }
+        ssh.args([
             "-oForwardAgent=no",
             "-oForwardX11=no",
             "-oClearAllForwardings=yes",
@@ -90,6 +105,24 @@ impl Line {
         ]);
         ssh.args(options).args(["--", &self.host]);
         ssh
+    }
+
+    /// Waits until another connection is welcome.
+    fn take_time(&self) {
+        let mut begun = self.begun.lock().unwrap();
+        if begun.len() == 5
+            && let Some(first) = begun.pop_front()
+        {
+            let rest = 31_u64.saturating_sub(first.elapsed().as_secs());
+            if rest > 1 {
+                start_of_line();
+                println!(
+                    "Waiting {rest} seconds, because firewalls may block whoever connects more often."
+                );
+            }
+            pause(rest);
+        }
+        begun.push_back(Instant::now());
     }
 
     /// Runs a command over there with this as its input. Nothing asks a question.
@@ -136,8 +169,10 @@ impl Line {
     }
 
     fn obstacle(&self, ask: Ask) -> Result<Option<Obstacle>> {
-        let said = self.talk(ask, "exit 0", io::empty(), |_| {})?;
+        // Windows has no uname, but that is no obstacle.
+        let said = self.talk(ask, "uname -s || exit 0", io::empty(), |_| {})?;
         if said.status.success() {
+            let _ = self.system.set(said.text().trim().to_owned());
             return Ok(None);
         }
         let all = said.lines.join("\n");
@@ -291,8 +326,10 @@ fn waiting_for(kind: Kind) -> &'static str {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn adds_a_key_after_whatever_is_there() -> Result<()> {
+        use std::{fs, os::unix::fs::PermissionsExt};
         let home = tempfile::tempdir()?;
         let accept = |key: &'static [u8]| -> Result<()> {
             let mut shell = Command::new("sh");

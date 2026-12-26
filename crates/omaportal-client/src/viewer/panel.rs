@@ -1,10 +1,10 @@
 // A small window of its own that asks for one thing, such as which window to
 // mirror or a password. It looks and works like the rest of the desktop.
 use super::{
-    display::{Sdl, clear, error, on_desktop, renderer, upload_surface},
+    display::{Sdl, clear, error, first_display, on_desktop, renderer, upload_surface, zoom},
     keys::Rect,
     style,
-    system::canvas::Image,
+    system::{canvas::Image, take_the_front},
 };
 use anyhow::{Result, ensure};
 use sdl3_sys::everything::*;
@@ -50,6 +50,7 @@ impl Drop for Panel {
 impl Panel {
     fn open(id: &CStr, title: &str, (w, h): (f64, f64)) -> Result<Self> {
         let title = CString::new(title)?;
+        style::fit(1., first_display().1);
         let scale = style::style().scale();
         let size = |v: f64| (v * scale).round() as i32;
         unsafe {
@@ -163,6 +164,7 @@ pub fn ask<C: Contents>(
     if on_desktop() {
         style::follow();
     }
+    take_the_front();
     let mut panel = Panel::open(id, title, contents.size())?;
     panel.listen(secret)?;
     let mut redraw = true;
@@ -174,7 +176,10 @@ pub fn ask<C: Contents>(
         let mut e = SDL_Event::default();
         let refresh = refresh_at.is_some_and(|at| unsafe { SDL_GetTicks() } >= at);
         if redraw {
-            style::fit(unsafe { SDL_GetWindowPixelDensity(panel.window) }.into());
+            unsafe {
+                let density = SDL_GetWindowPixelDensity(panel.window).into();
+                style::fit(density, zoom(panel.window));
+            }
             panel.draw(&contents)?;
         }
         if redraw || refresh {

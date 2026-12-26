@@ -1,12 +1,13 @@
 mod clock;
 mod doctor;
 mod helper;
+#[cfg_attr(windows, path = "manager/windows.rs")]
 mod manager;
 mod setup;
 mod viewer;
 
-use omaportal_proto::{protocol, quic};
-use omaportal_session::{connection, settings, trouble, versions};
+use omaportal_proto::{local, protocol, quic};
+use omaportal_session::{connection, settings, system, trouble, versions};
 
 const USAGE: &str = "\
 Usage: omaportal [--machine HOST] [COMMAND] [OPTIONS]
@@ -47,10 +48,10 @@ more with --help after them.";
 
 fn exec_sibling(name: &str, args: &[std::ffi::OsString]) -> anyhow::Result<()> {
     use anyhow::Context;
-    use std::os::unix::process::CommandExt;
     let path = settings::program(name);
-    let err = std::process::Command::new(&path).args(args).exec();
-    Err(err).with_context(|| format!("Could not start {}", path.display()))
+    let mut program = std::process::Command::new(&path);
+    program.args(args);
+    Err(system::go_on_as(program)).with_context(|| format!("Could not start {}", path.display()))
 }
 
 /// Leaves a problem where people look for it: the terminal and the log.

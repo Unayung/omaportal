@@ -34,7 +34,7 @@ fn p95(mut samples: Vec<Duration>) -> u128 {
     samples[(samples.len() * 95).div_ceil(100) - 1].as_micros()
 }
 
-fn measure(socket: &UnixStream, paced: bool) -> Result<()> {
+fn measure(socket: &Stream, paced: bool) -> Result<()> {
     let mut reader = BufReader::new(socket.try_clone()?);
     let mut text = String::new();
     line(&mut reader, &mut text)?;
@@ -137,7 +137,7 @@ fn measure(socket: &UnixStream, paced: bool) -> Result<()> {
 }
 
 fn trial(host: Option<&str>, paced: bool) -> Result<()> {
-    let (socket, peer) = UnixStream::pair()?;
+    let (socket, peer) = local::pair()?;
     socket.set_write_timeout(Some(Duration::from_secs(2)))?;
     socket.set_read_timeout(Some(Duration::from_secs(20)))?;
     let mut cmd = if let Some(host) = host {

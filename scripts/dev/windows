@@ -1,0 +1,19 @@
+#!/bin/bash
+# Cargo for Windows, on Linux. It takes the programs of https://github.com/mstorsjo/llvm-mingw
+# on the PATH, and "rustup target add" for the ones that these processors have in Rust:
+#
+#   scripts/dev/windows x86_64 build --release -p omaportal-client
+#
+# Tests come out as programs, too, with "test --no-run". Run them on Windows.
+set -euo pipefail
+[[ $# -ge 2 && $1 =~ ^(x86_64|aarch64)$ ]] || { echo "Usage: $0 x86_64|aarch64 CARGO_ARGUMENTS" >&2; exit 2; }
+tool=$1-w64-mingw32
+export CARGO_BUILD_TARGET=$1-pc-windows-gnullvm
+shift
+name=${CARGO_BUILD_TARGET//-/_}
+export "CARGO_TARGET_${name^^}_LINKER=$tool-clang" "CC_$name=$tool-clang" "CXX_$name=$tool-clang++" "AR_$name=llvm-ar" "RC_$name=$tool-windres"
+# Nothing that Windows doesn't have itself.
+export CARGO_ENCODED_RUSTFLAGS="${CARGO_ENCODED_RUSTFLAGS:+$CARGO_ENCODED_RUSTFLAGS$'\x1f'}-Ctarget-feature=+crt-static"
+RUSTC_WRAPPER=$(cd "$(dirname "$0")/../../windows" && pwd)/rustc
+export RUSTC_WRAPPER
+exec cargo "$@"

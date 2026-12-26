@@ -140,6 +140,9 @@ impl Options {
             "--mbps",
             &self.machine.settings.mbps.to_string(),
         ]);
+        if let Some(bundle) = self.target.bundle() {
+            cmd.args(["--bundle", bundle]);
+        }
         if child.floating {
             cmd.arg("--floating");
         }
@@ -611,7 +614,7 @@ mod tests {
             app: "Messages".into(),
             title: "Photo".into(),
         };
-        let cmd = direct.companion_command(&child)?;
+        let cmd = pinned.companion_command(&child)?;
         let argv: Vec<String> = cmd
             .get_args()
             .map(|a| a.to_string_lossy().into_owned())
@@ -619,6 +622,7 @@ mod tests {
         let (selector, rest) = machine_args(argv.into_iter())?;
         let parsed = parse_resolved(&saved, selector, rest)?.unwrap();
         assert!(parsed.companion && parsed.floating && !parsed.follows());
+        assert_eq!(parsed.target.bundle(), pinned.target.bundle());
         assert_eq!(
             parsed.request(|| panic!("unused"))?,
             "window 2580 1315 20"
@@ -631,7 +635,7 @@ mod tests {
         let mut o = Options::default();
         o.machine.id = "0123".into();
         assert!(o.unlocker("/nonexistent/omaportal-unlock".into()).is_none());
-        let built_in = o.unlocker("/bin/sh".into()).unwrap();
+        let built_in = o.unlocker(std::env::current_exe().unwrap()).unwrap();
         assert_eq!(
             built_in.get_args().collect::<Vec<_>>(),
             ["--machine", "id:0123", "ensure"]

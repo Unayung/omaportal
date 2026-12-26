@@ -24,15 +24,20 @@ const FADE: f32 = 28.;
 /// How Hyprland recognizes the window.
 pub const CLASS: &str = "^omaportal-launcher$";
 
-pub fn size(look: &Look) -> Size<Pixels> {
-    gpui::size(px(WIDTH * look.scale), px(HEIGHT * look.scale))
+/// Less on a small screen, where something stays visible around it.
+pub fn size(look: &Look, cx: &App) -> Size<Pixels> {
+    let size = gpui::size(px(WIDTH * look.scale), px(HEIGHT * look.scale));
+    cx.primary_display().map_or(size, |screen| {
+        let room = screen.bounds().size;
+        size.min(&gpui::size(room.width - px(64.), room.height - px(128.)))
+    })
 }
 
-/// Above everything on a Mac, like Spotlight. Hyprland knows it by its name.
-pub const KIND: WindowKind = if cfg!(target_os = "macos") {
-    WindowKind::PopUp
-} else {
+/// Above everything, like Spotlight. Hyprland knows it by its name.
+pub const KIND: WindowKind = if cfg!(target_os = "linux") {
     WindowKind::Normal
+} else {
+    WindowKind::PopUp
 };
 
 /// Whatever is open for a moment only needs no icon there. GPUI doesn't know that.
@@ -56,6 +61,31 @@ pub fn backdrop(look: &Look) -> WindowBackgroundAppearance {
 /// Hyprland draws the border and has shortcuts to close windows.
 fn framed() -> bool {
     std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some()
+}
+
+/// Whether the desktop draws the border.
+#[cfg(not(windows))]
+pub fn has_border(_: &Window) -> bool {
+    framed()
+}
+/// Windows 11 does, with round corners, if somebody asks for that.
+#[cfg(windows)]
+pub fn has_border(window: &Window) -> bool {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows::Win32::{
+        Foundation::HWND,
+        Graphics::Dwm::{DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute},
+    };
+    let handle = HasWindowHandle::window_handle(window).map(|handle| handle.as_raw());
+    let Ok(RawWindowHandle::Win32(handle)) = handle else {
+        return false;
+    };
+    let window = HWND(handle.hwnd.get() as *mut _);
+    let round = DWMWCP_ROUND;
+    let len = size_of_val(&round) as u32;
+    let round = (&raw const round).cast();
+    // SAFETY: The window exists, and Windows only reads how its corners shall be.
+    unsafe { DwmSetWindowAttribute(window, DWMWA_WINDOW_CORNER_PREFERENCE, round, len) }.is_ok()
 }
 
 fn ink(color: Color) -> Rgba {
@@ -993,7 +1023,6 @@ impl Render for Palette {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pen = self.pen();
         let rows = self.rows();
-        let framed = framed();
         let border = self.look.menu.border.colors[0];
         div()
             .flex()
@@ -1004,7 +1033,7 @@ impl Render for Palette {
             .text_color(ink(pen.text))
             .font_family(self.look.font.clone())
             .line_height(relative(1.4))
-            .when(!framed, |d| d.border_1().border_color(ink(border)))
+            .when(!self.has_border, |d| d.border_1().border_color(ink(border)))
             .px(pen.px(EDGE))
             .pt(pen.px(EDGE))
             .gap(pen.px(24.))
@@ -1019,6 +1048,6 @@ impl Render for Palette {
             )
             .child(self.pane(rows.get(self.selection), cx).pb(pen.px(EDGE)))
             .when(self.help, |d| d.child(self.help(cx)))
-            .when(!framed, |d| d.child(self.close()))
+            .when(!framed(), |d| d.child(self.close()))
     }
 }

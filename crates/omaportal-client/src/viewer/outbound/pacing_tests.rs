@@ -1,5 +1,5 @@
 use super::*;
-use crate::protocol::line;
+use crate::{local, protocol::line};
 use std::io::{BufReader, Read};
 
 #[test]
@@ -27,7 +27,7 @@ fn pacing_tracks_excess_latency_and_recovers() {
 
 #[test]
 fn refocus_releases_controls_mid_drop_without_restarting_upload() -> Result<()> {
-    let (socket, peer) = UnixStream::pair()?;
+    let (socket, peer) = local::pair()?;
     peer.set_read_timeout(Some(Duration::from_secs(3)))?;
     let mut reader = BufReader::new(peer);
     let tx = Sender::with_prepare(&socket, true, None, |_| Ok(vec![7; CHUNK + 1]))?;
@@ -59,7 +59,7 @@ fn refocus_releases_controls_mid_drop_without_restarting_upload() -> Result<()> 
 
 #[test]
 fn wake_during_pacing_and_cancel_before_typing() -> Result<()> {
-    let (socket, peer) = UnixStream::pair()?;
+    let (socket, peer) = local::pair()?;
     peer.set_read_timeout(Some(Duration::from_secs(3)))?;
     let mut reader = BufReader::new(peer);
     let tx = Sender::with_prepare(&socket, true, None, |_| Ok(vec![7; 2 * CHUNK]))?;
@@ -105,7 +105,7 @@ fn wake_during_pacing_and_cancel_before_typing() -> Result<()> {
 // Timestamp the ACK at enqueue and measure it at the peer, including queued bytes.
 fn upload(paced: bool) -> Result<u128> {
     const SIZE: usize = 8 * 1024 * 1024;
-    let (socket, peer) = UnixStream::pair()?;
+    let (socket, peer) = local::pair()?;
     peer.set_read_timeout(Some(Duration::from_secs(4)))?;
     let mut reader = BufReader::new(peer);
     let tx = Sender::with_prepare(&socket, true, None, |_| Ok(vec![42; SIZE]))?;
@@ -176,4 +176,5 @@ fn compare_upload_pacing() -> Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
 mod ssh;

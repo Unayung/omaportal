@@ -21,6 +21,11 @@ unicode-segmentation = "1"
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui = { version = "=0.2.2", default-features = false, features = ["wayland"] }
 
+[target.'cfg(windows)'.dependencies]
+gpui = { version = "=0.2.2", default-features = false }
+raw-window-handle = "0.6"
+windows = { version = "0.61", features = ["Win32_Graphics_Dwm"] }
+
 # Its other way to compile shaders needs all of Xcode.
 [target.'cfg(target_os = "macos")'.dependencies]
 gpui = { version = "=0.2.2", default-features = false, features = ["font-kit", "runtime_shaders"] }

@@ -1,13 +1,29 @@
+use std::{env, ffi::OsString};
+#[path = "../../windows/resources.rs"]
+mod resources;
+
 fn main() {
     println!("cargo:rerun-if-changed=native");
     let mut cc = cc::Build::new();
-    // A build script runs where the compiler does, and there is no other way to
-    // build this.
-    #[cfg(target_os = "linux")]
-    linux(&mut cc);
-    #[cfg(target_os = "macos")]
-    mac(&mut cc);
+    // A build script runs where the compiler does.
+    let system = env::var("CARGO_CFG_TARGET_OS").unwrap();
+    match system.as_str() {
+        #[cfg(target_os = "linux")]
+        "linux" => linux(&mut cc),
+        "macos" => mac(&mut cc),
+        "windows" => {
+            cc.include(sdl());
+            resources::add();
+        }
+        other => panic!("Omaportal doesn't know {other}"),
+    }
     cc.file("native/icon.c").compile("omaportal_native");
+}
+
+/// Where the headers are of the one that comes along.
+fn sdl() -> OsString {
+    let sdl = env::var_os("DEP_OMAPORTAL_SDL_INCLUDE");
+    sdl.expect("omaportal-sdl says where SDL's headers are")
 }
 
 #[cfg(target_os = "linux")]
@@ -28,10 +44,8 @@ fn linux(cc: &mut cc::Build) {
     cc.files(["native/linux/codec.c", "native/linux/gpu.c"]);
 }
 
-#[cfg(target_os = "macos")]
 fn mac(cc: &mut cc::Build) {
-    let sdl = std::env::var_os("DEP_OMAPORTAL_SDL_INCLUDE");
-    cc.include(sdl.expect("omaportal-sdl says where SDL's headers are"))
+    cc.include(sdl())
         .flag("-fobjc-arc")
         .warnings(true)
         .extra_warnings(true)

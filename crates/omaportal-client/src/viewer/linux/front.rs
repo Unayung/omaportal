@@ -28,6 +28,8 @@ impl Dispatch<WlRegistry, GlobalListContents> for State {
 delegate_noop!(State: XdgActivationV1);
 
 /// The desktop decides where a new window goes.
+pub fn take_the_front() {}
+/// So it does for this one.
 pub fn arrive(_: *mut SDL_Window, _: bool) {}
 
 /// SDL only activates with tokens of its own. They prove that this window was

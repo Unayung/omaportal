@@ -56,14 +56,18 @@ impl Delivery {
     pub fn settled(&self) -> bool {
         self.progress.lock().unwrap().files.is_some()
     }
-    /// What a window gets when they are dropped on it. Waits for the files.
-    pub fn uris(&self) -> String {
+    /// Waits for the files. There are none if they don't come.
+    pub fn files(&self) -> Vec<PathBuf> {
         let p = self.progress.lock().unwrap();
         let (p, _) = self
             .news
             .wait_timeout_while(p, PATIENCE, |p| p.files.is_none())
             .unwrap();
-        let files = p.files.iter().flatten();
+        p.files.clone().unwrap_or_default()
+    }
+    /// What a window gets when they are dropped on it.
+    pub fn uris(&self) -> String {
+        let files = self.files().into_iter();
         files
             .filter_map(|file| Url::from_file_path(file).ok())
             .map(|url| format!("{url}\r\n"))
@@ -77,7 +81,7 @@ pub fn save(packet: &[u8]) -> Result<Vec<PathBuf>> {
     save_in(files, &folder()?)
 }
 fn folder() -> Result<PathBuf> {
-    let home = PathBuf::from(std::env::var_os("HOME").context("No home directory")?);
+    let home = std::env::home_dir().context("No home directory")?;
     let named = system::downloads()
         // It names the home directory if there is no such folder.
         .filter(|path| path.is_absolute() && *path != home);

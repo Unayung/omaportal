@@ -2,7 +2,8 @@
 //! can give, on its own screen.
 use super::{
     computer::{Computer, Facts, System, numbers},
-    terminal::{agree, attended, hear, wait_until},
+    here,
+    terminal::{agree, attended, converse, hear, wait_until},
 };
 use anyhow::{Context, Result, bail, ensure};
 use std::{
@@ -50,11 +51,17 @@ fn fits(plist: &str, mac: &Computer) -> bool {
         && value(plist, "OmaportalSource") == mac.source.id
 }
 
+fn packed_one_fits(app: &[u8], mac: &Computer) -> bool {
+    let mut tar = Command::new("tar");
+    let plist = tar.args(["-xzOf", "-", "Omaportal.app/Contents/Info.plist"]);
+    converse(plist, app, |_| {}).is_ok_and(|said| fits(&said.text(), mac))
+}
+
 enum Ready {
     /// The one that this computer uses itself.
     App(PathBuf),
     /// One that came with this version.
-    Archive(PathBuf),
+    Archive(Vec<u8>),
 }
 
 /// An app that fits this Mac and doesn't have to be built first.
@@ -64,21 +71,14 @@ fn ready(mac: &Computer) -> Option<Ready> {
         fs::read_to_string(app.join("Contents/Info.plist")).is_ok_and(|plist| fits(&plist, mac))
     });
     own.map(Ready::App).or_else(|| {
-        let archive = mac
-            .source
-            .folder
-            .join(format!("omaportal-macos-{arch}.tar.gz"));
-        let mut tar = Command::new("tar");
-        tar.arg("-xzOf")
-            .arg(&archive)
-            .arg("Omaportal.app/Contents/Info.plist");
-        let there = archive.is_file() && hear(&mut tar).is_ok_and(|said| fits(&said.text(), mac));
-        there.then_some(Ready::Archive(archive))
+        let archive = format!("omaportal-macos-{arch}.tar.gz");
+        let app = fs::read(mac.source.folder.join(archive)).ok()?;
+        packed_one_fits(&app, mac).then_some(Ready::Archive(app))
     })
 }
 
 pub fn has_ready_app(mac: &Computer) -> bool {
-    ready(mac).is_some()
+    mac.source.releases().is_some() || ready(mac).is_some()
 }
 
 fn pack(app: &Path) -> Result<Vec<u8>> {
@@ -154,9 +154,15 @@ fn build(mac: &Computer) -> Result<Vec<u8>> {
 /// Puts the app there. If there is none that fits, one gets built, on that Mac if
 /// possible.
 pub fn install(mac: &Computer, others: &[&Computer]) -> Result<Option<Facts>> {
-    let (app, built_there) = match ready(mac) {
-        Some(Ready::App(app)) => (pack(&app)?, false),
-        Some(Ready::Archive(archive)) => (fs::read(archive)?, false),
+    let ready = match ready(mac) {
+        Some(Ready::App(app)) => Some(pack(&app)?),
+        Some(Ready::Archive(app)) => Some(app),
+        // The package for Windows has none.
+        None => here::released(mac.source, "macos", mac.known("arch"))?
+            .filter(|app| packed_one_fits(app, mac)),
+    };
+    let (app, built_there) = match ready {
+        Some(app) => (app, false),
         // The app of another Mac only fits the same processor.
         None => {
             let builder = others.iter().find(|other| {

@@ -8,6 +8,7 @@ use super::{
     system,
 };
 use crate::connection::client;
+use crate::local;
 use crate::settings::Machine;
 use anyhow::{Context, Result};
 use sdl3_sys::everything::*;
@@ -15,7 +16,6 @@ use std::{
     ffi::c_void,
     fs,
     io::{self, BufRead, BufReader, Read, Write},
-    os::unix::net::{UnixListener, UnixStream},
     path::{Path, PathBuf},
     process, ptr, thread,
     time::Duration,
@@ -62,7 +62,7 @@ impl Listener {
     fn open(path: PathBuf, subject: String) -> Result<Self> {
         // Left behind by an earlier process with this number.
         let _ = fs::remove_file(&path);
-        let listener = UnixListener::bind(&path)?;
+        let listener = local::Listener::bind(&path)?;
         thread::spawn(move || {
             for socket in listener.incoming().flatten() {
                 if let Ok(Some(token)) = answer(socket, &subject) {
@@ -75,7 +75,7 @@ impl Listener {
 }
 
 /// The caller's activation token if it asks for this window.
-fn answer(mut socket: UnixStream, subject: &str) -> Result<Option<String>> {
+fn answer(mut socket: local::Stream, subject: &str) -> Result<Option<String>> {
     client::check_peer(&socket)?;
     socket.set_read_timeout(Some(PATIENCE))?;
     socket.set_write_timeout(Some(PATIENCE))?;
@@ -116,7 +116,7 @@ fn ask_all(dir: &Path, m: &Machine, bundle: &str, token: &str) -> bool {
 
 fn ask(path: &Path, request: &str) -> Result<bool> {
     client::socket_file(path)?;
-    let mut socket = match UnixStream::connect(path) {
+    let mut socket = match local::connect(path) {
         Err(e) if e.kind() == io::ErrorKind::ConnectionRefused => {
             // Its viewer ended without cleaning up.
             fs::remove_file(path)?;
@@ -174,8 +174,8 @@ mod tests {
         assert!(!asked(&m, "org.example.Mail"));
 
         let (tx, rx) = std::sync::mpsc::channel();
-        let viewer = |name: &str, m: &Machine, shown: Option<&str>| -> Result<UnixListener> {
-            let listener = UnixListener::bind(dir.path().join(name))?;
+        let viewer = |name: &str, m: &Machine, shown: Option<&str>| -> Result<local::Listener> {
+            let listener = local::Listener::bind(dir.path().join(name))?;
             let (theirs, tx) = (listener.try_clone()?, tx.clone());
             let (name, subject) = (name.to_owned(), subject(m, shown));
             thread::spawn(move || {
@@ -202,8 +202,8 @@ mod tests {
 
         // One that ended, one that hangs and something else.
         let gone = dir.path().join("w4");
-        drop(UnixListener::bind(&gone)?);
-        let _hangs = UnixListener::bind(dir.path().join("w5"))?;
+        drop(local::Listener::bind(&gone)?);
+        let _hangs = local::Listener::bind(dir.path().join("w5"))?;
         fs::write(dir.path().join("w6"), "")?;
         assert!(asked(&m, "org.example.Mail"));
         assert!(!gone.exists() && dir.path().join("w6").exists());

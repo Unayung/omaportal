@@ -1,4 +1,5 @@
 use crate::settings::{self, Machine, valid};
+use crate::system;
 use crate::trouble::{Kind, Trouble};
 use anyhow::{Context, Result, bail, ensure};
 use std::{
@@ -39,10 +40,9 @@ pub fn transport(host: &str, path: Option<&Path>, master: bool) -> Command {
     } else {
         "-oControlMaster=no"
     });
+    ssh.args(["-T", "-oControlPersist=no"]);
+    ssh.args(system::STAYS);
     ssh.args([
-        "-T",
-        "-oControlPersist=no",
-        "-oForkAfterAuthentication=no",
         "-oBatchMode=yes",
         "-oForwardAgent=no",
         "-oForwardX11=no",
@@ -54,6 +54,7 @@ pub fn transport(host: &str, path: Option<&Path>, master: bool) -> Command {
         "--",
         host,
     ]);
+    system::unseen(&mut ssh);
     ssh
 }
 
@@ -307,22 +308,27 @@ mod tests {
 
     #[test]
     fn waits_only_so_long_for_an_answer() -> Result<()> {
-        let shell = |script: &str| {
-            let mut command = Command::new("sh");
-            command.args(["-c", script]);
-            command
-        };
+        use crate::system::shell;
         let long = Duration::from_secs(20);
-        let out = output_within(shell("echo yes; echo no >&2; exit 3"), long)?.unwrap();
+        let says = shell(
+            "echo yes; echo no >&2; exit 3",
+            r#"[Console]::Out.Write("yes`n"); [Console]::Error.Write("no`n"); exit 3"#,
+        );
+        let out = output_within(says, long)?.unwrap();
         assert_eq!(
             (out.status.code(), &*out.stdout, &*out.stderr),
             (Some(3), &b"yes\n"[..], &b"no\n"[..])
         );
         // More than a pipe holds.
-        let out = output_within(shell("head -c 300000 /dev/zero"), long)?.unwrap();
+        let much = shell(
+            "head -c 300000 /dev/zero",
+            "[Console]::Out.Write('0' * 300000)",
+        );
+        let out = output_within(much, long)?.unwrap();
         assert_eq!(out.stdout.len(), 300_000);
         let begun = Instant::now();
-        let late = output_within(shell("echo yes; exec sleep 30"), Duration::from_millis(50))?;
+        let late = shell("echo yes; exec sleep 30", "'yes'; Start-Sleep 30");
+        let late = output_within(late, Duration::from_millis(50))?;
         assert!(late.is_none() && begun.elapsed() < long);
         let missing = output_within(Command::new("/nowhere/ssh"), long).unwrap_err();
         assert_eq!(missing.kind(), io::ErrorKind::NotFound);

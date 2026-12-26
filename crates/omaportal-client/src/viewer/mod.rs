@@ -4,6 +4,8 @@ mod audio;
 mod clipboard;
 mod controls;
 mod display;
+// Windows has other lists of files, knows nothing about fingers, and gets only one codec.
+#[cfg_attr(windows, allow(dead_code))]
 mod downloads;
 mod errands;
 mod front;
@@ -20,17 +22,21 @@ mod overlay;
 mod panel;
 mod password;
 mod picker;
+#[cfg_attr(windows, allow(dead_code))]
 mod scroll;
 mod shortcuts;
 mod stream;
 mod style;
 #[cfg_attr(target_os = "linux", path = "linux/mod.rs")]
 #[cfg_attr(target_os = "macos", path = "mac/mod.rs")]
+#[cfg_attr(windows, path = "windows/mod.rs")]
 mod system;
 mod typing;
+#[cfg_attr(windows, allow(dead_code))]
 mod video;
 
 use crate::helper::{Said, reap_within};
+use crate::local;
 use crate::protocol::{Command, Scale, Size};
 use crate::trouble::{self, Kind, Trouble};
 use crate::versions;
@@ -40,6 +46,7 @@ use controls::Controls;
 use display::{Display, Sdl};
 use errands::{ARRIVALS, PASTES};
 use offline::{Choice, Offline};
+use omaportal_session::system::attach;
 use options::{Options, Target};
 use overlay::Action;
 pub use password::{PROMPT, ask as ask_password};
@@ -48,7 +55,6 @@ use std::{
     ffi::OsString,
     io::{self, BufReader},
     net::Shutdown,
-    os::{fd::OwnedFd, unix::net::UnixStream},
     process::{self, Stdio},
     sync::{
         Arc, Mutex,
@@ -90,13 +96,11 @@ struct Line {
     cut: AtomicBool,
 }
 impl Line {
-    fn dial(&self, mut command: process::Command) -> Result<UnixStream> {
-        let (socket, child) = UnixStream::pair()?;
+    fn dial(&self, mut command: process::Command) -> Result<local::Stream> {
+        let (socket, child) = local::pair()?;
         socket.set_write_timeout(Some(Duration::from_secs(2)))?;
         socket.set_read_timeout(Some(Duration::from_secs(20)))?;
-        command
-            .stdin(Stdio::from(OwnedFd::from(child.try_clone()?)))
-            .stdout(Stdio::from(OwnedFd::from(child)));
+        attach(&mut command, child)?;
         let mut ssh = self.ssh.lock().unwrap();
         ensure!(!self.cut.load(Ordering::Relaxed), "Cancelled");
         // Not an I/O error of the connection, so don't let it look like one.
@@ -303,7 +307,7 @@ fn unlock(
     }
 }
 
-fn connect_stream(request: &str, o: &Options, reconnect: bool, line: &Line) -> Result<UnixStream> {
+fn connect_stream(request: &str, o: &Options, reconnect: bool, line: &Line) -> Result<local::Stream> {
     let access = if o.machine.settings.view_only {
         "view"
     } else {
@@ -329,7 +333,7 @@ fn connect_stream(request: &str, o: &Options, reconnect: bool, line: &Line) -> R
         }
         crate::quic::ConnectOutcome::Fallback(s) => Ok(s),
         crate::quic::ConnectOutcome::NonQuic(line, ssh_sock) if line.starts_with("FAIL2 ") => {
-            let (viewer_sock, mut writer) = UnixStream::pair()?;
+            let (viewer_sock, mut writer) = local::pair()?;
             let _ = std::io::Write::write_all(&mut writer, line.as_bytes());
             drop(writer);
             let _ = ssh_sock.shutdown(Shutdown::Both);
@@ -346,8 +350,8 @@ fn connect_stream(request: &str, o: &Options, reconnect: bool, line: &Line) -> R
 
 /// What the Mac offers once it has answered.
 struct Mirror {
-    socket: UnixStream,
-    reader: BufReader<UnixStream>,
+    socket: local::Stream,
+    reader: BufReader<local::Stream>,
     window: Option<Window>,
     size: Size,
     allowed: bool,
@@ -599,7 +603,7 @@ fn view(
     let (result, stats) = thread::scope(|scope| {
         let worker = scope.spawn(|| stream.run(reader, &tx));
         let result = show();
-        let _ = socket.shutdown(Shutdown::Both);
+        local::hang_up(&socket, || worker.is_finished());
         (result, worker.join().unwrap())
     });
     if let Some(start) = frames.start {
@@ -883,22 +887,26 @@ mod tests {
 
     #[test]
     fn a_helper_is_heard_and_can_be_cut_off() -> Result<()> {
-        let shell = |script: &str| {
-            let mut command = process::Command::new("sh");
-            command.args(["-c", script]);
-            command
-        };
-        let helper = Helper::start(&mut shell("echo one >&2; echo two >&2; exit 7"))?;
+        use omaportal_session::system::shell;
+        let mut helper = Helper::start(&mut shell(
+            "echo one >&2; echo two >&2; exit 7",
+            r#"[Console]::Error.Write("one`ntwo`n"); exit 7"#,
+        ))?;
+        // Some shells take a while to start.
+        helper.child.wait()?;
         assert_eq!(helper.end(), (Some(7), "one\ntwo\n".into()));
         let line = Line::default();
-        let mut socket = line.dial(shell("printf hi; exec sleep 30"))?;
+        let mut socket = line.dial(shell(
+            "printf hi; exec sleep 30",
+            "[Console]::Out.Write('hi'); Start-Sleep 30",
+        ))?;
         let mut greeting = [0; 2];
         io::Read::read_exact(&mut socket, &mut greeting)?;
         line.hang_up();
         assert_eq!(io::Read::read(&mut socket, &mut greeting)?, 0);
-        assert_eq!(line.end(), (None, String::new()));
+        assert_eq!(line.end().1, "");
         // Nothing dials again after that, such as a fallback on its way.
-        assert!(line.dial(shell("true")).is_err());
+        assert!(line.dial(shell("true", "")).is_err());
         Ok(())
     }
 

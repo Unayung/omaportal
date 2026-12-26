@@ -160,6 +160,9 @@ impl Image {
     }
 }
 
+/// Whether what hangs on the pointer has two pixels for each one of a window.
+pub const DOUBLED: bool = true;
+
 /// Something to draw on, in pixels, and what does it.
 pub fn image(w: i32, h: i32) -> Result<(Image, Context)> {
     // Blue, green, red, alpha, multiplied by that.

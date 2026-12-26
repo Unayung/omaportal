@@ -16,7 +16,7 @@ pub fn valid(b: &str) -> bool {
 }
 
 pub fn home() -> PathBuf {
-    PathBuf::from(env::var_os("HOME").unwrap())
+    env::home_dir().unwrap()
 }
 
 /// What menu entries and other programs run.
@@ -27,7 +27,8 @@ pub use crate::system::sharing;
 /// Another program of this installation.
 pub fn program(name: &str) -> PathBuf {
     let own = env::current_exe().ok();
-    let beside = own.map(|exe| exe.with_file_name(name));
+    let name = format!("{name}{}", env::consts::EXE_SUFFIX);
+    let beside = own.map(|exe| exe.with_file_name(&name));
     beside
         .filter(|program| program.exists())
         .unwrap_or_else(|| crate::system::programs().join(name))
@@ -50,7 +51,7 @@ pub fn config() -> PathBuf {
 /// Omaportal began as Frostlight. Takes over the computers that it has saved,
 /// once, and leaves its file as it is.
 pub fn move_in() {
-    if env::var_os("HOME").is_none() {
+    if env::home_dir().is_none() {
         return;
     }
     if let Err(error) = adopt(&config_home()) {

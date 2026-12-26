@@ -37,7 +37,7 @@ use wayland_client::{
     protocol::wl_surface::WlSurface,
 };
 
-pub use front::{activate, arrive, token};
+pub use front::{activate, arrive, take_the_front, token};
 
 /// What SDL calls whatever shows its windows to somebody. Tests and scripts have
 /// something else.
@@ -49,6 +49,13 @@ pub const RENDERERS: [&CStr; 3] = [c"opengl", c"opengles2", c"software"];
 /// The desktop acts on every shortcut it knows, and a window only gets those that
 /// it asks for.
 pub const KEEPS_SHORTCUTS: bool = true;
+
+/// What people call the keys of ⌃, ⌥, ⇧ and ⌘ here.
+pub const NAMES: [&str; 4] = ["Ctrl+", "Alt+", "Shift+", "Super+"];
+/// What a key and those held with it are for this app of a Mac.
+pub fn for_a_mac(_: &str, key: SDL_Keycode, held: i32) -> (SDL_Keycode, i32) {
+    (key, held)
+}
 
 /// What a window needs for as long as it is open.
 #[derive(Default)]
@@ -156,7 +163,9 @@ pub fn introduce(o: &Options, _: Vec<String>) {
         hyprland::float("omaportal-floating", "^omaportal-floating$", None);
         return name_app("omaportal-floating");
     }
-    let id = o.target.identity(&o.machine).unwrap_or_else(|_| {
+    // Rules for the app's window aren't meant for others that it opens.
+    let app = o.target.identity(&o.machine).ok().filter(|_| !o.companion);
+    let id = app.unwrap_or_else(|| {
         let window = o.target.window().map_or(0, |window| window.id);
         format!("omaportal-window-{}-{window}", o.machine.id)
     });

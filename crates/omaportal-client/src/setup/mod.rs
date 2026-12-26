@@ -6,6 +6,7 @@ mod keys;
 mod line;
 mod linux;
 mod mac;
+#[cfg_attr(windows, path = "share/windows.rs")]
 mod share;
 mod terminal;
 

@@ -50,6 +50,13 @@ pub const RENDERERS: [&CStr; 2] = [c"metal", c"software"];
 /// Apps get all shortcuts here, except for the few of macOS itself.
 pub const KEEPS_SHORTCUTS: bool = false;
 
+/// What people call the keys of ⌃, ⌥, ⇧ and ⌘ here.
+pub const NAMES: [&str; 4] = ["Ctrl+", "Alt+", "Shift+", "Super+"];
+/// What a key and those held with it are for this app of a Mac.
+pub fn for_a_mac(_: &str, key: SDL_Keycode, held: i32) -> (SDL_Keycode, i32) {
+    (key, held)
+}
+
 /// What a window needs for as long as it is open.
 #[derive(Default)]
 pub struct Extras {
@@ -121,6 +128,8 @@ pub fn token() -> String {
 pub fn activate(_: *mut SDL_Window, _: String) -> Option<()> {
     None
 }
+/// It opens there anyway.
+pub fn take_the_front() {}
 /// macOS only does this by itself for apps that show a window right away.
 pub fn arrive(window: *mut SDL_Window, first: bool) {
     if let Some(window) = cocoa(window) {

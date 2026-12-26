@@ -4,18 +4,16 @@ use super::{
     keys::Rect,
     panel::{self, Contents},
     style::Pen,
-    system::{self, canvas::Image},
+    system::{canvas::Image, keep_secrets},
     typing::string,
 };
 use anyhow::{Context, Result};
-use omaportal_session::{look::Color, trouble};
+use omaportal_session::{look::Color, system, trouble};
 use sdl3_sys::everything::*;
 use std::{
     ffi::{CStr, OsString},
-    fs::File,
     io::Write,
     ops::ControlFlow::{self, Break, Continue},
-    os::fd::AsFd,
     process::exit,
 };
 use zeroize::Zeroizing;
@@ -174,7 +172,7 @@ impl Contents for Prompt {
 /// `--ask-password USER HOST`. The answer is two bytes with its length and then
 /// the password. Never returns.
 pub fn ask(args: &[OsString]) -> ! {
-    system::keep_secrets();
+    keep_secrets();
     let args: Vec<_> = args.iter().filter_map(|arg| arg.to_str()).collect();
     let [user, host] = args[..] else {
         eprintln!("usage: omaportal {PROMPT} USER HOST");
@@ -205,8 +203,7 @@ fn answer(typed: &str) -> Result<()> {
     let mut frame = Zeroizing::new(Vec::with_capacity(2 + MOST));
     frame.extend((typed.len() as u16).to_be_bytes());
     frame.extend(typed.as_bytes());
-    let socket = std::io::stdin().as_fd().try_clone_to_owned();
-    let sent = socket.and_then(|socket| File::from(socket).write_all(&frame));
+    let sent = system::back().and_then(|mut back| back.write_all(&frame));
     sent.context("Could not pass the password on")
 }
 

@@ -1,10 +1,10 @@
-//! Follows the Mac's clipboard without reading it.
+//! Follows a clipboard that counts its changes, without reading it.
 //!
 //! Pasting has to give whatever was copied last, on either computer. What was
 //! copied on the other one gets an extra format naming that computer. Every
 //! mirror of it then knows that its clipboard still has the original, along with
 //! the formatting that a transfer would lose.
-use super::clipboard::{self, Board};
+use super::clipboard::{self, Board, CONCEALED};
 use crate::viewer::clipboard::{Content, Newest};
 use anyhow::Result;
 use std::{
@@ -12,17 +12,14 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 
-/// Password managers add this to what they copy.
-const CONCEALED: &str = "org.nspasteboard.ConcealedType";
-
-fn on_this_mac(formats: &[String]) -> Newest {
+fn on_this_computer(formats: &[String]) -> Newest {
     let has = |name: &str| formats.iter().any(|format| format == name);
     if formats.is_empty() {
         return Newest::Nowhere;
     }
     Newest::Here {
         kind: clipboard::best(has),
-        concealed: has(CONCEALED),
+        concealed: CONCEALED.iter().any(|name| has(name)),
     }
 }
 /// Names of formats have letters, digits, dots and hyphens.
@@ -40,7 +37,7 @@ fn mark(machine: &str) -> String {
 
 #[derive(Default)]
 struct Shared {
-    // What macOS counts, and what we saw of it.
+    // What the system counts, and what we saw of it.
     seen: i64,
     changes: u64,
     newest: Newest,
@@ -48,7 +45,7 @@ struct Shared {
     copy: Newest,
 }
 
-/// The clipboard of the Mac that this viewer runs on.
+/// The clipboard of the computer that this viewer runs on.
 pub struct Selection {
     shared: Mutex<Shared>,
     mark: String,
@@ -76,7 +73,7 @@ impl Selection {
                 let formats = board.formats();
                 shared.seen = now;
                 shared.changes += 1;
-                shared.copy = on_this_mac(&formats);
+                shared.copy = on_this_computer(&formats);
                 shared.newest = if formats.contains(&self.mark) {
                     Newest::There
                 } else {
@@ -86,7 +83,7 @@ impl Selection {
         }
         shared
     }
-    /// The newest copy, and a number that grows with every change on this Mac.
+    /// The newest copy, and a number that grows with every change on this computer.
     pub fn newest(&self) -> (u64, Newest) {
         let shared = self.shared();
         (shared.changes, shared.newest)
@@ -118,7 +115,7 @@ impl Selection {
         }
         Ok(())
     }
-    /// macOS keeps what was copied, whoever ends.
+    /// The system keeps what was copied, whoever ends.
     pub fn hand_over(&self) {}
 }
 
@@ -139,6 +136,10 @@ impl Selection {
 }
 
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "takes the clipboard away from whoever uses this computer"
+)]
 fn a_late_copy_of_the_other_computer_never_replaces_a_newer_one() -> Result<()> {
     let text = Newest::Here {
         kind: Some(b'T'),
@@ -173,6 +174,7 @@ fn a_late_copy_of_the_other_computer_never_replaces_a_newer_one() -> Result<()> 
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn knows_the_newest_copy_by_its_formats() {
     let formats = |list: &[&str]| list.iter().map(|f| f.to_string()).collect::<Vec<_>>();
@@ -192,12 +194,12 @@ fn knows_the_newest_copy_by_its_formats() {
             here(Some(b'F'), false),
         ),
         (
-            &["public.utf8-plain-text", CONCEALED],
+            &["public.utf8-plain-text", CONCEALED[0]],
             here(Some(b'T'), true),
         ),
         (&["com.adobe.pdf"], here(None, false)),
     ] {
-        assert_eq!(on_this_mac(&formats(list)), expected, "{list:?}");
+        assert_eq!(on_this_computer(&formats(list)), expected, "{list:?}");
     }
     assert_ne!(mark("me@mini"), mark("me-mini"));
     assert_eq!(mark("a.b"), "io.github.unayung.omaportal.machine.a-2eb");

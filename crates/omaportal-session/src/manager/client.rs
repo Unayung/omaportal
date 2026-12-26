@@ -3,26 +3,22 @@ use crate::{
     settings::{Machine, Machines},
     system,
 };
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Result, bail, ensure};
+use omaportal_proto::local::Stream;
 use serde::{Deserialize, Serialize};
 use std::{
-    env, fs,
+    env,
     io::{self, Read, Write},
-    os::{
-        fd::AsRawFd,
-        unix::{
-            fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt},
-            net::UnixStream,
-        },
-    },
-    path::{Path, PathBuf},
+    path::PathBuf,
     time::{Duration, Instant},
 };
 
+#[cfg_attr(unix, path = "unix.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
+mod place;
+pub use place::{ROOM, check_peer, directory, limit_reads, private_dir, setup_dir, socket_file};
+
 pub const MAX: usize = 32 * 1024 * 1024;
-/// How long the name of a socket can be, with the zero at its end.
-pub const ROOM: usize =
-    size_of::<libc::sockaddr_un>() - std::mem::offset_of!(libc::sockaddr_un, sun_path);
 
 /// For a program that nobody needs without the one that starts it.
 pub use crate::system::end_with_us;
@@ -43,99 +39,11 @@ pub fn metadata(op: &str) -> bool {
     matches!(op, "catalog" | "targets" | "status")
 }
 
-pub fn private_dir(path: &Path) -> Result<()> {
-    let m = path.symlink_metadata()?;
-    ensure!(
-        m.is_dir() && m.uid() == unsafe { libc::geteuid() } && m.mode() & 0o077 == 0,
-        "Unsafe Omaportal runtime directory"
-    );
-    Ok(())
-}
-
-/// Makes it if there is none.
-pub fn setup_dir(dir: &Path) -> Result<()> {
-    if let Err(e) = fs::DirBuilder::new().mode(0o700).create(dir)
-        && e.kind() != io::ErrorKind::AlreadyExists
-    {
-        return Err(e.into());
-    }
-    // Older metric writers created this directory with the default umask.
-    // Tighten only an owned, non-writable-by-others directory, by fd.
-    let fd = fs::File::options()
-        .read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
-        .open(dir)?;
-    let m = fd.metadata()?;
-    ensure!(
-        m.uid() == unsafe { libc::geteuid() } && m.mode() & 0o022 == 0,
-        "Unsafe manager directory"
-    );
-    if m.mode() & 0o077 != 0 {
-        fd.set_permissions(fs::Permissions::from_mode(0o700))?;
-    }
-    private_dir(dir)
-}
-
-pub fn directory() -> Result<PathBuf> {
-    let root = crate::settings::runtime().context("Missing runtime directory")?;
-    // ssh expands tokens in ControlPath even when specified with -S.
-    ensure!(
-        root.canonicalize()? == root
-            && !root
-                .to_str()
-                .context("Invalid runtime directory")?
-                .contains(['%', '$', '\n', '\r']),
-        "Invalid runtime directory"
-    );
-    private_dir(&root)?;
-    Ok(root.join("omaportal"))
-}
-
-pub fn socket_file(path: &Path) -> Result<u64> {
-    let m = path.symlink_metadata()?;
-    ensure!(
-        m.file_type().is_socket() && m.uid() == unsafe { libc::geteuid() },
-        "Invalid Omaportal socket"
-    );
-    Ok(m.ino())
-}
-
-pub fn check_peer(socket: &UnixStream) -> Result<()> {
-    let user = system::peer(socket)?;
-    ensure!(user == unsafe { libc::geteuid() }, "Wrong Omaportal peer");
-    Ok(())
-}
-
-// A full Unix listen backlog can otherwise block even a recovery hint.
-fn connect(dir: &Path) -> Result<UnixStream> {
-    let path = dir.join("manager.sock");
-    socket_file(&path)?;
-    private_dir(dir)?;
-    let bytes = path.as_os_str().as_encoded_bytes();
-    let mut addr: libc::sockaddr_un = unsafe { std::mem::zeroed() };
-    addr.sun_family = libc::AF_UNIX as _;
-    ensure!(bytes.len() < addr.sun_path.len(), "Manager path too long");
-    for (dst, src) in addr.sun_path.iter_mut().zip(bytes) {
-        *dst = *src as _;
-    }
-    let socket = UnixStream::from(system::socket()?);
-    // SAFETY: sockaddr_un is initialized and NUL terminated.
-    if unsafe {
-        let size = size_of_val(&addr) as _;
-        libc::connect(socket.as_raw_fd(), (&raw const addr).cast(), size)
-    } != 0
-    {
-        return Err(io::Error::last_os_error().into());
-    }
-    check_peer(&socket)?;
-    Ok(socket)
-}
-
 // Probe first, including on non-systemd desktops with a foreground manager.
 // Only an absent or stale socket justifies checking whether we can autostart.
-pub fn open(autostart: impl FnOnce() -> bool) -> Result<UnixStream> {
+pub fn open(autostart: impl FnOnce() -> bool) -> Result<Stream> {
     let dir = directory()?;
-    match connect(&dir) {
+    match place::connect(&dir) {
         Err(e)
             if e.downcast_ref::<io::Error>().is_some_and(|e| {
                 matches!(
@@ -144,7 +52,7 @@ pub fn open(autostart: impl FnOnce() -> bool) -> Result<UnixStream> {
                 )
             }) && autostart() =>
         {
-            system::start_manager(|| connect(&dir))
+            system::start_manager(|| place::connect(&dir))
         }
         other => other,
     }
@@ -170,7 +78,7 @@ impl Request {
     }
 }
 
-fn prepare(machine: &Machine, op: &str) -> Option<(UnixStream, Request)> {
+fn prepare(machine: &Machine, op: &str) -> Option<(Stream, Request)> {
     if !enabled() || machine.id.is_empty() || !super::destination(&machine.host) {
         return None;
     }
@@ -181,17 +89,8 @@ fn prepare(machine: &Machine, op: &str) -> Option<(UnixStream, Request)> {
     Some((socket, Request::for_machine(machine, op)))
 }
 
-/// Limits how long each read can take. macOS refuses that once the other end has
-/// hung up. By then nothing has to wait, and what has arrived can still be read.
-pub fn limit_reads(socket: &UnixStream, patience: Option<Duration>) -> io::Result<()> {
-    match socket.set_read_timeout(patience) {
-        Err(e) if e.raw_os_error() == Some(libc::EINVAL) => Ok(()),
-        done => done,
-    }
-}
-
 pub fn exchange(
-    mut socket: UnixStream,
+    mut socket: Stream,
     request: &Request,
     timeout: Duration,
 ) -> Result<Option<Vec<u8>>> {
@@ -257,7 +156,7 @@ pub fn lost(m: &Machine) {
 
 #[test]
 fn a_reply_counts_even_if_the_manager_hangs_up() -> Result<()> {
-    let (ours, mut theirs) = UnixStream::pair()?;
+    let (ours, mut theirs) = omaportal_proto::local::pair()?;
     theirs.write_all(b"+\0\0\0\x04done")?;
     let request = Request::for_machine(&Machine::default(), "status");
     let (sent, line) = (theirs.try_clone()?, request.line()?);
@@ -273,27 +172,10 @@ fn a_reply_counts_even_if_the_manager_hangs_up() -> Result<()> {
     );
     assert!(manager.join().unwrap()?);
 
-    let (ours, theirs) = UnixStream::pair()?;
+    let (ours, theirs) = omaportal_proto::local::pair()?;
     drop(theirs);
     limit_reads(&ours, Some(patience))?;
     assert_eq!((&ours).read(&mut [0])?, 0);
     assert!(limit_reads(&ours, Some(Duration::ZERO)).is_err());
-    Ok(())
-}
-
-#[test]
-fn upgrade_owned_runtime_directory_only() -> Result<()> {
-    let root = tempfile::tempdir()?;
-    let dir = root.path().join("omaportal");
-    fs::create_dir(&dir)?;
-    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755))?;
-    let link = root.path().join("link");
-    std::os::unix::fs::symlink(&dir, &link)?;
-    assert!(setup_dir(&link).is_err());
-    assert_eq!(dir.metadata()?.mode() & 0o777, 0o755);
-    setup_dir(&dir)?;
-    assert_eq!(dir.metadata()?.mode() & 0o777, 0o700);
-    fs::set_permissions(&dir, fs::Permissions::from_mode(0o777))?;
-    assert!(setup_dir(&dir).is_err());
     Ok(())
 }

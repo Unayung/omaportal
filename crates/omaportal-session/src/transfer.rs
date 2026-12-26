@@ -1,12 +1,12 @@
 //! What goes from the clipboard of one computer to that of the other: a letter that
 //! says what it is, and then the content.
+use crate::system;
 use anyhow::{Context, Result, ensure};
 use icu_normalizer::ComposingNormalizerBorrowed;
 use omaportal_proto::protocol::MAX_TRANSFER;
 use std::{
     fs,
     io::{Read, Write},
-    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
 };
 
@@ -33,12 +33,8 @@ pub fn files(paths: &[PathBuf]) -> Result<Vec<u8>> {
             name.len() <= 255 && !name.contains(':'),
             "Unsupported filename"
         );
-        // Inspect the descriptor we will actually read. Refuse final
-        // symlinks, and never block opening a FIFO dropped into the window.
-        let file = fs::File::options()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY)
-            .open(path)?;
+        // Inspect the descriptor we will actually read.
+        let file = system::open_itself(path)?;
         let info = file.metadata()?;
         ensure!(info.is_file(), "Only regular files can be transferred");
         ensure!(
@@ -133,21 +129,19 @@ pub fn unpack(mut data: &[u8]) -> Result<Vec<(&str, &[u8])>> {
     ensure!(!files.is_empty(), "Empty file list");
     Ok(files)
 }
+/// What a file can be called here, if other systems allow more.
+pub use crate::system::file_name;
 /// Writes the files of a packet where only this user can see them.
 pub fn extract(data: &[u8], runtime: &Path) -> Result<Staged> {
-    use std::os::unix::fs::DirBuilderExt;
     let unpacked = unpack(data)?;
     ensure!(runtime.is_absolute(), "Invalid runtime directory");
     let root = runtime.join("omaportal-transfers");
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&root)?;
+    system::private_folder(&root)?;
+    let lock = system::lock_of(&root)?;
     ensure!(
         root.symlink_metadata()?.is_dir(),
         "Invalid transfer directory"
     );
-    let lock = fs::File::open(&root)?;
     lock.lock()?;
     let mut used = prune(&root, std::time::SystemTime::now())?;
     let dir = tempfile::Builder::new()
@@ -163,7 +157,7 @@ pub fn extract(data: &[u8], runtime: &Path) -> Result<Staged> {
             used <= SPOOL_LIMIT,
             "Temporary file transfer storage full. Try again later."
         );
-        let path = files.join(name);
+        let path = files.join(&*file_name(name));
         fs::File::create_new(&path)?.write_all(bytes)?;
         paths.push(path);
     }
@@ -177,9 +171,13 @@ fn file_round_trip() -> Result<()> {
     let b = root.path().join("empty e\u{301}");
     fs::write(&a, [0, 255, 2])?;
     fs::write(&b, [])?;
-    let link = root.path().join("symlink");
-    std::os::unix::fs::symlink(&a, &link)?;
-    assert!(files(&[link]).is_err());
+    #[cfg(unix)]
+    {
+        let link = root.path().join("symlink");
+        std::os::unix::fs::symlink(&a, &link)?;
+        assert!(files(&[link]).is_err());
+    }
+    assert!(files(&[root.path().into()]).is_err());
     let packet = files(&[a, b])?;
     let staged = extract(&packet[1..], root.path())?;
     assert_eq!(staged.files.len(), 2);
@@ -197,6 +195,7 @@ fn file_round_trip() -> Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
 #[test]
 fn staged_files_expire_without_following_links() -> Result<()> {
     let root = tempfile::tempdir()?;

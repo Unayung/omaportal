@@ -565,12 +565,10 @@ mod tests {
     #[test]
     fn decode_framed_video() -> Result<()> {
         use base64::{Engine, engine::general_purpose::STANDARD};
-        use std::{io::BufReader, os::unix::net::UnixStream, time::Duration};
+        use std::{io::BufReader, time::Duration};
         // A single synthetic IDR. No display or audio hardware is opened.
-        let nal = STANDARD.decode(
-            "AAAAAWdkAAqssj2AtQICAUAAAAMAQAAADKPEiZIAAAABaOvAQyyLAAABZYiEOv7mwPmWV/gbf5L/PRgSoQ==",
-        )?;
-        let (s, peer) = UnixStream::pair()?;
+        let nal = STANDARD.decode(crate::viewer::video::TINY)?;
+        let (s, peer) = crate::local::pair()?;
         peer.set_read_timeout(Some(Duration::from_secs(2)))?;
         let tx = Sender::start(&s, false, None)?;
         let mut bytes = Vec::new();

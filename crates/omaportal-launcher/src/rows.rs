@@ -906,8 +906,8 @@ mod tests {
         let groups: Vec<_> = groups.map(|h| h.name.as_str()).collect();
         assert_eq!(groups, ["Picture", "Keyboard", "Sharing"]);
         assert_eq!(
-            desk.names(Place::Settings(FIRST.into()), "sharp"),
-            ["Sharp colors"]
+            desk.names(Place::Settings(FIRST.into()), "cursor"),
+            ["Cursor size"]
         );
         assert!(desk.rows(Place::Settings("gone".into()), "").is_empty());
     }

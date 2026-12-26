@@ -50,6 +50,8 @@ pub fn wanted(sharp: bool) -> i32 {
         (true, true) => HEVC_444,
     }
 }
+#[cfg(test)]
+pub const KNOWS_HEVC: bool = true;
 
 // Whether the window can show pictures from video memory. It opens before,
 // during or after the first picture, and until then they are copied.

@@ -27,7 +27,9 @@ const LINUX: [&str; 4] = [
 impl Preference {
     /// Whether it changes anything here.
     pub fn applies(&self) -> bool {
-        cfg!(target_os = "linux") || !LINUX.contains(&self.name)
+        // The decoder of Windows has only the usual colors.
+        let known = !cfg!(windows) || self.name != "Sharp colors";
+        known && (cfg!(target_os = "linux") || !LINUX.contains(&self.name))
     }
 }
 
@@ -194,7 +196,7 @@ fn some_have_a_meaning_everywhere() {
         .iter()
         .filter(|name| ALL.iter().any(|p| p.name == **name));
     assert_eq!(known.count(), LINUX.len());
-    let elsewhere = ALL.len() - LINUX.len();
+    let elsewhere = ALL.len() - LINUX.len() - usize::from(cfg!(windows));
     assert_eq!(
         here,
         if cfg!(target_os = "linux") {

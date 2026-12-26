@@ -28,6 +28,9 @@ unsafe extern "C" {
     ) -> bool;
 }
 
+/// Password managers add this to what they copy.
+pub(super) const CONCEALED: &[&str] = &["org.nspasteboard.ConcealedType"];
+
 pub(super) struct Board(Ptr);
 // It asks another process for everything.
 unsafe impl Send for Board {}

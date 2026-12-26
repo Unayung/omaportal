@@ -4,7 +4,10 @@ use crate::{
     settings::{self, Machine, Machines, Settings},
 };
 use anyhow::Result;
-use omaportal_session::pins::{Changes, Pins};
+use omaportal_session::{
+    pins::{Changes, Pins},
+    system::private_file,
+};
 use std::{
     collections::BTreeSet,
     fs,
@@ -115,15 +118,8 @@ fn literal_aliases_only() {
 // Lock a stable sibling, since the JSON inode changes on every atomic save.
 // Never use stale indices after an edit in a second launcher.
 pub fn commit_at(path: &std::path::Path, base: &Machines, mut next: Machines) -> Result<Machines> {
-    use std::os::unix::fs::OpenOptionsExt;
     fs::create_dir_all(path.parent().unwrap())?;
-    let lock = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .open(path.with_extension("lock"))?;
+    let lock = private_file(&path.with_extension("lock"))?;
     lock.lock()?;
     let latest = Machines::load_from(path)?;
     if &latest != base {

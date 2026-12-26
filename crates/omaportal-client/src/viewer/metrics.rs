@@ -1,7 +1,8 @@
 // Per-session counters live in the user's runtime directory. No window names,
 // content or input events are recorded. The launcher ignores stale samples.
 use crate::settings;
-use std::{fs, os::unix::fs::DirBuilderExt, path::PathBuf, time::Instant};
+use omaportal_session::system;
+use std::{fs, path::PathBuf, time::Instant};
 
 pub struct Metrics {
     path: PathBuf,
@@ -14,11 +15,7 @@ impl Metrics {
         let dir = settings::runtime()?.join("omaportal").join(machine);
         // The manager shares this runtime directory. A direct viewer may
         // create it first, before the service has started.
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&dir)
-            .ok()?;
+        system::private_folder(&dir).ok()?;
         Some(Self {
             path: dir.join(format!("{}.stats", std::process::id())),
             previous: Instant::now(),

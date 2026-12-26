@@ -723,11 +723,14 @@ class ThisComputer(Lab):
             info = tarfile.TarInfo(f"{name}/install-linux")
             info.size, info.mode = len(installer), 0o755
             tar.addfile(info, io.BytesIO(installer))
-        sums = f"{'0' * 64}  omaportal-{version}-linux-other.tar.gz\n" \
-               f"{hashlib.sha256(packed.getvalue()).hexdigest()}  {name}.tar.gz\n"
+        self.offer(tag, name, packed.getvalue())
+
+    def offer(self, tag, name, package):
+        sums = f"{'0' * 64}  omaportal-{self.version}-linux-other.tar.gz\n" \
+               f"{hashlib.sha256(package).hexdigest()}  {name}.tar.gz\n"
         self.files.clear()
         self.files[f"/releases/download/{tag}/SHA256SUMS"] = sums.encode()
-        self.files[f"/releases/download/{tag}/{name}.tar.gz"] = packed.getvalue()
+        self.files[f"/releases/download/{tag}/{name}.tar.gz"] = package
 
     @linux
     def test_update_from_a_release(self):
@@ -778,6 +781,23 @@ class ThisComputer(Lab):
         self.files.clear()
         shutil.rmtree(desk / ".local")
         self.assertIn("building Omaportal", self.run_tool("setup", "desk"))
+
+    @linux
+    def test_a_release_has_the_app_for_macs(self):
+        """Packages for Windows come without it."""
+        self.serve()
+        attic = self.mac("attic", tools=False)
+        (attic / "allowed").touch()
+        name = f"omaportal-{self.version}-macos-arm64"
+        # An app for newer Macs is of no use.
+        for minimum, code, said in (("28.0", 1, "needs Rust and Opus"), ("15.0", 0, "attic: installed version")):
+            self.bring_app(minimum)
+            app = self.lib / "omaportal-macos-arm64.tar.gz"
+            self.offer(f"v{self.version}", name, app.read_bytes())
+            app.unlink()
+            self.in_order(self.run_tool("setup", "attic", code=code), f"Getting {name}", said)
+        self.assertEqual(self.app(attic), (self.id, certificate("attic")))
+        self.assertFalse((attic / "cargo").exists())
 
     @linux
     def test_a_package_manager_updates_its_own(self):

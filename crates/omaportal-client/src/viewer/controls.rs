@@ -11,12 +11,12 @@ use super::{
     system,
     typing::{Caret, Draft, Stroke, Typing, string, stroke, types},
 };
+use crate::local;
 use crate::protocol::{COMMAND, CONTROL, Command, Phase, SHIFT};
 use anyhow::Result;
 use sdl3_sys::everything::*;
 use std::{
     io::Write,
-    os::unix::net::UnixStream,
     path::PathBuf,
     time::{Duration, Instant},
 };
@@ -41,7 +41,7 @@ fn rfb_button_bit(button: u8) -> u8 {
 
 struct UnlockPointer {
     path: PathBuf,
-    stream: Option<UnixStream>,
+    stream: Option<local::Stream>,
     retry_after: Option<Instant>,
     mask: u8,
     last: (u16, u16),
@@ -72,7 +72,7 @@ impl UnlockPointer {
         }
     }
 
-    fn connect(&mut self) -> Option<&mut UnixStream> {
+    fn connect(&mut self) -> Option<&mut local::Stream> {
         if self.stream.is_some() {
             return self.stream.as_mut();
         }
@@ -84,7 +84,7 @@ impl UnlockPointer {
         }
         let connected = crate::connection::client::socket_file(&self.path)
             .ok()
-            .and_then(|_| UnixStream::connect(&self.path).ok())
+            .and_then(|_| local::connect(&self.path).ok())
             .and_then(|stream| {
                 crate::connection::client::check_peer(&stream).ok()?;
                 stream
@@ -256,6 +256,8 @@ pub struct Controls {
     unlock_pointer: Option<UnlockPointer>,
     // None if the desktop's input method stays out of it.
     typing: Option<Typing>,
+    // The only app that is shown. None for a whole desktop.
+    bundle: Option<String>,
 }
 #[derive(Default)]
 pub struct Change {
@@ -359,6 +361,7 @@ impl Controls {
             grab: None,
             unlock_pointer: UnlockPointer::new(options, allowed),
             typing: (allowed && !options.bench && settings.input_method).then(Typing::default),
+            bundle: app.then(|| options.target.bundle().unwrap_or_default().into()),
         }
     }
     pub fn set_caret(&mut self, d: &Display, caret: Caret) -> bool {
@@ -472,8 +475,16 @@ impl Controls {
             0
         }
     }
-    fn modifiers(&self) -> i32 {
-        mods(unsafe { SDL_GetModState() }) | self.shared_modifiers()
+    fn modifiers(&self, tx: &Sender) -> i32 {
+        let held = mods(unsafe { SDL_GetModState() }) | self.shared_modifiers();
+        self.meant(tx, SDLK_UNKNOWN, held).1
+    }
+    /// What was pressed, as the app over there knows it.
+    fn meant(&self, tx: &Sender, key: SDL_Keycode, held: i32) -> (SDL_Keycode, i32) {
+        match &self.bundle {
+            Some(bundle) if !tx.linux() => system::for_a_mac(bundle, key, held),
+            _ => (key, held),
+        }
     }
     // Super belongs to us until another modifier joins it or the desktop
     // starts moving windows with it.
@@ -558,7 +569,7 @@ impl Controls {
             return Ok(false);
         };
         if self.allowed {
-            tx.send(Command::Move(x, y, self.modifiers()))?;
+            tx.send(Command::Move(x, y, self.modifiers(tx)))?;
         }
         Ok(true)
     }
@@ -613,7 +624,10 @@ impl Controls {
         change: &mut Change,
     ) -> Result<()> {
         k.key = keypad(k.key, k.r#mod);
-        let flags = self.key_modifiers(&k);
+        let held = self.key_modifiers(&k);
+        let ours = shortcut(k.key, held).filter(|a| *a != Menu || self.bar.menu);
+        let flags;
+        (k.key, flags) = self.meant(tx, k.key, held);
         let listening = k.down && d.listening();
         let typed = (listening && types(k.key)).then(|| d.typed()).flatten();
         let composing = system::sees_used_keys() && self.composing();
@@ -634,7 +648,7 @@ impl Controls {
             }
         } else if k.down
             && !k.repeat
-            && let Some(a) = shortcut(k.key, flags).filter(|a| *a != Menu || self.bar.menu)
+            && let Some(a) = ours
         {
             change.action = Some(a);
             self.shortcut = Some(k.key);
@@ -806,7 +820,7 @@ impl Controls {
         if let Some((nx, ny)) = mapped {
             let sent_unlock = drag && self.unlock_drag(nx, ny);
             if !sent_unlock && self.allowed {
-                tx.send(Command::Move(nx, ny, self.modifiers()))?;
+                tx.send(Command::Move(nx, ny, self.modifiers(tx)))?;
             }
         }
         self.local_cursor = self.bar.hover.is_some()
@@ -916,7 +930,7 @@ impl Controls {
             }
             if !self.unlock_button(b.button, b.down, nx, ny) && self.allowed {
                 self.act();
-                let m = self.modifiers();
+                let m = self.modifiers(tx);
                 let menu = b.button != 1 || m & CONTROL != 0 || tx.linux();
                 if b.down && (menu || !self.bar.app && ny < MENU_BAR) {
                     tx.offer()?;
@@ -985,7 +999,7 @@ impl Controls {
         Ok(())
     }
     fn roll(&mut self, tx: &Sender, up: f64, right: f64, phase: Phase) -> Result<()> {
-        let modifiers = self.modifiers();
+        let modifiers = self.modifiers(tx);
         let (up, left) = self.wheel.points(up, -right, modifiers);
         if (up, left) != (0, 0) {
             self.rolling |= phase == Phase::Began;
@@ -1001,7 +1015,10 @@ impl Controls {
             let speed = |steps: f64| (steps * STEP).round() as i32;
             let (up, left) = (speed(up), speed(-right));
             self.coasting = ((up, left) != (0, 0)).then(Instant::now);
-            self.send(tx, Command::Wheel(up, left, Phase::Ended, self.modifiers()))?;
+            self.send(
+                tx,
+                Command::Wheel(up, left, Phase::Ended, self.modifiers(tx)),
+            )?;
         }
         Ok(())
     }
@@ -1171,7 +1188,6 @@ mod tests {
     use std::{
         io::{BufRead, BufReader, Write},
         net::Shutdown,
-        os::unix::net::UnixStream,
         thread,
     };
 
@@ -1858,7 +1874,7 @@ mod tests {
     }
 
     fn files_are_dragged_out(d: &Display) -> Result<()> {
-        let (socket, peer) = UnixStream::pair()?;
+        let (socket, peer) = local::pair()?;
         peer.set_read_timeout(Some(std::time::Duration::from_secs(3)))?;
         let tx = Sender::start(&socket, true, None)?;
         tx.presented(1);
@@ -1955,11 +1971,12 @@ mod tests {
     #[test]
     fn offscreen_session() -> Result<()> {
         // Never open a visible window or connect to a real user session in tests.
-        // SDL before 3.4 only takes these two when nothing else is asked for.
-        let screen = if cfg!(target_os = "macos") {
-            c"dummy"
-        } else {
+        // SDL before 3.4 only takes these two when nothing else is asked for. The one that
+        // we build ourselves has no other.
+        let screen = if cfg!(target_os = "linux") {
             c"offscreen"
+        } else {
+            c"dummy"
         };
         unsafe {
             SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, screen.as_ptr(), SDL_HINT_OVERRIDE);
@@ -1970,7 +1987,7 @@ mod tests {
         crate::viewer::display::follows_the_size()?;
         let mut d = Display::new(Size(2880, 1864), true, true, false, false, None)?;
         let mut c = Controls::new(true, &Options::default(), false);
-        let (socket, mut peer) = UnixStream::pair()?;
+        let (socket, mut peer) = local::pair()?;
         peer.set_read_timeout(Some(std::time::Duration::from_secs(3)))?;
         let tx = Sender::start(&socket, false, None)?;
         tx.presented(1);
@@ -2197,7 +2214,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir)?;
         let sock = dir.join("unlock.sock");
-        let listener = std::os::unix::net::UnixListener::bind(&sock)?;
+        let listener = local::Listener::bind(&sock)?;
 
         let mut ptr = UnlockPointer::with_path(sock.clone());
         // Hover (no button held) does not use the unlock channel.
