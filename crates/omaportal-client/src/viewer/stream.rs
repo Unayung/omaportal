@@ -517,7 +517,7 @@ mod tests {
         for bad in [
             "PORTAL2 0 0 1 640 360 0\n",
             "PORTAL2 1280 720 2 640 360 0\n",
-            "BEAM1 1280 720 1",
+            "PORTAL1 1280 720 1",
         ] {
             assert!(hello(&mut bad.as_bytes()).is_err());
         }
@@ -528,7 +528,7 @@ mod tests {
             ("PORTAL2 1280 800 0 640 400 0", true, true),
             ("PORTAL2 1280 800 1 640 400 0", true, false),
             ("PORTAL2 1280 800 1 640 400 1", false, false),
-            ("BEAM1 1280 800 1 640 400", false, false),
+            ("PORTAL1 1280 800 1 640 400", false, false),
             ("PORTAL2 1280 800 1 640 400 0", false, true),
         ] {
             assert_eq!(

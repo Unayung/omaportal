@@ -4,7 +4,7 @@ Omaportal keeps OpenSSH, one capture worker per mirror, H.264 or HEVC in Annex B
 
 ## Negotiation and recovery
 
-Both endpoints require PORTAL2. Install the viewer and host together. Launches go directly to the worker. The bridge rejects unversioned streaming requests before creating a worker. Existing Beam shortcut IDs remain valid.
+Both endpoints require PORTAL2. Install the viewer and host together. Launches go directly to the worker. The bridge rejects unversioned streaming requests before creating a worker.
 
 The request prefixes the existing arguments with `wire2 view` or `wire2 control`. View disables remote input and resize on the host. A pinned request still starts with TARGET or CHOOSE. No launch is replayed for feature discovery. The greeting is one line.
 
