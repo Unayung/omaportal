@@ -98,6 +98,21 @@ static void testLockValue(void) {
     assert(lockValue(NO, YES, @(2), nil, 0) == nil);
 }
 
+static void testScreensStayOn(void) {
+    NSDictionary *music = @{@"AssertType" : @"PreventUserIdleSystemSleep", @"AssertLevel" : @255};
+    assert(!screensStayOn(@{}));
+    assert(!screensStayOn(@{@588 : @[ music, @{} ]}));
+    for (NSString *type in @[
+             @"UserIsActive", @"PreventUserIdleDisplaySleep", @"NoDisplaySleepAssertion",
+             @"InternalPreventDisplaySleep"
+         ]) {
+        NSDictionary *held = @{@"AssertType" : type, @"AssertLevel" : @255};
+        NSDictionary *over = @{@"AssertType" : type, @"AssertLevel" : @0};
+        assert(screensStayOn(@{@588 : @[ music ], @1 : @[ music, held ]}));
+        assert(!screensStayOn(@{@1 : @[ over ]}));
+    }
+}
+
 static void testMirrorReady(void) {
     OmaportalDisplaySnapshot ready = {
         .displayID = 2,
@@ -204,6 +219,7 @@ int main(void) {
     @autoreleasepool {
         testSoleSeat();
         testLockValue();
+        testScreensStayOn();
         testMirrorReady();
         testSameLock();
         testShiftProbeStateMachine();

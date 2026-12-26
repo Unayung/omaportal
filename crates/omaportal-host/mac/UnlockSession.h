@@ -13,6 +13,7 @@ int32_t omaportalUnlockProbe(uint64_t sessionID, uint64_t displayID);
 #ifdef __OBJC__
 #include <CoreGraphics/CoreGraphics.h>
 #include <Foundation/Foundation.h>
+#include <IOKit/pwr_mgt/IOPMLib.h>
 #include <sys/types.h>
 
 NS_ASSUME_NONNULL_BEGIN
@@ -26,6 +27,25 @@ typedef struct {
     BOOL isAsleep;
     uint64_t mirrorOf;
 } OmaportalDisplaySnapshot;
+
+// Whether something keeps the screens on, by what IOPMCopyAssertionsByProcess
+// says. After a video, macOS itself does for a while.
+static inline BOOL screensStayOn(NSDictionary<NSNumber *, NSArray<NSDictionary *> *> *held) {
+    NSArray *types = @[
+        @"UserIsActive", @"InternalPreventDisplaySleep",
+        (__bridge id)kIOPMAssertPreventUserIdleDisplaySleep,
+        (__bridge id)kIOPMAssertionTypeNoDisplaySleep
+    ];
+    for (NSArray<NSDictionary *> *process in held.allValues) {
+        for (NSDictionary *assertion in process) {
+            if ([types containsObject:assertion[(__bridge id)kIOPMAssertionTypeKey]] &&
+                [assertion[(__bridge id)kIOPMAssertionLevelKey] intValue] != kIOPMAssertionLevelOff) {
+                return YES;
+            }
+        }
+    }
+    return NO;
+}
 
 static inline uint64_t omaportalDictSessionID(NSDictionary *dict) {
     for (NSString *key in @[ @"kCGSSessionAuditIDKey", @"kSCSecuritySessionID" ]) {

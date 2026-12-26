@@ -140,6 +140,13 @@ Linux (omaportal-unlock)                        macOS (screensharingd)
    session changes, or you run `omaportal unlock stop`. Secondary displays
    (such as `Omaportal Stage` for app mirrors) are allowed alongside the
    unlock virtual display.
+7. **Hanging up in time:** While the unlock virtual display exists, macOS puts
+   off removing any other. If the screens slept before the channel closes, all
+   of them would be left for the next time the screens wake. That takes macOS
+   longer than the two seconds it waits, and then no window sends a picture. So
+   the Mac counts as locked as soon as its screens dim, ten seconds before they
+   go off. The monitor closes the channel in that time, and Screen Sharing locks
+   the Mac. If its display never sleeps, it stays unlocked.
 
 ## Clicking macOS TCC and Gatekeeper dialogs
 

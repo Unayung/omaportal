@@ -1,7 +1,9 @@
 #import "UnlockSession.h"
+#import "Host.h"
 
 #import <Cocoa/Cocoa.h>
 #import <IOKit/IOKitLib.h>
+#import <IOKit/pwr_mgt/IOPM.h>
 #import <SystemConfiguration/SystemConfiguration.h>
 #include <errno.h>
 #include <netinet/in.h>
@@ -243,9 +245,36 @@ static bool portTaken(uint16_t port) {
     return taken;
 }
 
+// Whether the screens are about to go off, as they do after ten seconds of this.
+static BOOL screensDim(void) {
+    unsigned long minutes = 0;
+    io_connect_t power = IOPMFindPowerManagement(MACH_PORT_NULL);
+    IOPMGetAggressiveness(power, kPMMinutesToDim, &minutes);
+    IOServiceClose(power);
+    CFDictionaryRef held = NULL;
+    // Without a limit they stay on, whether or not anyone is there.
+    if (minutes == 0 || IOPMCopyAssertionsByProcess(&held) != kIOReturnSuccess || held == NULL) {
+        return NO;
+    }
+    return !screensStayOn(CFBridgingRelease(held));
+}
+
+// Whoever unlocked this Mac from afar sees it on a display that Screen Sharing
+// has added for them. Until that is gone, macOS removes no other display. If the
+// screens go off first, it has to remove them all the next time they wake, gives
+// up waiting for that after two seconds, and no window has a picture from then
+// on. So count as locked from when they dim: the other computer asks every five
+// seconds and hangs up, and then Screen Sharing locks the Mac.
+static BOOL locksNow(void) {
+    return CGDisplayVendorNumber(onlineMainDisplay()) == 'aapl' && screensDim();
+}
+
 int32_t omaportalUnlockConsole(void) {
     @autoreleasepool {
         OmaportalConsoleState st = readConsoleState();
+        if (locksNow()) {
+            st.locked = @YES;
+        }
         NSMutableArray<NSDictionary *> *displays = [NSMutableArray array];
         readOnlineDisplays(NULL, displays, 32);
 
