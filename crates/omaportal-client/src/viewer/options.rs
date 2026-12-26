@@ -5,7 +5,7 @@ use super::{
 };
 use crate::connection::{LaunchIntent, LaunchTarget};
 use crate::protocol::Size;
-use crate::settings::{Machine, Machines, machine_args, valid};
+use crate::settings::{Machine, Machines, System, machine_args, valid};
 use anyhow::{Context, Result, bail, ensure};
 use omaportal_session::pins::{DESKTOP, Pins};
 
@@ -71,6 +71,15 @@ pub(super) struct Options {
     /// Menu commands that were used, also before the connection broke.
     pub(super) used: menu::Used,
 }
+/// What an app's id says about its name. On Windows, whoever made it follows there.
+fn last_word(id: &str) -> &str {
+    let id = match id.split_once("_21") {
+        Some((package, _)) => package.split('_').next().unwrap_or(package),
+        None => id,
+    };
+    id.rsplit('.').next().unwrap_or(id)
+}
+
 impl Options {
     /// What opens, before the Mac has said anything about it.
     pub(super) fn label(&self) -> String {
@@ -79,7 +88,7 @@ impl Options {
             Target::Window(window) => window.label(),
             Target::Pinned(bundle) => Pins::here()
                 .name(&self.machine, bundle)
-                .unwrap_or_else(|| bundle.rsplit('.').next().unwrap_or(bundle).into()),
+                .unwrap_or_else(|| last_word(bundle).into()),
         }
     }
     /// Whether a window can show that something is on its way, or wrong.
@@ -101,9 +110,10 @@ impl Options {
         cmd.args(args);
         Some(cmd)
     }
-    /// What comes with Omaportal, unless this is an incomplete installation.
+    /// What comes with Omaportal, unless this is an incomplete installation. Nobody can unlock
+    /// Windows from elsewhere.
     fn unlocker(&self, helper: std::path::PathBuf) -> Option<std::process::Command> {
-        helper.is_file().then(|| {
+        (self.machine.system != System::Windows && helper.is_file()).then(|| {
             let mut cmd = std::process::Command::new(helper);
             cmd.args(["--machine", &self.machine.selector(), "ensure"]);
             cmd
@@ -568,7 +578,7 @@ mod tests {
             machines: vec![Machine {
                 id: "0123456789abcdef".into(),
                 host: "studio".into(),
-                settings: Settings::default(),
+                ..Default::default()
             }],
         };
         let run = |raw: &str| -> Result<Options> {
@@ -631,6 +641,18 @@ mod tests {
     }
 
     #[test]
+    fn an_id_says_what_its_app_is_called() {
+        for (id, name) in [
+            ("com.apple.iWork.Keynote", "Keynote"),
+            ("Microsoft.Windows.Explorer", "Explorer"),
+            ("Microsoft.Paint_8wekyb3d8bbwe_21App", "Paint"),
+            ("MSEdge", "MSEdge"),
+        ] {
+            assert_eq!(last_word(id), name);
+        }
+    }
+
+    #[test]
     fn unlock_hook_respects_mode_restrictions() {
         let mut o = Options::default();
         o.machine.id = "0123".into();
@@ -640,6 +662,8 @@ mod tests {
             built_in.get_args().collect::<Vec<_>>(),
             ["--machine", "id:0123", "ensure"]
         );
+        o.machine.system = System::Windows;
+        assert!(o.unlocker(std::env::current_exe().unwrap()).is_none());
         o.machine.settings.unlock_command = Some(vec![]);
         assert!(o.unlock_command().is_none());
         o.machine.settings.unlock_command = Some(vec!["".into()]);

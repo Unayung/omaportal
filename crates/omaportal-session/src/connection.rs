@@ -1,4 +1,4 @@
-use crate::settings::{self, Machine, valid};
+use crate::settings::{self, Machine, System, valid};
 use crate::system;
 use crate::trouble::{Kind, Trouble};
 use anyhow::{Context, Result, bail, ensure};
@@ -61,6 +61,11 @@ pub fn transport(host: &str, path: Option<&Path>, master: bool) -> Command {
 /// Runs Omaportal over there, whatever system and login shell that computer has. On
 /// Linux, either its installer or a package put it there.
 pub const BRIDGE: &str = r#"exec /bin/sh -c 'for p in ~/Applications/Omaportal.app/Contents/MacOS/omaportal ~/.local/lib/omaportal/omaportal-host /usr/lib/omaportal/omaportal-host; do [ -x "$p" ] && exec "$p" --bridge "$@"; done; exit 127' omaportal"#;
+
+/// The same on Windows, whose installer always takes this folder. SSH begins in the one
+/// that it is in. PowerShell keeps the exit code to itself.
+const WINDOWS: &str = r"AppData\Local\Programs\Omaportal\omaportal-host.exe";
+pub(crate) const NOT_THERE: &str = "omaportal-host.exe is not there";
 
 fn query_reply(host: &str, bytes: Vec<u8>) -> Result<Vec<u8>> {
     if let Some(error) = bytes.strip_prefix(b"ERROR ") {
@@ -250,6 +255,16 @@ impl Machine {
         client::lost(self)
     }
 
+    /// Starts Omaportal over there. Every shell of Windows understands this one.
+    pub fn bridge(&self, request: &str) -> String {
+        match self.system {
+            System::Unix => format!("{BRIDGE} {request}"),
+            System::Windows => format!(
+                r#"cmd /d /s /c "if exist {WINDOWS} ({WINDOWS} --bridge {request}) else (echo {NOT_THERE}>&2& exit 127)""#
+            ),
+        }
+    }
+
     pub fn ssh(&self, request: &str) -> Result<Command> {
         self.stream_ssh(request, false)
     }
@@ -271,7 +286,7 @@ impl Machine {
             )
         };
         let mut ssh = transport(&self.host, path.as_deref(), false);
-        ssh.arg(format!("{BRIDGE} {request}"));
+        ssh.arg(self.bridge(request));
         Ok(ssh)
     }
 

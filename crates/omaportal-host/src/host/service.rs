@@ -1,20 +1,18 @@
 // Only bounded, one-reply requests go through this process. A live stream
 // owns its input state, encoder and (possibly) virtual display until EOF.
 use super::{
+    near::{check_peer, is_listener, private_dir, private_file, program, stamp},
     system::{self, ABILITIES},
     window_ids,
 };
-use crate::protocol::line;
+use crate::{
+    local::{self, Listener, Stream},
+    protocol::line,
+};
 use anyhow::{Context, Result, bail, ensure};
 use std::{
-    env,
     fs::{self, File, TryLockError},
     io::{self, BufRead, BufReader, Read, Write},
-    os::unix::{
-        fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt},
-        io::AsRawFd,
-        net::{UnixListener, UnixStream},
-    },
     path::{Path, PathBuf},
     process,
     sync::atomic::{AtomicU64, Ordering},
@@ -35,25 +33,6 @@ pub(super) fn handles(args: &[String]) -> bool {
     )
 }
 
-pub(super) fn user() -> u32 {
-    // SAFETY: It always succeeds.
-    unsafe { libc::geteuid() }
-}
-
-pub(super) fn private_dir(path: &Path) -> Result<()> {
-    if let Err(e) = fs::DirBuilder::new().mode(0o700).create(path)
-        && e.kind() != io::ErrorKind::AlreadyExists
-    {
-        return Err(e.into());
-    }
-    let m = path.symlink_metadata()?;
-    ensure!(
-        m.is_dir() && m.uid() == user() && m.mode() & 0o077 == 0,
-        "omaportal IPC directory is not private"
-    );
-    Ok(())
-}
-
 /// Everyone who is logged in as this user gets the same one.
 pub(super) fn folder() -> Result<PathBuf> {
     let root = system::folder();
@@ -64,55 +43,11 @@ pub(super) fn folder() -> Result<PathBuf> {
 // A new executable gets its own socket, even while the old host finishes an
 // in-flight request.
 fn endpoint(exe: &Path) -> Result<PathBuf> {
-    let m = exe.metadata()?;
-    Ok(folder()?.join(format!(
-        "q1-{:x}-{:x}-{:x}-{:x}",
-        m.dev(),
-        m.ino(),
-        m.mtime(),
-        m.mtime_nsec()
-    )))
-}
-
-pub(super) fn check_peer(socket: &UnixStream) -> Result<()> {
-    ensure!(peer(socket)? == user(), "Wrong omaportal socket owner");
-    Ok(())
-}
-
-/// The user at the other end.
-#[cfg(target_os = "macos")]
-fn peer(socket: &UnixStream) -> io::Result<u32> {
-    let (mut uid, mut gid) = (0, 0);
-    // SAFETY: The socket is open, and both numbers outlive the call.
-    match unsafe { libc::getpeereid(socket.as_raw_fd(), &mut uid, &mut gid) } {
-        0 => Ok(uid),
-        _ => Err(io::Error::last_os_error()),
-    }
-}
-#[cfg(target_os = "linux")]
-fn peer(socket: &UnixStream) -> io::Result<u32> {
-    let mut peer = libc::ucred {
-        pid: 0,
-        uid: 0,
-        gid: 0,
-    };
-    let mut size = size_of_val(&peer) as libc::socklen_t;
-    let into = std::ptr::from_mut(&mut peer).cast();
-    let (level, name) = (libc::SOL_SOCKET, libc::SO_PEERCRED);
-    // SAFETY: The socket is open, and the size is that of the place for the answer.
-    match unsafe { libc::getsockopt(socket.as_raw_fd(), level, name, into, &mut size) } {
-        0 => Ok(peer.uid),
-        _ => Err(io::Error::last_os_error()),
-    }
+    Ok(folder()?.join(format!("q1-{}", stamp(exe)?)))
 }
 
 fn try_lock(path: &Path) -> io::Result<Option<File>> {
-    let file = File::options()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .mode(0o600)
-        .open(path)?;
+    let file = private_file(path)?;
     match file.try_lock() {
         Ok(()) => Ok(Some(file)),
         Err(TryLockError::WouldBlock) => Ok(None),
@@ -121,8 +56,8 @@ fn try_lock(path: &Path) -> io::Result<Option<File>> {
 }
 
 // Only an absent or retired host permits a launch, including after we lock.
-fn try_connect(path: &Path) -> Result<Option<UnixStream>> {
-    match UnixStream::connect(path) {
+fn try_connect(path: &Path) -> Result<Option<Stream>> {
+    match local::connect(path) {
         Ok(socket) => {
             check_peer(&socket)?;
             Ok(Some(socket))
@@ -139,7 +74,7 @@ fn try_connect(path: &Path) -> Result<Option<UnixStream>> {
     }
 }
 
-fn connect(path: &Path) -> Result<UnixStream> {
+fn connect(path: &Path) -> Result<Stream> {
     let start = Instant::now();
     let mut launching = None;
     loop {
@@ -158,7 +93,7 @@ fn connect(path: &Path) -> Result<UnixStream> {
                 return Ok(socket);
             }
             // A retiring host may have been replaced during the retry.
-            ensure!(endpoint(&env::current_exe()?)? == path, "omaportal updated");
+            ensure!(endpoint(&program()?)? == path, "omaportal updated");
             system::launch(&["--queries"])?;
             launching = Some(lock);
         }
@@ -166,7 +101,7 @@ fn connect(path: &Path) -> Result<UnixStream> {
     }
 }
 
-fn exchange(mut socket: UnixStream, request: &str) -> Result<Vec<u8>> {
+fn exchange(mut socket: Stream, request: &str) -> Result<Vec<u8>> {
     socket.set_write_timeout(Some(Duration::from_secs(2)))?;
     socket.set_read_timeout(Some(Duration::from_secs(BUSY + 2)))?;
     writeln!(socket, "{request}")?;
@@ -187,7 +122,7 @@ pub(super) fn bridge(args: &[String]) -> Result<()> {
     );
     let request = args.join(" ");
     ensure!(request.len() < 512, "omaportal query too long");
-    let path = endpoint(&env::current_exe()?)?;
+    let path = endpoint(&program()?)?;
     let data = forward(&path, &request)?;
     io::stdout().lock().write_all(&data)?;
     Ok(())
@@ -222,7 +157,7 @@ fn frame(out: &mut impl Write, data: &[u8]) -> Result<()> {
 }
 
 pub(super) fn resident() -> Result<()> {
-    let exe = env::current_exe()?;
+    let exe = program()?;
     let path = endpoint(&exe)?;
     resident_loop(io::stdin().lock(), io::stdout().lock(), |request| {
         // Never let an old SSH bridge silently follow a bundle replacement.
@@ -301,7 +236,7 @@ fn introduce(catalog: &mut Vec<u8>) {
 // Setup can ask an existing query host to retire without starting a new one.
 // No streaming process listens here.
 pub(super) fn retire() -> Result<()> {
-    let mut socket = UnixStream::connect(endpoint(&env::current_exe()?)?)?;
+    let mut socket = local::connect(endpoint(&program()?)?)?;
     check_peer(&socket)?;
     socket.set_write_timeout(Some(Duration::from_secs(1)))?;
     socket.set_read_timeout(Some(Duration::from_secs(2)))?;
@@ -312,7 +247,7 @@ pub(super) fn retire() -> Result<()> {
     Ok(())
 }
 
-fn serve(mut socket: UnixStream) -> Result<bool> {
+fn serve(mut socket: Stream) -> Result<bool> {
     check_peer(&socket)?;
     socket.set_read_timeout(Some(Duration::from_secs(1)))?;
     socket.set_write_timeout(Some(Duration::from_secs(2)))?;
@@ -342,19 +277,16 @@ impl Drop for LastWord {
 }
 
 pub(super) fn run() -> Result<()> {
-    let exe = env::current_exe()?;
+    let exe = program()?;
     let path = endpoint(&exe)?;
     let Some(_owner) = try_lock(&path.with_extension("owner"))? else {
         return Ok(());
     };
     if let Ok(m) = path.symlink_metadata() {
-        ensure!(
-            m.file_type().is_socket(),
-            "Unexpected file at omaportal socket path"
-        );
+        ensure!(is_listener(&m), "Unexpected file at omaportal socket path");
         fs::remove_file(&path)?;
     }
-    let listener = UnixListener::bind(&path).context("Binding omaportal query socket")?;
+    let listener = Listener::bind(&path).context("Binding omaportal query socket")?;
     let start = Instant::now();
     // One request at a time keeps preview/cache ownership simple. The OS
     // queues concurrent connects. Never let a stalled framework strand the host.
@@ -387,7 +319,6 @@ pub(super) fn run() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::{PermissionsExt, symlink};
 
     fn replies(out: &[u8]) -> Vec<&[u8]> {
         let mut bytes = out.strip_prefix(b"OMAPORTAL-RESIDENT 1\n").unwrap();
@@ -427,9 +358,9 @@ mod tests {
 
     #[test]
     fn retiring_waits_for_the_host() -> Result<()> {
-        let path = endpoint(&env::current_exe()?)?;
+        let path = endpoint(&program()?)?;
         let _ = fs::remove_file(&path);
-        let listener = UnixListener::bind(&path)?;
+        let listener = Listener::bind(&path)?;
         let host = thread::spawn(move || {
             let (socket, _) = listener.accept()?;
             // It may be busy when the request arrives.
@@ -503,7 +434,7 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("socket");
         assert!(try_connect(&path)?.is_none());
-        let listener = UnixListener::bind(&path)?;
+        let listener = Listener::bind(&path)?;
         assert!(try_connect(&path)?.is_some());
         drop(listener);
         assert!(try_connect(&path)?.is_none());
@@ -522,7 +453,7 @@ mod tests {
     fn ping_reconnects_when_the_query_host_retires() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("socket");
-        let server = UnixListener::bind(&path)?;
+        let server = Listener::bind(&path)?;
         thread::scope(|scope| -> Result<()> {
             let client = scope.spawn(|| forward(&path, "ping"));
             // Consume the first request but retire before sending a reply.
@@ -535,21 +466,6 @@ mod tests {
             assert_eq!(client.join().unwrap()?, b"PONG\n");
             Ok(())
         })
-    }
-
-    #[test]
-    fn private_directory_rejects_links_and_shared_paths() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let path = dir.path().join("user");
-        private_dir(&path)?;
-        private_dir(&path)?;
-        assert_eq!(path.metadata()?.mode() & 0o777, 0o700);
-        let link = dir.path().join("link");
-        symlink(&path, &link)?;
-        assert!(private_dir(&link).is_err());
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;
-        assert!(private_dir(&path).is_err());
-        Ok(())
     }
 
     #[test]
@@ -585,13 +501,13 @@ mod tests {
     fn concurrent_clients_get_their_own_framed_replies() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("socket");
-        let server = UnixListener::bind(&path)?;
+        let server = Listener::bind(&path)?;
         let requests = ["preview 0 1", "catalog extra", "preview 1 0", "main"];
         thread::scope(|scope| -> Result<()> {
             for request in requests {
                 let path = &path;
                 scope.spawn(move || {
-                    let socket = UnixStream::connect(path).unwrap();
+                    let socket = local::connect(path).unwrap();
                     check_peer(&socket).unwrap();
                     let reply = exchange(socket, request).unwrap();
                     let expected = if request.starts_with("preview") {
@@ -617,7 +533,7 @@ mod tests {
             (4, b"abc", false),
             (MAX_REPLY + 1, b"", false),
         ] {
-            let (client, mut server) = UnixStream::pair()?;
+            let (client, mut server) = local::pair()?;
             server.write_all(&(size as u32).to_be_bytes())?;
             server.write_all(bytes)?;
             server.shutdown(std::net::Shutdown::Write)?;

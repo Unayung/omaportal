@@ -70,6 +70,11 @@ impl Window {
         })
     }
 
+    /// What is too small is a helper that nobody wants to see.
+    pub fn worthwhile(&self) -> bool {
+        self.size.0 >= 100 && self.size.1 >= 60
+    }
+
     /// Some windows have no title.
     pub fn title_or_class(&self) -> &str {
         if self.title.trim().is_empty() {

@@ -3593,6 +3593,8 @@ dependencies = [
  "wayland-protocols 0.32.13",
  "wayland-protocols-misc",
  "wayland-protocols-wlr",
+ "windows",
+ "windows-core",
 ]
 
 [[package]]

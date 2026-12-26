@@ -6,10 +6,12 @@ use resvg::{
 };
 use std::{fs, path::Path};
 
+#[cfg_attr(windows, allow(dead_code))]
 const ICON: f32 = 64.;
 const PREVIEW: (f32, f32) = (560., 360.);
 
-/// An icon as PNG. None if this file has no picture.
+/// An icon as PNG. None if this file has no picture. Windows gives out its own.
+#[cfg_attr(windows, allow(dead_code))]
 pub fn icon(path: &Path) -> Option<Vec<u8>> {
     let data = fs::read(path).ok()?;
     let side = ICON as u32;
@@ -62,6 +64,17 @@ fn halve_while(mut picture: Pixmap, large: impl Fn(&Pixmap) -> bool) -> Pixmap {
         picture = half;
     }
     picture
+}
+
+/// A picture as Windows draws icons, with blue first and the colors as strong as one sees
+/// them, as PNG.
+#[cfg(windows)]
+pub fn png(mut pixels: Vec<u8>, width: u32, height: u32) -> Option<Vec<u8>> {
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    let picture = Pixmap::from_vec(pixels, IntSize::from_wh(width, height)?)?;
+    picture.encode_png().ok()
 }
 
 /// The compositor's picture of a window, much smaller, as PNG.

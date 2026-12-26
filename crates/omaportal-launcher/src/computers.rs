@@ -1,7 +1,7 @@
 //! The saved computers: where their names come from, and how they are stored.
 use crate::{
     connection,
-    settings::{self, Machine, Machines, Settings},
+    settings::{self, Machine, Machines, Settings, System},
 };
 use anyhow::Result;
 use omaportal_session::{
@@ -88,15 +88,26 @@ pub fn add_entry(machines: &mut Machines, host: String) -> Result<usize> {
     if index == 0 {
         machines.default = id.clone()
     }
-    machines.machines.push(Machine { id, host, settings });
+    machines.machines.push(Machine {
+        id,
+        host,
+        settings,
+        ..Default::default()
+    });
     Ok(index)
 }
 // Use the same migration, validation and lock as the launcher. Adding one
 // from a terminal never tests SSH or changes its authentication settings.
-pub fn add_machine(host: String) -> Result<()> {
+pub fn add_machine(host: String, system: System) -> Result<()> {
     let saved = Machines::load()?;
     let mut next = saved.clone();
-    let index = add_entry(&mut next, host)?;
+    // Whoever typed a name in the launcher didn't say which system it has.
+    let known = next
+        .machines
+        .iter()
+        .position(|m| m.host == host && m.system != system);
+    let index = known.map_or_else(|| add_entry(&mut next, host), Ok)?;
+    next.machines[index].system = system;
     let next = commit_at(&Machines::path(), &saved, next)?;
     println!(
         "Saved. Run omaportal --machine {} launcher to connect.",

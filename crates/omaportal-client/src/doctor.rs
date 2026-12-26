@@ -22,10 +22,14 @@ pub fn run(args: &[OsString]) -> Result<()> {
             );
             return Ok(());
         }
-        [host] if selector.is_none() && destination(host) => Machine {
-            host: host.into(),
-            ..Machine::default()
-        },
+        [host] if selector.is_none() && destination(host) => {
+            let saved = Machines::load()?.machines;
+            let saved = saved.into_iter().find(|machine| machine.host == host);
+            saved.unwrap_or_else(|| Machine {
+                host: host.into(),
+                ..Machine::default()
+            })
+        }
         [] => Machines::load()?.resolve(selector.as_deref())?.clone(),
         _ => {
             eprintln!("{USAGE}");
@@ -45,12 +49,12 @@ pub fn run(args: &[OsString]) -> Result<()> {
             machine.name()
         );
     };
-    let (name, linux) = (machine.name(), status["system"] == "linux");
+    let (name, mac) = (machine.name(), status["system"] == "mac");
     let may = |what: &str| status[what] == "1";
     let trouble = |kind| Trouble::new(kind, host, "");
     ensure!(
         may("capture"),
-        trouble(if linux { Kind::Empty } else { Kind::Capture })
+        trouble(if mac { Kind::Capture } else { Kind::Empty })
     );
     if may("input") && may("AX") {
         println!("Everything on {name} can be shown and controlled.");
@@ -64,12 +68,12 @@ pub fn run(args: &[OsString]) -> Result<()> {
         println!(
             "Mirrors use SSH alone, because nothing came back by UDP. The next one tries it again."
         );
-        match linux {
-            true => println!("A firewall between both computers may be in the way."),
-            false => println!(
+        match mac {
+            true => println!(
                 "If the firewall of {name} is on, allow incoming connections for omaportal there: \
                  System Settings, Network, Firewall, Options."
             ),
+            false => println!("A firewall between both computers may be in the way."),
         }
         machine.note_udp(true);
     }

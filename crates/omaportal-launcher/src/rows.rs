@@ -3,7 +3,7 @@ use crate::{
     Machines, State,
     preferences::{self, Value},
     remote::RemoteWindow,
-    settings::Machine,
+    settings::{Machine, System},
 };
 use std::collections::HashMap;
 
@@ -367,13 +367,17 @@ impl<'a> View<'a> {
     /// What a search in the first place goes through.
     fn everything(&self) -> Vec<Row> {
         let mut rows = vec![];
-        for (i, _, state) in self.machines() {
+        for (i, m, state) in self.machines() {
             let catalog = &state.catalog;
             let mut apps: Vec<_> = catalog.apps.iter().collect();
             apps.sort_by_key(|(_, app)| (!app.running, app.name.to_lowercase()));
             rows.extend(apps.iter().map(|(b, _)| self.app(i, state, b)));
             rows.extend((0..catalog.windows.len()).map(|w| self.window(i, state, w)));
-            rows.extend([self.desktop(i, false), self.desktop(i, true)]);
+            rows.push(self.desktop(i, false));
+            // Windows has no other screen than its own.
+            if m.system != System::Windows {
+                rows.push(self.desktop(i, true));
+            }
         }
         rows.extend(self.places());
         rows.extend(self.machines().map(|(i, m, _)| {

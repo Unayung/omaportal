@@ -1,27 +1,24 @@
 //! What is different on Linux. A desktop only shows windows to its own programs,
 //! and only Hyprland lets them do everything that this needs.
-mod apps;
+pub mod apps;
 mod audio;
-mod capture;
-mod catalog;
-mod clipboard;
-mod desktop;
-mod encoder;
+pub mod board;
+pub mod capture;
+pub mod desktop;
 mod hands;
 mod keys;
 mod mirror;
-mod pattern;
-mod picture;
-mod rate;
 mod screens;
 mod sign;
 mod stage;
-mod still;
-mod video;
 mod whole;
-mod windows;
+pub mod windows;
 
-use super::output::Feedback;
+use super::{
+    clipboard,
+    output::Feedback,
+    pictures::{pattern, pointer, rate, video},
+};
 use crate::protocol::{LINUX, Scale, Size};
 use anyhow::{Result, bail};
 use omaportal_session::hyprland;
@@ -33,7 +30,7 @@ use std::{
     time::Duration,
 };
 
-pub use catalog::answer as query;
+pub use super::catalog::answer as query;
 pub use desktop::{BLIND, launch};
 pub use mirror::{mirror, window};
 pub use whole::show as desktop;
@@ -46,7 +43,7 @@ pub fn folder() -> PathBuf {
     if runtime.is_dir() {
         runtime.join("omaportal-host")
     } else {
-        format!("/tmp/omaportal-{}", super::service::user()).into()
+        format!("/tmp/omaportal-{}", super::near::user()).into()
     }
 }
 

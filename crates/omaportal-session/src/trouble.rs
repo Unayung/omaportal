@@ -1,4 +1,5 @@
 //! Why a Mac can't be reached or mirrored, and what helps.
+use crate::connection::NOT_THERE;
 use std::{fmt, time::Duration};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,6 +79,9 @@ impl Trouble {
         let last = said.lines().rfind(|line| !line.trim().is_empty());
         let kind = match code {
             Some(126 | 127) => Missing,
+            _ if has(NOT_THERE) => Missing,
+            // That is what Windows says about the command for the others.
+            Some(1) if has("'exec'") => Missing,
             Some(0) => return None,
             Some(code) if code != 255 => return Some(Self::told(host, "failed", last?)),
             _ if has("HOST IDENTIFICATION HAS CHANGED") => Changed,

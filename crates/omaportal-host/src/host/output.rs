@@ -1,11 +1,13 @@
 // One worker per stream. No queue lock is held while writing to SSH's bridge.
-use super::{WIRE, system::ABILITIES};
-use crate::protocol::{MAX_TRANSFER, wire::*};
+use super::{WIRE, near, system::ABILITIES};
+use crate::{
+    local::Stream,
+    protocol::{MAX_TRANSFER, wire::*},
+};
 use std::{
     collections::VecDeque,
     io::{self, Write},
     net::Shutdown,
-    os::{fd::AsRawFd, unix::net::UnixStream},
     sync::{
         Condvar, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -151,7 +153,7 @@ impl Output {
         Ok(())
     }
 
-    fn write_loop(&self, mut socket: &UnixStream) -> io::Result<()> {
+    fn write_loop(&self, mut socket: &Stream) -> io::Result<()> {
         loop {
             let mut q = self.queue.lock().unwrap();
             while q.items.is_empty() {
@@ -235,15 +237,13 @@ impl Output {
     }
 
     // Native callers may exit immediately after CHOOSE, END or ERROR.
-    // One nonblocking syscall, never wait behind a writer or splice a packet.
+    // Never wait behind a writer or splice a packet.
     fn immediate(&self, data: &[u8]) {
         let s = WIRE.get().unwrap();
         let Ok(_guard) = self.writing.try_lock() else {
             return;
         };
-        let (start, flags) = (data.as_ptr().cast(), libc::MSG_DONTWAIT);
-        // SAFETY: The socket stays open, and the bytes are borrowed until it returns.
-        if unsafe { libc::send(s.as_raw_fd(), start, data.len(), flags) } != data.len() as isize {
+        if !near::send_now(s, data) {
             let _ = s.shutdown(Shutdown::Both);
         }
     }
@@ -336,7 +336,7 @@ mod tests {
     use super::*;
     #[test]
     fn stalled_writer_deadline_and_ack_order() {
-        let (socket, _blocked) = UnixStream::pair().unwrap();
+        let (socket, _blocked) = crate::local::pair().unwrap();
         socket
             .set_write_timeout(Some(Duration::from_millis(100)))
             .unwrap();
@@ -360,7 +360,7 @@ mod tests {
     #[test]
     fn transfers_take_turns() {
         use std::{io::Read, sync::Arc};
-        let (socket, mut peer) = UnixStream::pair().unwrap();
+        let (socket, mut peer) = crate::local::pair().unwrap();
         peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
         let out = Arc::new(Output::new(false));
         let packet = |kind| Header {

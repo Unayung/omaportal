@@ -2,7 +2,7 @@
 //! channels to them, and learns here which command opens one.
 use super::{Listener, now};
 use crate::{
-    connection::{BRIDGE, transport},
+    connection::transport,
     settings::{Machine, Notifications},
 };
 use serde_json::{Value, json};
@@ -21,7 +21,7 @@ pub(super) fn source(machine: &Machine, socket: Option<&Path>) -> Option<Value> 
     };
     let command = socket.map(|path| {
         let mut ssh = transport(&machine.host, Some(path), false);
-        ssh.arg(format!("{BRIDGE} wire2 {access} notifications"));
+        ssh.arg(machine.bridge(&format!("wire2 {access} notifications")));
         [ssh.get_program()]
             .into_iter()
             .chain(ssh.get_args())

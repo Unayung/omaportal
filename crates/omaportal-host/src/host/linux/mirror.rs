@@ -55,11 +55,6 @@ const FOCUSING: Duration = Duration::from_millis(150);
 /// Whatever cares for screens is done with them after this time.
 const SORTING: Duration = Duration::from_millis(700);
 
-/// What is too small is a helper that nobody wants to see.
-pub fn worthwhile(window: &Window) -> bool {
-    window.size.0 >= 100 && window.size.1 >= 60
-}
-
 /// The size of a stage that shows this window as it is, until the viewer says what it
 /// wants.
 fn size(window: &Window) -> Size {
@@ -83,7 +78,7 @@ pub fn mirror(bundle: &str, rate: i32, allowed: bool, front: bool) -> Result<()>
     let apps = Apps::installed();
     let all = windows::all()?;
     let mut windows = all.clone();
-    windows.retain(|w| worthwhile(w) && apps.owner(w).as_deref() == Some(bundle));
+    windows.retain(|w| w.worthwhile() && apps.owner(w).as_deref() == Some(bundle));
     let alone = |w: &Window| windows::parent(w, &all).is_none();
     if windows.iter().any(alone) {
         // Dialogs come along.
@@ -120,7 +115,7 @@ fn open(apps: &Apps, bundle: &str, stage: &Stage) -> Result<Window> {
     while begin.elapsed() < OPENING {
         thread::sleep(Duration::from_millis(50));
         let mut new = windows::all()?;
-        new.retain(|w| !before.contains(&w.id) && worthwhile(w));
+        new.retain(|w| !before.contains(&w.id) && w.worthwhile());
         let own = |w: &Window| apps.owner(w).as_deref() == Some(bundle) || stage.has(w);
         let any = |_: &Window| begin.elapsed() > ANY;
         if let Some(i) = new.iter().position(own).or(new.iter().position(any)) {
@@ -283,7 +278,7 @@ impl Session {
             return;
         }
         let windows = windows::all().unwrap_or_default();
-        let mut others = windows.iter().filter(|w| worthwhile(w));
+        let mut others = windows.iter().filter(|w| w.worthwhile());
         if let Some(next) = others.find(|w| stage.shows(w, &windows)) {
             let _ = stage.follow(next);
             let _ = stage.less();

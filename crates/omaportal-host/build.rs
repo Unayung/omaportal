@@ -1,7 +1,12 @@
+#[path = "../../windows/resources.rs"]
+mod resources;
+
 fn main() {
-    // Elsewhere, all of it is Rust.
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
-        objective_c();
+    match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
+        Ok("macos") => objective_c(),
+        Ok("windows") => resources::add(),
+        // Elsewhere, all of it is Rust.
+        _ => {}
     }
 }
 

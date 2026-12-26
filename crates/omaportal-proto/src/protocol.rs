@@ -88,6 +88,11 @@ pub const MAC: &str = concat!(
 );
 /// The same for a computer that runs Linux.
 pub const LINUX: &str = concat!(env!("CARGO_PKG_VERSION"), " offer files text phases linux");
+/// The same for one with Windows. Its shortcuts are those of Linux.
+pub const WINDOWS: &str = concat!(
+    env!("CARGO_PKG_VERSION"),
+    " offer files text phases linux windows"
+);
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Abilities {
@@ -113,6 +118,7 @@ impl Abilities {
     pub const PHASES: &str = "phases";
     /// The host isn't a Mac but runs Linux, so shortcuts are on Ctrl there.
     pub const LINUX: &str = "linux";
+    pub const WINDOWS: &str = "windows";
 
     pub fn parse(text: &str) -> Self {
         let mut words = text.split_ascii_whitespace().map(str::to_owned);
@@ -126,7 +132,11 @@ impl Abilities {
     }
     /// What such a computer can do with this version.
     pub fn current(&self) -> &'static str {
-        if self.has(Self::LINUX) { LINUX } else { MAC }
+        match () {
+            () if self.has(Self::WINDOWS) => WINDOWS,
+            () if self.has(Self::LINUX) => LINUX,
+            () => MAC,
+        }
     }
     /// Less means that the host is older than this program.
     pub fn compared(&self) -> Ordering {

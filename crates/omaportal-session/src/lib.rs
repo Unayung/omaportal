@@ -1,5 +1,7 @@
 pub mod connection;
-#[cfg(target_os = "linux")]
+#[cfg(not(target_os = "macos"))]
+#[cfg_attr(target_os = "linux", path = "formats/linux.rs")]
+#[cfg_attr(windows, path = "formats/windows.rs")]
 pub mod formats;
 pub mod hyprland;
 pub mod look;

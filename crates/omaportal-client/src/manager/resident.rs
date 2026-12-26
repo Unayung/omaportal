@@ -1,8 +1,9 @@
 //! One worker serializes a computer's resident protocol, heartbeat and cache.
 //! Stream bytes always use separate ssh processes and SSH channels.
 use super::{Process, now, reply, ring};
-use crate::connection::{BRIDGE, client, transport};
+use crate::connection::{client, transport};
 use crate::helper::Said;
+use crate::settings::Machine;
 use crate::trouble::{Kind, Trouble};
 use anyhow::{Result, ensure};
 use std::{
@@ -138,7 +139,8 @@ fn read(
 impl Master {
     // A bridge that returns an ordinary command failure before the greeting
     // predates resident support. ssh transport errors use exit code 255.
-    fn connect(host: &str, root: &Path, signals: &Signals) -> Result<Option<Self>> {
+    fn connect(machine: &Machine, root: &Path, signals: &Signals) -> Result<Option<Self>> {
+        let host = &machine.host;
         let dir = tempfile::Builder::new()
             .prefix("m")
             .permissions(fs::Permissions::from_mode(0o700))
@@ -154,7 +156,7 @@ impl Master {
         socket.set_write_timeout(Some(SECOND))?;
         let mut child = Process::spawn(
             transport(host, Some(&path), true)
-                .arg(format!("{BRIDGE} resident"))
+                .arg(machine.bridge("resident"))
                 .stdin(Stdio::from(OwnedFd::from(remote.try_clone()?)))
                 .stdout(Stdio::from(OwnedFd::from(remote)))
                 .stderr(Stdio::piped()),
@@ -284,12 +286,12 @@ pub struct Link {
 }
 
 impl Link {
-    pub fn new(host: String, dir: PathBuf) -> Result<Self> {
+    pub fn new(machine: Machine, dir: PathBuf) -> Result<Self> {
         let (tx, rx) = mpsc::sync_channel(24);
         let state = Arc::<Mutex<State>>::default();
         let signals = Arc::<Signals>::default();
         let (s, cancel) = (state.clone(), signals.clone());
-        let worker = thread::Builder::new().spawn(move || run(&host, &dir, &s, &cancel, rx))?;
+        let worker = thread::Builder::new().spawn(move || run(&machine, &dir, &s, &cancel, rx))?;
         Ok(Self {
             tx,
             state,
@@ -332,7 +334,8 @@ impl Drop for Link {
     }
 }
 
-fn run(host: &str, root: &Path, state: &Mutex<State>, signals: &Signals, rx: Receiver<Job>) {
+fn run(machine: &Machine, root: &Path, state: &Mutex<State>, signals: &Signals, rx: Receiver<Job>) {
+    let host = &machine.host;
     let show = |next| {
         *state.lock().unwrap() = next;
         ring();
@@ -354,7 +357,7 @@ fn run(host: &str, root: &Path, state: &Mutex<State>, signals: &Signals, rx: Rec
             show(State::Connecting);
         }
         if master.is_none() && retry.is_some_and(|at| now() >= at) {
-            match Master::connect(host, root, signals) {
+            match Master::connect(machine, root, signals) {
                 Ok(Some(m)) => {
                     show(State::Connected(m.dir.path().join("s")));
                     master = Some(m);

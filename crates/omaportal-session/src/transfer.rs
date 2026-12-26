@@ -92,7 +92,8 @@ fn prune(root: &Path, now: std::time::SystemTime) -> Result<u64> {
             .unwrap_or_default()
             >= RETENTION
         {
-            fs::remove_dir_all(path)?;
+            // Windows keeps those that an app has open.
+            let _ = fs::remove_dir_all(path);
             continue;
         }
         for f in fs::read_dir(files)? {
@@ -157,7 +158,15 @@ pub fn extract(data: &[u8], runtime: &Path) -> Result<Staged> {
             used <= SPOOL_LIMIT,
             "Temporary file transfer storage full. Try again later."
         );
-        let path = files.join(&*file_name(name));
+        let name = file_name(name);
+        let mut path = files.join(&*name);
+        // Other systems may tell names apart that are the same here.
+        for number in 2.. {
+            if !path.exists() {
+                break;
+            }
+            path = files.join(format!("{number} {name}"));
+        }
         fs::File::create_new(&path)?.write_all(bytes)?;
         paths.push(path);
     }
@@ -184,6 +193,11 @@ fn file_round_trip() -> Result<()> {
     assert_eq!(fs::read(&staged.files[0])?, [0, 255, 2]);
     assert_eq!(staged.files[0].file_name(), Some("a b#界".as_ref()));
     assert_eq!(staged.files[1].file_name(), Some("empty é".as_ref()));
+    // Two of one name both arrive.
+    let staged = extract(b"\0\x01\0\0\0\x01ax\0\x01\0\0\0\x01ay", root.path())?;
+    assert_eq!(fs::read(&staged.files[0])?, b"x");
+    assert_eq!(fs::read(&staged.files[1])?, b"y");
+    assert_eq!(staged.files[1].file_name(), Some("2 a".as_ref()));
     for bytes in [
         &packet[1..packet.len() - 1],
         b"\0\x03\0\0\0\0../",

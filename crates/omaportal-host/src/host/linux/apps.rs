@@ -1,11 +1,20 @@
 //! The apps in this computer's menu, and which windows belong to them.
-use super::windows::Window;
+use super::{
+    super::{names, pictures::still},
+    windows::Window,
+};
 use anyhow::{Context, Result};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use std::{
     collections::BTreeMap,
     env, fs,
     path::{Path, PathBuf},
+    sync::{Mutex, PoisonError},
+    time::SystemTime,
 };
+
+pub use names::clean;
+use names::{code, shareable};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct App {
@@ -28,43 +37,6 @@ pub struct Apps {
     all: BTreeMap<String, App>,
     /// The same names by what a window may say, in small letters.
     classes: BTreeMap<String, String>,
-}
-
-/// A name for the viewer, which only takes letters, digits and a few signs.
-fn code(id: &str) -> String {
-    let mut code = String::new();
-    for byte in id.bytes() {
-        match byte {
-            b'.' | b'-' if code.is_empty() => code += &format!("_{byte:02X}"),
-            b'.' | b'-' | b'_' => code.push(byte.into()),
-            byte if byte.is_ascii_alphanumeric() => code.push(byte.into()),
-            _ => code += &format!("_{byte:02X}"),
-        }
-    }
-    code
-}
-
-/// Password managers stay here, and so do the windows of other computers.
-fn shareable(name: &str, id: &str) -> bool {
-    const PRIVATE: [&str; 9] = [
-        "1password",
-        "bitwarden",
-        "keepass",
-        "lastpass",
-        "dashlane",
-        "proton pass",
-        "proton-pass",
-        "seahorse",
-        "gcr-prompter",
-    ];
-    let both = format!("{name} {id}").to_lowercase();
-    !id.starts_with("omaportal") && !PRIVATE.iter().any(|private| both.contains(private))
-}
-
-/// One line without anything that isn't text.
-pub fn clean(text: &str) -> String {
-    let text = text.replace(char::is_control, " ");
-    text.trim().chars().take(400).collect()
 }
 
 /// The folders that programs put their files in, those of the user first.
@@ -292,6 +264,26 @@ impl Apps {
         self.all.get(id)
     }
 
+    /// The icon of an app as text, or nothing. Drawing them takes a while, so they stay
+    /// for as long as this process.
+    pub fn icon(&self, id: &str) -> String {
+        type Drawn = BTreeMap<PathBuf, (Option<SystemTime>, String)>;
+        static ICONS: Mutex<Drawn> = Mutex::new(BTreeMap::new());
+        let Some(path) = self.all.get(id).and_then(|app| picture(&app.icon)) else {
+            return String::new();
+        };
+        let changed = path.metadata().and_then(|m| m.modified()).ok();
+        let mut icons = ICONS.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((drawn, icon)) = icons.get(&path)
+            && *drawn == changed
+        {
+            return icon.clone();
+        }
+        let icon = still::icon(&path).map_or(String::new(), |png| STANDARD.encode(png));
+        icons.insert(path, (changed, icon.clone()));
+        icon
+    }
+
     /// What to call it.
     pub fn name(&self, id: &str, window: &Window) -> String {
         match self.all.get(id) {
@@ -323,7 +315,7 @@ fn list(folder: &Path, inside: &str, files: &mut BTreeMap<String, PathBuf>) {
 }
 
 /// The best picture that hicolor has for this name. Every app has to put one there.
-pub fn picture(icon: &str) -> Option<PathBuf> {
+fn picture(icon: &str) -> Option<PathBuf> {
     find_picture(icon, &folders())
 }
 
@@ -370,23 +362,6 @@ mod tests {
             class: class.into(),
             ..Window::default()
         }
-    }
-
-    #[test]
-    fn names_that_the_viewer_takes() {
-        assert_eq!(code("org.gnome.Nautilus"), "org.gnome.Nautilus");
-        assert_eq!(code("Google Maps"), "Google_20Maps");
-        assert_eq!(code("書"), "_E6_9B_B8");
-        assert_eq!(code("-x.y-"), "_2Dx.y-");
-        assert!(shareable("Mail", "org.example.Mail"));
-        for (name, id) in [
-            ("1Password", "1password"),
-            ("Vault", "com.bitwarden.desktop"),
-            ("Notes", "omaportal-mirror-0123456789abcdef-com.apple.Notes"),
-        ] {
-            assert!(!shareable(name, id), "{id}");
-        }
-        assert_eq!(clean(" a\tb\u{1b}c\n"), "a b c");
     }
 
     #[test]

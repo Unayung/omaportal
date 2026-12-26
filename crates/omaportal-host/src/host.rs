@@ -1,23 +1,37 @@
 //! What runs on the computer that shares its windows. Everything that depends on
 //! the system is in a module of its own, which has the same parts everywhere.
+#[cfg(not(target_os = "macos"))]
+mod catalog;
+#[cfg(not(target_os = "macos"))]
+mod clipboard;
 mod incoming;
+#[cfg(not(target_os = "macos"))]
+mod keys;
 mod links;
+#[cfg(not(target_os = "macos"))]
+mod names;
+mod near;
 mod output;
+#[cfg(not(target_os = "macos"))]
+mod pictures;
 mod service;
 #[cfg_attr(target_os = "linux", path = "host/linux/mod.rs")]
 #[cfg_attr(target_os = "macos", path = "host/mac.rs")]
+#[cfg_attr(windows, path = "host/windows/mod.rs")]
 mod system;
 use incoming::{Action, Incoming};
 use links::Links;
 use output::{OUTPUT, Output};
 
-use crate::protocol::{Command, Phase, Size, line};
+use crate::{
+    local::Stream,
+    protocol::{Command, Phase, Size, line},
+};
 use anyhow::{Result, bail, ensure};
 use std::{
     env,
     io::{self, BufReader, Read, Write},
     net::Shutdown,
-    os::unix::net::{UnixListener, UnixStream},
     sync::{
         Mutex, OnceLock, TryLockError,
         atomic::{AtomicBool, Ordering},
@@ -54,37 +68,11 @@ fn bridge(args: &[String]) -> Result<()> {
         matches!(stream_args,[version, access, _, ..] if version == "wire2" && matches!(access.as_str(),"control"|"view")),
         "Update the viewer to use PORTAL2"
     );
-    use std::os::unix::fs::PermissionsExt;
-    let directory = tempfile::Builder::new()
-        .permissions(std::fs::Permissions::from_mode(0o700))
-        .tempdir_in("/tmp")?;
-    service::private_dir(directory.path())?;
-    let path = directory.path().join("omaportal");
-    let server = UnixListener::bind(&path)?;
-    server.set_nonblocking(true)?;
-    let mut command = vec![path.as_os_str()];
+    let door = near::Door::open()?;
+    let mut command = vec![door.sign()];
     command.extend(stream_args.iter().map(std::ffi::OsStr::new));
     system::launch(&command)?;
-    let start = Instant::now();
-    let mut socket = loop {
-        match server.accept() {
-            Ok((s, _)) => {
-                service::check_peer(&s)?;
-                break s;
-            }
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                ensure!(
-                    start.elapsed() < Duration::from_secs(12),
-                    "Omaportal startup timed out"
-                );
-                thread::sleep(Duration::from_millis(10));
-            }
-            Err(e) => return Err(e.into()),
-        }
-    };
-    drop(server);
-    drop(directory);
-    socket.set_nonblocking(false)?;
+    let mut socket = door.wait(Duration::from_secs(12))?;
     if let Some(port) = port {
         match crate::quic::serve(socket, port)? {
             crate::quic::ServeOutcome::Done => return Ok(()),
@@ -96,11 +84,12 @@ fn bridge(args: &[String]) -> Result<()> {
         let _ = pass_on(&mut io::stdin().lock(), &mut input);
         let _ = input.shutdown(Shutdown::Write);
     });
-    // Bypass stdout line buffering for binary frames.
-    use std::os::fd::{AsFd, OwnedFd};
-    let fd: OwnedFd = io::stdout().as_fd().try_clone_to_owned()?;
-    if let Err(e) = pass_on(&mut socket, &mut std::fs::File::from(fd))
-        && e.kind() != io::ErrorKind::BrokenPipe
+    // Either end may hang up first.
+    if let Err(e) = pass_on(&mut socket, &mut near::output()?)
+        && !matches!(
+            e.kind(),
+            io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset
+        )
     {
         return Err(e.into());
     }
@@ -123,8 +112,10 @@ fn pass_on(from: &mut impl Read, to: &mut impl Write) -> io::Result<()> {
 
 // Streaming workers only. Reconnecting must not wait on a blocked video
 // writer. Read shutdown wakes omaportalRead for its normal held-input reset.
-static WIRE: OnceLock<UnixStream> = OnceLock::new();
+static WIRE: OnceLock<Stream> = OnceLock::new();
 
+// Nothing on Windows takes that.
+#[cfg_attr(windows, allow(dead_code))]
 fn reconnect() {
     if let Some(socket) = WIRE.get() {
         let _ = socket.shutdown(Shutdown::Read);
@@ -446,7 +437,9 @@ fn parse_desktop_options(mode: &str, extras: &[&str]) -> Result<(bool, bool)> {
     }
 }
 
-/// A whole desktop, as the viewer asked for it.
+/// A whole desktop, as the viewer asked for it. Windows has neither sound nor a screen of
+/// another size.
+#[cfg_attr(windows, allow(dead_code))]
 struct Desktop {
     /// The main screen as it is, instead of one in the viewer's size.
     main: bool,
@@ -505,13 +498,13 @@ pub fn run() -> Result<()> {
         [command] if command == "--queries" => service::run(),
         [command, rest @ ..] if command == "--bridge" => bridge(rest),
         [path, version, access, rest @ ..] if version == "wire2" => {
-            let socket = UnixStream::connect(path)?;
-            service::check_peer(&socket)?;
-            WIRE.set(socket).unwrap();
+            WIRE.set(near::knock(path)?).unwrap();
             ensure!(matches!(access.as_str(), "control" | "view"));
             let view = access == "view";
             Output::start(view)?;
-            session(rest).inspect_err(|e| send(format!("ERROR {e}\n").as_bytes()))
+            let done = session(rest).inspect_err(|e| send(format!("ERROR {e}\n").as_bytes()));
+            near::hang_up(WIRE.get().unwrap());
+            done
         }
         _ => system::run(&args),
     }
@@ -522,10 +515,10 @@ mod tests {
     use super::*;
 
     /// The viewer's end of the connection that all tests share.
-    fn peer() -> &'static UnixStream {
-        static PEER: OnceLock<UnixStream> = OnceLock::new();
+    fn peer() -> &'static Stream {
+        static PEER: OnceLock<Stream> = OnceLock::new();
         PEER.get_or_init(|| {
-            let (stream, peer) = UnixStream::pair().unwrap();
+            let (stream, peer) = crate::local::pair().unwrap();
             for end in [&stream, &peer] {
                 end.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
             }
@@ -739,7 +732,7 @@ mod tests {
 
     #[test]
     fn nothing_waits_between_a_socket_and_a_pipe() -> Result<()> {
-        let (mut picture, mut socket) = UnixStream::pair()?;
+        let (mut picture, mut socket) = crate::local::pair()?;
         let (mut reader, mut pipe) = io::pipe()?;
         let (tell, told) = std::sync::mpsc::channel();
         thread::spawn(move || {

@@ -2026,7 +2026,10 @@ mod tests {
         assert!(wait_event(20).is_some());
         stray_click();
         assert!(!discard_pending());
-        assert!(wait_event(20).is_none());
+        // Another test in this program can still wake this one up.
+        while let Some(e) = wait_event(20) {
+            assert_eq!(unsafe { e.r#type }, SDL_EVENT_USER.0);
+        }
         let Size(w, h) = d.window_size();
         assert_eq!(w, 1200);
         let mid = h as f32 / 2.;

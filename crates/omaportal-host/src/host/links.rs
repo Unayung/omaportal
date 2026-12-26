@@ -1,12 +1,14 @@
 // The Links helper offers every link that an app on this computer opens. A session
 // takes those of the app it mirrors, if someone uses that app from another one.
-use super::{output::Output, service, system};
-use crate::protocol::{Command, LONGEST_LINK, web_link, wire::LINK};
+use super::{near, output::Output, service, system};
+use crate::{
+    local::{Listener, Stream},
+    protocol::{Command, LONGEST_LINK, web_link, wire::LINK},
+};
 use anyhow::{Context, Result, ensure};
 use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
-    os::unix::net::{UnixListener, UnixStream},
     path::PathBuf,
     process,
     sync::{Arc, Mutex},
@@ -41,7 +43,7 @@ impl Links {
         ours: impl Fn(i32) -> bool + Send + 'static,
         send: impl Fn(&str) + Send + 'static,
     ) -> Result<Self> {
-        let listener = UnixListener::bind(&path)?;
+        let listener = Listener::bind(&path)?;
         let state = Arc::new(Mutex::new(State::default()));
         let shared = state.clone();
         thread::spawn(move || {
@@ -81,8 +83,8 @@ impl Drop for Links {
     }
 }
 
-fn read(offer: &UnixStream, ours: impl Fn(i32) -> bool) -> Result<String> {
-    service::check_peer(offer)?;
+fn read(offer: &Stream, ours: impl Fn(i32) -> bool) -> Result<String> {
+    near::check_peer(offer)?;
     offer.set_read_timeout(Some(Duration::from_millis(500)))?;
     offer.set_write_timeout(Some(Duration::from_millis(500)))?;
     let mut text = String::new();
@@ -114,7 +116,7 @@ mod tests {
         )
         .unwrap();
         let offer = |text: &str| {
-            let mut socket = UnixStream::connect(&path).unwrap();
+            let mut socket = crate::local::connect(&path).unwrap();
             socket
                 .set_read_timeout(Some(Duration::from_secs(5)))
                 .unwrap();

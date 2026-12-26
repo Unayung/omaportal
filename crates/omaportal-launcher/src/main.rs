@@ -19,7 +19,7 @@ use omaportal_session::{
 
 use gpui::{prelude::*, *};
 use palette::{Palette, State};
-use settings::Machines;
+use settings::{Machines, System};
 use std::{
     env, panic,
     process::Command,
@@ -43,7 +43,7 @@ struct LaunchArgs {
 }
 
 const ADD_HELP: &str =
-    "Save a trusted SSH destination with omaportal launcher --add-machine HOST.";
+    "Save a trusted SSH destination with omaportal launcher --add-machine HOST [windows].";
 
 impl LaunchArgs {
     fn parse(saved: &Machines, args: impl Iterator<Item = String>) -> anyhow::Result<Self> {
@@ -177,10 +177,16 @@ OMAPORTAL_LAUNCHER=auto|gpui|sdl selects this window or the simple SDL window pi
             return Pins::here().pin_desktop(m);
         }
         Some("--add-machine") => {
-            let Some(host) = args.nth(1).filter(|_| args.next().is_none()) else {
+            let system = |word: Option<String>| match word.as_deref() {
+                None => Some(System::Unix),
+                Some("windows") => Some(System::Windows),
+                Some(_) => None,
+            };
+            let (host, system) = (args.nth(1), system(args.next()));
+            let (Some(host), Some(system), None) = (host, system, args.next()) else {
                 anyhow::bail!("{ADD_HELP}");
             };
-            return computers::add_machine(host);
+            return computers::add_machine(host, system);
         }
         _ => {}
     }

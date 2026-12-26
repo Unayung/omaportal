@@ -148,10 +148,27 @@ impl Default for Settings {
     }
 }
 
+/// What a computer runs, as far as somebody has to know that before they ask it.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum System {
+    /// macOS or Linux.
+    #[default]
+    Unix,
+    Windows,
+}
+impl System {
+    fn is_unix(&self) -> bool {
+        *self == Self::Unix
+    }
+}
+
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Machine {
     pub id: String,
     pub host: String,
+    #[serde(default, skip_serializing_if = "System::is_unix")]
+    pub system: System,
     #[serde(default)]
     pub settings: Settings,
 }

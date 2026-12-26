@@ -186,13 +186,13 @@ fn reconnect_targets<'a>(saved: &'a Machines, id: &str) -> Result<&'a [Machine]>
 }
 
 impl Manager {
-    fn link(&mut self, id: &str, host: &str, dir: &Path) -> Result<&Link> {
+    fn link(&mut self, machine: &Machine, dir: &Path) -> Result<&Link> {
         let count = self.links.len();
-        match self.links.entry(id.to_owned()) {
+        match self.links.entry(machine.id.clone()) {
             Entry::Occupied(e) => Ok(e.into_mut()),
             Entry::Vacant(e) => {
                 ensure!(count < 16, "Too many active computers");
-                Ok(e.insert(Link::new(host.to_owned(), dir.into())?))
+                Ok(e.insert(Link::new(machine.clone(), dir.into())?))
             }
         }
     }
@@ -208,7 +208,7 @@ impl Manager {
                 let (Some(old), Some(new)) = (self.saved.by_id(id), next.by_id(id)) else {
                     return false;
                 };
-                if old.host != new.host {
+                if (&old.host, old.system) != (&new.host, new.system) {
                     return false;
                 }
                 if old.settings != new.settings {
@@ -224,8 +224,8 @@ impl Manager {
     /// Nobody has opened anything yet, but the default computer may have news.
     fn begin(&mut self, dir: &Path) -> Result<()> {
         self.refresh()?;
-        if let Some(Machine { id, host, .. }) = self.saved.by_id(&self.saved.default).cloned() {
-            self.link(&id, &host, dir)?;
+        if let Some(machine) = self.saved.by_id(&self.saved.default).cloned() {
+            self.link(&machine, dir)?;
         }
         Ok(())
     }
@@ -273,17 +273,14 @@ impl Manager {
             return Ok(());
         }
         if op == "reconnect" {
-            let targets: Vec<(String, String)> = reconnect_targets(&self.saved, &id)?
-                .iter()
-                .map(|m| (m.id.clone(), m.host.clone()))
-                .collect();
-            for (mid, mhost) in targets {
-                self.link(&mid, &mhost, dir)?.send(Op::Reconnect, None);
+            for machine in reconnect_targets(&self.saved, &id)?.to_vec() {
+                self.link(&machine, dir)?.send(Op::Reconnect, None);
             }
             reply(socket, b'+', &[]);
             return Ok(());
         }
-        let _ = self.saved.matching(&id, &host).context("Unknown computer")?;
+        let machine = self.saved.matching(&id, &host);
+        let machine = machine.context("Unknown computer")?.clone();
         match Op::from_request(&op) {
             Some(Op::Lost) => {
                 if let Some(link) = self.links.get(&id) {
@@ -292,10 +289,10 @@ impl Manager {
                 reply(socket, b'+', &[]);
             }
             Some(parsed @ (Op::Path | Op::Stream)) => {
-                self.link(&id, &host, dir)?.send(parsed, Some(socket));
+                self.link(&machine, dir)?.send(parsed, Some(socket));
             }
             Some(parsed) if parsed.is_metadata() => {
-                self.link(&id, &host, dir)?.send(parsed, Some(socket));
+                self.link(&machine, dir)?.send(parsed, Some(socket));
             }
             _ => reply(socket, b'-', &[]),
         }

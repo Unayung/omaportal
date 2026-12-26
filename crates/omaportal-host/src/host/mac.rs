@@ -1,6 +1,6 @@
 //! What is different on macOS. Objective-C does the work, and Bridge.h says what
 //! both sides promise each other.
-use super::{Desktop, output::Feedback, service};
+use super::{Desktop, near, output::Feedback, service};
 use crate::protocol::{COMMAND, MAC, Scale, Size};
 use anyhow::{Context, Result, bail, ensure};
 use std::{
@@ -94,7 +94,7 @@ pub fn launch(args: &[impl AsRef<OsStr>]) -> Result<()> {
 
 /// Sessions of SSH and of the desktop don't always share TMPDIR.
 pub fn folder() -> PathBuf {
-    format!("/tmp/omaportal-{}", service::user()).into()
+    format!("/tmp/omaportal-{}", near::user()).into()
 }
 
 /// What only this system is asked to do. None for everything else.

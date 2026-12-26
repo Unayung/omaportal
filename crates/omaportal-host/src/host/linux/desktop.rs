@@ -1,6 +1,6 @@
 //! Finds the desktop that someone is logged in to. Whoever comes over SSH knows
 //! nothing about it.
-use super::super::service;
+use super::super::near;
 use anyhow::{Context, Result, ensure};
 use std::{
     env,
@@ -14,7 +14,7 @@ use std::{
 /// Where programs of this user meet.
 pub fn runtime() -> PathBuf {
     env::var_os("XDG_RUNTIME_DIR").map_or_else(
-        || format!("/run/user/{}", service::user()).into(),
+        || format!("/run/user/{}", near::user()).into(),
         PathBuf::from,
     )
 }

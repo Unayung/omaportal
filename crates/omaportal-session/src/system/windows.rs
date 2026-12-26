@@ -82,9 +82,10 @@ pub fn command() -> PathBuf {
 pub fn resources() -> PathBuf {
     programs()
 }
-/// Nobody can open windows of this system yet.
+/// Opens a console that says how others get to the windows of this one.
 pub fn sharing() -> Option<Command> {
-    None
+    let there = programs().join("omaportal-host.exe").is_file();
+    there.then(|| terminal_with(&["share".into()]))
 }
 
 pub fn config_home() -> PathBuf {
@@ -161,14 +162,11 @@ pub fn writable(folder: &Path) -> bool {
 pub fn file_name(name: &str) -> Cow<'_, str> {
     let unfit = |c: char| c.is_control() || r#"<>:"/\|?*"#.contains(c);
     let stem = name.split('.').next().unwrap_or_default().trim_end();
-    let device = |names: &[&str]| names.iter().any(|name| name.eq_ignore_ascii_case(stem));
-    let numbered = stem.len() == 4
-        && stem.is_char_boundary(3)
-        && stem[3..].bytes().all(|digit| digit.is_ascii_digit())
-        && ["COM", "LPT"]
-            .iter()
-            .any(|port| port.eq_ignore_ascii_case(&stem[..3]));
-    let taken = device(&["CON", "PRN", "AUX", "NUL"]) || numbered;
+    let within = |names: &[&str], name: &str| names.iter().any(|n| n.eq_ignore_ascii_case(name));
+    // Ports have a number.
+    let port = stem.strip_suffix(|c: char| c.is_ascii_digit() || "¹²³".contains(c));
+    let taken = within(&["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"], stem)
+        || port.is_some_and(|port| within(&["COM", "LPT"], port));
     if !taken && !name.contains(unfit) && !name.ends_with(['.', ' ']) {
         return name.into();
     }
@@ -284,15 +282,17 @@ pub fn terminal() -> bool {
 /// What a program does in a window that would close when it ends.
 pub const WAITS: &str = "--in-a-terminal";
 pub fn in_terminal(command: &[String]) -> bool {
-    let Some((_, args)) = command.split_first() else {
-        return false;
-    };
+    command
+        .split_first()
+        .is_some_and(|(_, args)| terminal_with(args).spawn().is_ok())
+}
+fn terminal_with(args: &[String]) -> Command {
     let mut terminal = Command::new(programs().join("omaportal.exe"));
     terminal
         .arg(WAITS)
         .args(args)
         .creation_flags(CREATE_NEW_CONSOLE.0);
-    terminal.spawn().is_ok()
+    terminal
 }
 
 /// Tests don't bother whoever runs them.
@@ -439,6 +439,8 @@ mod tests {
             ("the end...", "the end"),
             ("nul", "_nul"),
             ("COM1.txt", "_COM1.txt"),
+            ("lpt².txt", "_lpt².txt"),
+            ("conin$", "_conin$"),
             ("company.txt", "company.txt"),
             ("co界", "co界"),
             ("...", "_"),
