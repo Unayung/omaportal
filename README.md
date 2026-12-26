@@ -4,6 +4,13 @@ Open the apps of your other computers on this one. Each window runs over there
 and appears alongside your own, with its icon, audio and input. You can also
 pick a specific window or stream the whole desktop.
 
+> **Thank you, [Frostlight](https://github.com/bgub/frostlight)!** Omaportal is a
+> fork of it. [@bgub](https://github.com/bgub) built the first version of all this:
+> a single Mac window that runs over there and sits among your Linux windows as if
+> it belonged. About a third of the code here is still from Frostlight, and its
+> history is where this repository starts. If you like Omaportal, go and give
+> Frostlight a star.
+
 | | Opens windows of others | Lets others open its windows |
 | --- | --- | --- |
 | Omarchy | Yes | [Yes](docs/linux-computers.md) |
@@ -12,9 +19,7 @@ pick a specific window or stream the whole desktop.
 | Windows | Not yet | Not yet |
 
 On Linux, Omaportal wears the theme of [Omarchy](https://omarchy.org), and works on other
-Wayland desktops, too. It isn't an official part of Omarchy. It began as
-[Frostlight](https://github.com/bgub/frostlight) by bgub, which most of it still
-comes from. [Coming from Frostlight?](docs/install.md#coming-from-frostlight)
+Wayland desktops, too. It isn't an official part of Omarchy.
 
 **Source alpha.** Start with a computer you control, awake and signed in, and
 another one that can reach it over SSH. Both share its real session. Someone who
@@ -22,9 +27,13 @@ sits there can see your work, change focus or move the pointer. Copy and paste c
 replace either clipboard.
 
 [Install and uninstall](docs/install.md) · [Shortcuts](docs/shortcuts.md) ·
-[Compatibility](docs/compatibility.md) · [Security](SECURITY.md)
+[Compatibility](docs/compatibility.md) · [Security](SECURITY.md) ·
+[Coming from Frostlight?](docs/install.md#coming-from-frostlight)
 
 ## Install
+
+> **There is no release yet**, so the first command finds nothing to download. Until
+> then, [build it from source](docs/install.md#from-source).
 
 Two commands on the computer that you sit at do it. The second one also installs
 Omaportal on the other one and says what is left for you to do there. Nothing has to be
