@@ -433,6 +433,9 @@ fn explain(error: anyhow::Error, (code, said): (Option<i32>, String), host: &str
     if let Some(Reported { code, detail }) = error.downcast_ref() {
         return Trouble::told(host, code, detail);
     }
+    if let Some(known) = error.downcast_ref::<Trouble>() {
+        return known.clone();
+    }
     if let Some(cause) = error.downcast_ref::<io::Error>() {
         use io::ErrorKind::*;
         let kind = match cause.kind() {
@@ -821,10 +824,9 @@ fn render(
             m.sample(frames.count, stream.bytes(), || stream.telemetry(tx));
         }
         match frames.start {
+            // It has answered, so that isn't what is wrong.
             None if connected.elapsed().as_secs() > 12 => {
-                return Err(
-                    io::Error::new(io::ErrorKind::TimedOut, "Timed out waiting for first frame").into(),
-                );
+                return Err(Trouble::new(Kind::Blank, &o.machine.host, "").into());
             }
             Some(t) if o.bench && t.elapsed().as_secs() >= 10 => {
                 ensure!(
@@ -871,6 +873,9 @@ mod tests {
         assert_eq!(kind("FAIL2 locked now\n", Some(255), ssh), Kind::Locked);
         let late = io::Error::from(io::ErrorKind::TimedOut).into();
         assert_eq!(explain(late, (None, String::new()), "m5").kind, Kind::Silent);
+        // What is known already stays, whatever ssh says as it hangs up.
+        let blank = Trouble::new(Kind::Blank, "m5", "");
+        assert_eq!(explain(blank.clone().into(), (Some(255), ssh.into()), "m5"), blank);
         let local = anyhow::anyhow!("Could not start ssh: not found");
         let local = explain(local, (None, String::new()), "m5");
         assert_eq!(local.hint(), "Could not start ssh: not found");

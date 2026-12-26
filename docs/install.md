@@ -256,6 +256,7 @@ the tray use the same words.
 | This computer is offline | A network connection |
 | Can’t find studio | Check the name. A `.local` name needs multicast DNS and the same network |
 | studio doesn’t answer | Wake it, check the network or VPN. A firewall that lets nobody in looks the same |
+| No picture from studio | It answers, but its system has shown nothing for twelve seconds. Wake its screen. The mirror keeps trying |
 | studio refuses connections | [Turn on SSH](#connect-another-computer) there |
 | studio doesn’t accept this computer’s key | **Set up…** runs `omaportal setup studio` |
 | studio hasn’t been confirmed yet | **Set up…** has you compare the fingerprint |

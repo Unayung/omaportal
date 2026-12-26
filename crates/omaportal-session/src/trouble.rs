@@ -29,6 +29,8 @@ pub enum Kind {
     Capture,
     Locked,
     Asleep,
+    /// It answers, but no picture comes.
+    Blank,
     /// There is no desktop to show, since nobody is logged in.
     Empty,
     /// The window or its app is gone.
@@ -141,6 +143,7 @@ impl Trouble {
             Capture => format!("Omaportal can’t see the screen of {mac}"),
             Locked => format!("{mac} is locked"),
             Asleep => format!("The display of {mac} is asleep"),
+            Blank => format!("No picture from {mac}"),
             Empty => format!("Nobody is logged in to {mac}"),
             Closed => "This window is gone".into(),
             Ended => format!("{mac} ended the connection"),
@@ -182,6 +185,7 @@ impl Trouble {
             Capture => format!("Allow Screen Recording for Omaportal on {}.", self.name()),
             Locked => format!("Unlock {} to continue.", self.name()),
             Asleep => format!("Wake {} to continue.", self.name()),
+            Blank => "It answers, but shows nothing yet. Waking its screen may help.".into(),
             Empty => "Log in there to continue.".into(),
             Closed => format!("It was closed on {}.", self.name()),
             Ended => "Somebody chose Disconnect there.".into(),
@@ -210,7 +214,7 @@ impl Trouble {
         match self.kind {
             Closed | Ended | Unlock | Other | Failed => None,
             Dropped if tries == 0 => Some(Duration::ZERO),
-            Offline | Unknown | Silent | Refused | Dropped | Locked | Asleep | Empty => {
+            Offline | Unknown | Silent | Refused | Dropped | Locked | Asleep | Blank | Empty => {
                 Some(Duration::from_millis(400 << tries.min(4)))
             }
             // Somebody has to change something first.
@@ -401,5 +405,10 @@ mod tests {
         assert_eq!(trouble(Dropped).delay(0), Some(Duration::ZERO));
         assert_eq!(trouble(Dropped).delay(1), Some(Duration::from_millis(800)));
         assert_eq!(trouble(Silent).delay(99), Some(Duration::from_millis(6400)));
+        assert_eq!(trouble(Blank).delay(0), Some(Duration::from_millis(400)));
+        assert_eq!(
+            trouble(Blank).to_string(),
+            "No picture from m5. It answers, but shows nothing yet. Waking its screen may help."
+        );
     }
 }

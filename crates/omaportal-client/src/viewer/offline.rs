@@ -108,7 +108,12 @@ impl Offline {
         self.command = terminal.map(|(_, command)| command).unwrap_or_default();
         self.patient = !matches!(
             trouble.kind,
-            Kind::Offline | Kind::Unknown | Kind::Silent | Kind::Refused | Kind::Dropped
+            Kind::Offline
+                | Kind::Unknown
+                | Kind::Silent
+                | Kind::Refused
+                | Kind::Dropped
+                | Kind::Blank
         );
         self.settled = trouble.kind == Kind::Ended;
         if trouble.kind == Kind::Dropped {
@@ -307,6 +312,8 @@ pub(super) mod tests {
             offline.note(Some(Duration::from_millis(3100))),
             "Trying again in 4 s"
         );
+        assert_eq!(offline.note(wait), "Trying again…");
+        offline.explain(&Trouble::new(Kind::Blank, "m5", ""), &o);
         assert_eq!(offline.note(wait), "Trying again…");
 
         // A short interruption stays quiet.
