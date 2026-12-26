@@ -355,6 +355,11 @@ static bool onMain(bool last, dispatch_block_t work) {
     return true;
 }
 
+static bool keysElsewhere(void) {
+    id key = nil;
+    return owner.active && askKeyWindow(&key) && key && !included((__bridge AXUIElementRef)key);
+}
+
 void focusWindow(void) {
     if (!mirror.window)
         return;
@@ -375,8 +380,11 @@ void focusWindow(void) {
         return;
     // AppKit completes activation asynchronously. Wait on the input queue
     // so a drop followed immediately by paste reaches the intended window.
-    for (int i = 0; i < 12 && !focused(); i++)
+    // Some apps need most of a second, but none if another window keeps the keys.
+    for (int i = 0, lost = 0; i < 100 && lost < 12 && !focused(); i++) {
         [NSThread sleepForTimeInterval:0.01];
+        lost = keysElsewhere() ? lost + 1 : 0;
+    }
     if (focused())
         publishBlocked(0, 0, false);
     else

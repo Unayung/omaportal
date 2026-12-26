@@ -18,8 +18,9 @@ static int moves, posted, pressed, blocked;
 static bool closed, staysInside, mute, waits, tires, covered;
 
 // This clock only runs while someone waits. The app is busy until it is back,
-// and it can have a dialog in front of the window.
-static double clockNow = 100, back;
+// and it can have a dialog in front of the window. It can be slow to come
+// forward, and then the dialog still has the keys for a moment.
+static double clockNow = 100, back, slow, arrival;
 static float usual, limit[2000];
 
 enum { MIRRORED = 7, DIALOG };
@@ -86,7 +87,7 @@ static NSMutableDictionary *notes;
 
 @interface App : NSObject
 @property(getter=isTerminated) BOOL terminated;
-@property(getter=isActive) BOOL active;
+@property(nonatomic, getter=isActive) BOOL active;
 @property(readonly) pid_t processIdentifier;
 @end
 @implementation App
@@ -95,7 +96,12 @@ static NSMutableDictionary *notes;
     return getpid();
 }
 
+- (BOOL)isActive {
+    return _active && clockNow >= arrival;
+}
+
 - (BOOL)activateWithOptions:(NSUInteger)options {
+    arrival = clockNow + slow;
     return self.active = !options;
 }
 
@@ -167,7 +173,7 @@ static AXError copyValue(AXUIElementRef element, CFStringRef key, CFTypeRef *val
     else if (CFEqual(key, kAXSizeAttribute))
         *value = AXValueCreate(kAXValueCGSizeType, &frame.size);
     else if (CFEqual(key, kAXFocusedWindowAttribute) && focus)
-        *value = elementOf(focus);
+        *value = elementOf(clockNow < arrival + slow / 4 ? DIALOG : focus);
     else if (CFEqual(key, kAXWindowsAttribute))
         *value = CFBridgingRetain(@[ CFBridgingRelease(elementOf(MIRRORED)) ]);
     else if (CFEqual(key, kAXSubroleAttribute) && whose(element) == 1000 + DIALOG)
@@ -371,6 +377,24 @@ static void testBusyApp(App *app) {
     clockNow += 0.4;
     back = 0;
     assert(deliverInput(event, 'B', true) && app.active);
+    // One that only takes its time gets the click.
+    app.active = false;
+    slow = 0.3;
+    posted = 0;
+    assert(deliverInput(event, 'B', true) && app.active && posted == 1 && !blocked);
+    // There is nothing to wait for if another of its windows has the keys, and
+    // no end to it if macOS doesn't let the app come forward.
+    app.active = false;
+    slow = 0;
+    focus = DIALOG;
+    assert(delay('B', 0.3, 10) < 0.1 && !posted && app.active && blocked);
+    focus = MIRRORED;
+    app.active = false;
+    slow = INFINITY;
+    double start = clockNow;
+    assert(!deliverInput(event, 'B', true) && !app.active && blocked == 2 && clockNow - start < 1.5);
+    slow = arrival = 0;
+    app.active = true;
 }
 
 static void testDialogs(void) {
