@@ -42,6 +42,8 @@ Live capture checks for adjacent source timestamps under 50 ms apart before coal
 
 HEVC spends few bits on the first picture after a change, and no other one comes from a window that keeps still. So the host sends each last picture again, every 50 ms at most and only once the viewer has shown the previous one, until it is as clear as it gets.
 
+ScreenCaptureKit can also report without end that nothing has changed in a window, and never send the first picture, such as after [the screens took too long to wake](sessions.md#step-by-step-unlock-flow). It still takes a single one when asked. So if there is none after half a second, the host asks for up to five a second, until the stream has sent one of its own.
+
 A tiny picture takes less than 512 bytes and one more for every 1024 pixels. Two in a row mean that there is hardly anything to add, or that the encoder takes a break after spending more than the bitrate allows. To tell these apart, the host adds up what it sent, and counts bytes less the older they are, so that the sum stands for about one second. It stops after two tiny pictures if the sum is below five tiny ones or a sixtieth of the bitrate. A photo always has something to add. So from the tenth repeat on, the host also stops if the sum is below ten tiny pictures, 50 kB or a tenth of the bitrate, a share that rises to 35% by the fiftieth.
 
 Code that fills the screen of a laptop, 3024 pixels wide, is as clear as that after half a second at 20 Mbps. At 2 Mbps it can be read after half a second and is clear after less than three. A letter that is typed on it takes one to three tiny pictures.

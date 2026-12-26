@@ -6,6 +6,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <VideoToolbox/VideoToolbox.h>
+#import <os/log.h>
 extern void startPatternAudio(void);
 static bool patternAudio;
 void omaportalPatternAudio(void) { patternAudio = true; }
@@ -473,7 +474,10 @@ static void publishMapping(SCStream *source, size_t width, size_t height) {
     }
 }
 
-static void submit(SCStream *source, CMSampleBufferRef sample) {
+// Whether the stream has sent any picture of its own.
+static bool pictured;
+
+static void submit(SCStream *source, CMSampleBufferRef sample, bool borrowed) {
     double delay;
     @synchronized(encodeQueue) {
         CMTime pts = CMSampleBufferGetPresentationTimeStamp(sample);
@@ -481,6 +485,10 @@ static void submit(SCStream *source, CMSampleBufferRef sample) {
             (CMTIME_IS_VALID(filterReadySince) && CMTIME_IS_NUMERIC(pts) &&
              CMTimeCompare(pts, filterReadySince) < 0))
             return;
+        // By now it is older than what the stream has sent.
+        if (borrowed && pictured)
+            return;
+        pictured = !borrowed;
         CMSampleBufferRef old = pending;
         pending = (CMSampleBufferRef)CFRetain(sample);
         CVPixelBufferRef image = CMSampleBufferGetImageBuffer(sample);
@@ -562,7 +570,7 @@ static void captureStopped(SCStream *, NSError *);
     NSArray *info = (__bridge NSArray *)CMSampleBufferGetSampleAttachmentsArray(sample, false);
     CVPixelBufferRef image = CMSampleBufferGetImageBuffer(sample);
     if (image && [info.firstObject[SCStreamFrameInfoStatus] integerValue] == SCFrameStatusComplete)
-        submit(stream, sample);
+        submit(stream, sample, false);
 }
 
 @end
@@ -574,7 +582,7 @@ static double lastResize;
 static int requestedWidth, requestedHeight;
 
 static CGRect groupSource;
-static SCContentFilter *pendingFilter;
+static SCContentFilter *pendingFilter, *currentFilter;
 
 static OSType pixelFormat(void) {
     // Windows need their mask until the corners have been filled.
@@ -587,7 +595,7 @@ static void updateSize(void) {
         return;
     if (pendingFilter) {
         updating = true;
-        SCContentFilter *filter = pendingFilter;
+        SCContentFilter *filter = currentFilter = pendingFilter;
         pendingFilter = nil;
         [stream updateContentFilter:filter
                   completionHandler:^(NSError *error) {
@@ -685,7 +693,49 @@ static bool retryDisplayError(NSError *error) {
     return !mainMirrorReady() && retryMainMirror();
 }
 
+// macOS can report without end that nothing has changed in a window, and never
+// send its first picture. Asked for a single one, it takes it all the same. So
+// borrow these until the stream has one of its own.
+enum { PATIENCE_MS = 500, BORROW_MS = 200 };
+
+static void borrowLater(SCStream *current, int64_t ms, int times);
+
+static void borrowPicture(SCStream *current, int times) {
+    @synchronized(encodeQueue) {
+        if (pictured)
+            return;
+    }
+    if (current != stream)
+        return;
+    if (!times)
+        os_log(OS_LOG_DEFAULT, "omaportal borrows pictures, since the stream has none");
+    // It shows the window as it is now, and not where it is once this is done.
+    CMSampleTimingInfo now = {kCMTimeInvalid, CMClockGetTime(CMClockGetHostTimeClock()), kCMTimeInvalid};
+    [SCScreenshotManager
+        captureSampleBufferWithFilter:currentFilter
+                        configuration:config
+                    completionHandler:^(CMSampleBufferRef sample, NSError *error __unused) {
+                        CMSampleBufferRef dated = NULL;
+                        if (sample && CMSampleBufferGetImageBuffer(sample) &&
+                            !CMSampleBufferCreateCopyWithNewTiming(NULL, sample, 1, &now, &dated)) {
+                            submit(current, dated, true);
+                            CFRelease(dated);
+                        }
+                        borrowLater(current, BORROW_MS, times + 1);
+                    }];
+}
+
+static void borrowLater(SCStream *current, int64_t ms, int times) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, ms * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        borrowPicture(current, times);
+    });
+}
+
 static void beginCapture(SCContentFilter *filter) {
+    currentFilter = filter;
+    @synchronized(encodeQueue) {
+        pictured = false;
+    }
     sink = [Capture new];
     stream = [[SCStream alloc] initWithFilter:filter configuration:config delegate:sink];
     NSError *error = nil;
@@ -716,6 +766,7 @@ static void beginCapture(SCContentFilter *filter) {
                 return;
             started = true;
             updateSize();
+            borrowLater(current, PATIENCE_MS, 0);
         });
     }];
 }

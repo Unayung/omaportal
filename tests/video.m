@@ -2,6 +2,7 @@
 // must start with everything that the viewer needs.
 #import "../crates/omaportal-host/mac/Video.m"
 #include <assert.h>
+#include <objc/runtime.h>
 
 static NSMutableArray<NSData *> *packets;
 static dispatch_semaphore_t arrived;
@@ -260,16 +261,20 @@ static int arrivals(double seconds) {
     return count;
 }
 
-static void change(CVPixelBufferRef image) {
-    CMSampleTimingInfo timing = {kCMTimeInvalid, CMClockGetTime(CMClockGetHostTimeClock()),
-                                 kCMTimeInvalid};
+static CMSampleBufferRef sampleOf(CVPixelBufferRef image, CMTime when) {
+    CMSampleTimingInfo timing = {kCMTimeInvalid, when, kCMTimeInvalid};
     CMVideoFormatDescriptionRef format = NULL;
     CMSampleBufferRef sample = NULL;
     assert(!CMVideoFormatDescriptionCreateForImageBuffer(NULL, image, &format));
     assert(!CMSampleBufferCreateReadyWithImageBuffer(NULL, image, format, &timing, &sample));
-    submit(nil, sample);
-    CFRelease(sample);
     CFRelease(format);
+    return sample;
+}
+
+static void change(CVPixelBufferRef image) {
+    CMSampleBufferRef sample = sampleOf(image, CMClockGetTime(CMClockGetHostTimeClock()));
+    submit(stream, sample, false);
+    CFRelease(sample);
 }
 
 // The viewer's request comes after the first picture of a still window.
@@ -343,6 +348,109 @@ static void checkSlowNetwork(void) {
     feedback = initialRate(20);
 }
 
+static void replace(Class class, SEL name, id block) {
+    Method method = class_getInstanceMethod(class, name);
+    assert(method);
+    method_setImplementation(method, imp_implementationWithBlock(block));
+}
+
+static void spin(double seconds) {
+    [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:seconds]];
+}
+
+// Sometimes the stream only ever says that nothing has changed. macOS takes
+// single pictures all the same, and the viewer gets these until it has more.
+static void checkBorrowing(void) {
+    enum { W = 1000, H = 600 };
+
+    typedef void (^Done)(CMSampleBufferRef, NSError *);
+    __block int asked = 0;
+    __block Done late = nil;
+    __block bool refused = true, slow = false;
+    CVPixelBufferRef image = page(W, H, 9, 0);
+    __block SCContentFilter *filter = (id)[NSObject new];
+    // None of this may reach the real one.
+    Class type = SCStream.class;
+    replace(type, @selector(initWithFilter:configuration:delegate:), ^id(id one) {
+        return one;
+    });
+    replace(type, @selector(addStreamOutput:type:sampleHandlerQueue:error:), ^{
+        return YES;
+    });
+    replace(type, @selector(startCaptureWithCompletionHandler:), ^(id one, void (^done)(NSError *)) {
+        (void)one;
+        done(nil);
+    });
+    replace(type, @selector(updateConfiguration:completionHandler:),
+            ^(id one, id what, void (^done)(NSError *)) {
+                (void)one, (void)what;
+                done(nil);
+            });
+    replace(type, @selector(updateContentFilter:completionHandler:),
+            ^(id one, id what, void (^done)(NSError *)) {
+                (void)one, (void)what;
+                done(nil);
+            });
+    replace(object_getClass(SCScreenshotManager.class),
+            @selector(captureSampleBufferWithFilter:configuration:completionHandler:),
+            ^(id one, SCContentFilter *of, SCStreamConfiguration *how, Done done) {
+                (void)one;
+                assert(of == filter && how == config);
+                asked++;
+                if (slow) {
+                    late = done;
+                    return;
+                }
+                // Its own time says nothing about where the window was.
+                CMSampleBufferRef sample = refused ? NULL : sampleOf(image, kCMTimeZero);
+                done(sample, nil);
+                if (sample)
+                    CFRelease(sample);
+            });
+    wantedPicture = PICTURE_HEVC;
+    config = [SCStreamConfiguration new];
+    config.width = requestedWidth = W;
+    config.height = requestedHeight = H;
+    pictured = true;
+    beginCapture(filter);
+    // Most of the time there is no need.
+    spin(PATIENCE_MS * 0.6e-3);
+    assert(!asked && !next(0));
+    // It asks again if there is none, and also after there was one.
+    spin(0.8);
+    assert(asked > 1 && !next(0));
+    refused = false;
+    spin(0.5);
+    assert(arrivals(0.1) && likeness(image) > 30);
+    // A dialog has opened, and belongs in the picture.
+    int before = asked;
+    filter = (id)[NSObject new];
+    updateGroup(filter, CGRectMake(0, 0, W, H));
+    spin(0.5);
+    assert(asked > before && arrivals(0.1));
+    // One that arrives after the first of the stream shows how it was before.
+    slow = true;
+    spin(0.5);
+    assert(late);
+    change(image);
+    assert(arrivals(0.25));
+    CMSampleBufferRef sample = sampleOf(image, kCMTimeZero);
+    late(sample, nil);
+    CFRelease(sample);
+    assert(!arrivals(0.25));
+    before = asked;
+    spin(0.5);
+    assert(asked == before);
+    // Neither does it go on for a stream that has ended.
+    @synchronized(encodeQueue) {
+        pictured = false;
+    }
+    borrowPicture((id)[NSObject new], 0);
+    assert(asked == before);
+    stream = nil;
+    CVPixelBufferRelease(image);
+}
+
 // Two seconds of a video for a fast network, and two for a slow one.
 static void checkRate(void) {
     double mbps[4] = {0};
@@ -394,6 +502,7 @@ int main(void) {
         encodeQueue = dispatch_queue_create("encoder", DISPATCH_QUEUE_SERIAL);
         checkOpening();
         checkStill();
+        checkBorrowing();
         checkRate();
         checkSlowNetwork();
         // To save bits it may skip pictures, but never the first one.
