@@ -1,5 +1,7 @@
 # Linux compatibility
 
+This page is about Linux. [Windows](windows.md#tested-so-far) has one of its own.
+
 Omaportal targets native Wayland. A working setup needs [another
 computer](install.md#connect-another-computer) with the same version, a
 trusted SSH destination, glibc 2.39 or newer and SDL 3.2 or newer with Wayland

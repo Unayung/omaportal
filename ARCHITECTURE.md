@@ -39,7 +39,8 @@ HEVC video, or H.264 for viewers that don't ask for it.
 acknowledgements. On Linux, the [FFmpeg decoder](docs/decoder.md) preserves reference
 order, and [OpenGL](crates/omaportal-client/native/linux/gpu.c) converts pictures where the
 decoder left them. On macOS, [VideoToolbox](crates/omaportal-client/native/mac/codec.m) does
-both. [SDL](crates/omaportal-client/src/viewer/display.rs) presents the newest. The viewer
+both. On Windows, [Media Foundation](crates/omaportal-client/src/viewer/windows/codec.rs)
+decodes H.264 and SDL converts it with Direct3D. [SDL](crates/omaportal-client/src/viewer/display.rs) presents the newest. The viewer
 maps input to the presented geometry and the host rejects stale presses.
 Opus carries 48 kHz stereo audio.
 

@@ -79,15 +79,16 @@ public manifest.
 
 ## Packages
 
-What [`packaging/linux`](../packaging/linux) and
-[`packaging/macos`](../packaging/macos) make already comes with
+What [`packaging/linux`](../packaging/linux), [`packaging/macos`](../packaging/macos)
+and [`packaging/windows`](../packaging/windows) make already comes with
 
 - `source.tar.gz`, the complete source that the programs were built from, as
   the MPL asks.
 - `THIRD_PARTY_LICENSES.txt`, with the license files of every crate that Cargo
   links into the programs for that system.
   [`packaging/licenses`](../packaging/licenses) collects them, and lists crates
-  that name their license without including its text.
+  that name their license without including its text. For Windows, it adds those of
+  mingw-w64 and LLVM, whose startup code and runtime are in every program.
 - the [Opus notice](../THIRD_PARTY_NOTICES.md).
 - on Linux an FFmpeg of its own. [`packaging/ffmpeg`](../packaging/ffmpeg)
   builds it unchanged from the official archive, without GPL parts, so it is
@@ -126,9 +127,11 @@ workflow only makes a draft.
    [Opus 1.6.1](https://ftp.osuosl.org/pub/xiph/releases/opus/opus-1.6.1.tar.gz)
    COPYING byte for byte. Include that notice with binaries and reverify it
    on upgrades or custom builds. See [Opus licensing](https://opus-codec.org/license/).
-4. **Other native components.** On macOS, `omaportal-sdl` compiles
+4. **Other native components.** On macOS and Windows, `omaportal-sdl` compiles
    [SDL3](https://www.libsdl.org/license.php) (zlib) into the viewer, without
-   its hidapi. Its license is in `THIRD_PARTY_LICENSES.txt`. On Linux,
+   its hidapi. Its license is in `THIRD_PARTY_LICENSES.txt`. The compiled shaders in
+   `windows/shaders` are GPUI's (Apache-2.0). Windows decodes video
+   with its own Media Foundation, so its packages have no decoder. On Linux,
    `openh264-sys2` compiles [OpenH264](https://github.com/cisco/openh264)
    (BSD 2-Clause) into the host, and its notice is in the same file. Cisco pays the
    patent fees only [for the binaries that it hands out

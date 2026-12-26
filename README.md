@@ -24,7 +24,7 @@ sound](https://github.com/Unayung/omaportal/raw/media/portal-line-keynote.mp4).
 | Omarchy | Yes | [Yes](docs/linux-computers.md) |
 | Other Linux desktops with Wayland | Yes | With Hyprland |
 | macOS | [Yes](docs/install.md#use-other-computers-from-a-mac) | Yes |
-| Windows | Not yet | Not yet |
+| Windows 11 | [Yes, new](docs/windows.md) | Not yet |
 
 On Linux, Omaportal wears the theme of [Omarchy](https://omarchy.org), and works on other
 Wayland desktops, too. It isn't an official part of Omarchy.
@@ -83,6 +83,12 @@ your own user, without root, run
 curl -fsSL https://github.com/Unayung/omaportal/releases/latest/download/install.sh | sh
 ```
 
+On [Windows 11](docs/windows.md), run this in PowerShell instead:
+
+```powershell
+irm https://github.com/Unayung/omaportal/releases/latest/download/install.ps1 | iex
+```
+
 If something is missing, it names the command that gets it. There is also [a
 package for Arch Linux](docs/install.md#as-a-package-of-arch-linux) and [a way to build
 everything yourself](docs/install.md#from-source), which a Mac with an Intel processor
@@ -120,7 +126,8 @@ omaportal update
 ```
 
 To remove it, run `~/.local/lib/omaportal/install-linux --uninstall` on Linux. On a Mac,
-move **Omaportal** from the Applications folder of your home to the Trash. [What stays
+move **Omaportal** from the Applications folder of your home to the Trash. On Windows,
+it is under **Settings → Apps → Installed apps**. [What stays
 behind](docs/install.md#upgrade-roll-back-or-uninstall).
 
 ## Try your first app
@@ -147,8 +154,8 @@ the actual window. **Ctrl+Shift+Esc** disconnects and leaves the app open.
 In an app mirror, **Super** is the Mac's Command key: **Super+C**, **Super+T**
 or **Super+W** go to the app. Workspaces, launchers and media keys stay with
 Linux. [Shortcuts](docs/shortcuts.md) explains who gets what and how to
-change it. Your Linux input method and keyboard layout
-[work too](docs/typing.md).
+change it. On Windows, [Ctrl takes that place](docs/windows.md#keys). Your Linux input
+method and keyboard layout [work too](docs/typing.md).
 
 | To do this | Use |
 | --- | --- |

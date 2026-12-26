@@ -11,7 +11,7 @@ curl -fsSL https://github.com/Unayung/omaportal/releases/latest/download/install
 
 This downloads the latest release for your system, compares its checksum and installs
 it for you only, without root. If libraries are missing, it names the command that gets
-them, and does nothing else.
+them, and does nothing else. [Windows](windows.md#install) has one of its own.
 
 ### On Linux
 
@@ -171,6 +171,7 @@ use, take a test document without sensitive content and leave it unlocked.
 | --- | --- | --- |
 | A release for Linux | The app in it, for Apple silicon | The same programs if it has the same processor, else those of the same release |
 | A release for the Mac | The same app | The programs of the same release |
+| A release for Windows | The app of the same release, for Apple silicon | The programs of the same release |
 | What you built yourself | The same app from a Mac with the same processor, else it builds the app | The same programs from a computer with the same processor, else it builds them |
 
 A Mac installs an app that is ready, and [signs it](#who-signs-the-app) if nobody has. To
@@ -262,7 +263,7 @@ the tray use the same words.
 
 | It says | What helps |
 | --- | --- |
-| This computer has no SSH client | Install `openssh-client` on Debian and Ubuntu, `openssh-clients` on Fedora or `openssh` on Arch Linux |
+| This computer has no SSH client | Install `openssh-client` on Debian and Ubuntu, `openssh-clients` on Fedora or `openssh` on Arch Linux. On Windows, add the **OpenSSH Client** under Optional features |
 | This computer’s SSH settings don’t work | The message names the file and line, mostly of `~/.ssh/config` |
 | This computer is offline | A network connection |
 | Can’t find studio | Check the name. A `.local` name needs multicast DNS and the same network |
@@ -392,6 +393,7 @@ app](#build-the-mac-app) on the Mac.
   Move only the installed `~/Applications/Omaportal.app` to Trash. Review
   privacy grants and Remote Login manually. Keep any access still needed for
   other work.
+- On Windows, [its settings do that](windows.md#update-or-remove-it).
 
 ## Coming from Frostlight
 
@@ -585,16 +587,22 @@ For developers, `./scripts/dev/deploy SSH_DESTINATION` stages the reviewed
 source export on a trusted Linux machine and installs there, caching builds
 under `$XDG_CACHE_HOME/omaportal/deploy` (default `~/.cache/omaportal/deploy`).
 
+### The Windows packages
+
+`packaging/windows OUTPUT_DIRECTORY` makes both [on Linux](windows.md#build-it-yourself).
+Each has the programs, their installer, the licenses and the source. The programs use
+nothing but what every Windows has.
+
 ### A release
 
 `packaging/finish OUTPUT_DIRECTORY https://github.com/OWNER/omaportal/releases`
-adds the checksums, the one-line installer and the recipe for Arch Linux. They
+adds the checksums, the one-line installers and the recipe for Arch Linux. They
 get packages from the address given there, and so does `omaportal update` if
-`OMAPORTAL_RELEASES` had the same address while `packaging/macos` and
-`packaging/linux` ran.
+`OMAPORTAL_RELEASES` had the same address while `packaging/macos`, `packaging/linux`
+and `packaging/windows` ran.
 
-[A workflow](../.github/workflows/release.yml) does all of this when a tag such
-as `v0.3.0` gets pushed, for x86-64 and ARM. It takes the address of its own
+[A workflow](../.github/workflows/release.yml) does all of this but the packages for
+Windows when a tag such as `v0.3.0` gets pushed, for x86-64 and ARM. It takes the address of its own
 repository, so a fork only updates from itself. The result is a draft that
 nobody else sees. Read [the licensing notes](licensing.md), try the draft out
 and publish it by hand.

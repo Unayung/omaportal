@@ -55,3 +55,14 @@ Run `tests/tray` with PyGObject, Gio and `dbus-run-session`. Run
 in a temporary home. [CI](.github/workflows/ci.yml) runs that larger build
 on Ubuntu only. See [compatibility](docs/compatibility.md) for desktop
 checks that need a real session.
+
+## Windows
+
+Linux [builds the programs](docs/windows.md#build-it-yourself) and their tests:
+
+```sh
+scripts/dev/windows aarch64 test --no-run -p omaportal-proto -p omaportal-session -p omaportal-client
+```
+
+Copy the programs that it names to a Windows computer without anything important on it,
+such as a virtual machine, and run them there on its desktop. Some use the clipboard.

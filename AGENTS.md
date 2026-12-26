@@ -1,17 +1,18 @@
 # Omaportal — Agent Guide
 
-Omaportal opens the apps, windows or the whole desktop of another computer in windows here. Both sides run on macOS and on Linux (as a host with Hyprland, such as Omarchy). They talk over SSH-bootstrapped QUIC (`PORTAL2`), with optional clean-room remote unlock of Macs via Apple Screen Sharing.
+Omaportal opens the apps, windows or the whole desktop of another computer in windows here. Both sides run on macOS and on Linux (as a host with Hyprland, such as Omarchy), and the side that shows them also on Windows. They talk over SSH-bootstrapped QUIC (`PORTAL2`), with optional clean-room remote unlock of Macs via Apple Screen Sharing.
 
 ## Workspace layout
 
 - `crates/omaportal-proto` — Shared `PORTAL2` wire framing, `protocol.h`, and SSH-bootstrapped QUIC transport (`quinn`/`rustls`).
 - `crates/omaportal-session` — What the viewer, launcher and manager share: settings (`machines.json`), SSH transport helpers, the look, and the `omaportal-manager` IPC client. `system/` and `look/` have a file for each system.
 - `crates/omaportal-host` — What shares a computer: the bridge that SSH starts, the query service and the worker of each mirror. `src/host/mac.rs` with the Objective-C bridge in `mac/` has ScreenCaptureKit capture, VideoToolbox HEVC/H.264 encode, CoreAudio/Opus, Accessibility/CGEvent input, and unlock console/probe helpers. `src/host/linux/` has the same for Hyprland, all in Rust: hidden screens, Wayland capture and input, OpenH264, and PulseAudio's tools for sound. `mac/Links.m` is a separate app inside the bundle (`io.github.unayung.omaportal.links`).
-- `crates/omaportal-client` — Viewer (SDL), CLI entrypoint (`omaportal`), persistent SSH connection manager (`omaportal-manager`), and `omaportal setup` and `omaportal update` (`src/setup/`), which bring other computers their half with the shell scripts in `packaging/*-setup`. What differs between systems is in one folder for each, which `viewer/mod.rs` includes as `system`: `viewer/linux/` has FFmpeg VA-API/software decode, Cairo, and Wayland, and `viewer/mac/` with `native/mac/` has VideoToolbox, Core Graphics/Core Text, and AppKit.
-- `crates/omaportal-sdl` — SDL for the viewer on macOS, built from its source without what we don't use. Linux has its own SDL.
+- `crates/omaportal-client` — Viewer (SDL), CLI entrypoint (`omaportal`), persistent SSH connection manager (`omaportal-manager`), and `omaportal setup` and `omaportal update` (`src/setup/`), which bring other computers their half with the shell scripts in `packaging/*-setup`. What differs between systems is in one folder for each, which `viewer/mod.rs` includes as `system`: `viewer/linux/` has FFmpeg VA-API/software decode, Cairo, and Wayland, `viewer/mac/` with `native/mac/` has VideoToolbox, Core Graphics/Core Text, and AppKit, and `viewer/windows/` has Media Foundation, Direct2D/DirectWrite, and OLE.
+- `crates/omaportal-sdl` — SDL for the viewer on macOS and Windows, built from its source without what we don't use. Linux has its own SDL.
 - `crates/omaportal-launcher` — GPUI application/window launcher (`omaportal-launcher`).
 - `crates/omaportal-unlock` — Clean-room MPL-2.0 remote Mac unlock (`omaportal-unlock`: RFB/SRP-6a + encrypted Screen Sharing control channel + dynamic HiDPI virtual display).
 - `linux/` — Installed helper scripts and desktop/systemd files (`omaportal-tray`, `omaportal-notifications`, `omaportal-saved`, `omaportal-manager.service`, `omaportal.desktop`).
+- `windows/` — Icon, manifest and resources of the programs for Windows, GPUI's compiled shaders, and the wrapper of `rustc` that puts them where GPUI looks when Linux builds it.
 
 ## Build, test, and deploy
 
@@ -19,6 +20,7 @@ Omaportal opens the apps, windows or the whole desktop of another computer in wi
   - Verify also: `./tests/check-bridge`, `./tests/run-mac`, `./tests/setup` and `python3 -B tests/manager.py` after a release build, `cargo clippy --locked --all-targets -p omaportal-proto -p omaportal-session -p omaportal-host -p omaportal-client -p omaportal-launcher -p omaportal-unlock -- -D warnings`. Without `OPUS_LIB_DIR` and `OPUS_LIB_STATIC=true`, as in `build.sh`, the viewer needs cmake.
 - **Linux (remote deploy to a Linux box over SSH):** `./scripts/dev/deploy <host>` (rsyncs source, builds release binaries, runs tests, installs into `~/.local/{bin,lib/omaportal}`).
   - Full Linux verification: `cargo test --locked -p omaportal-proto -p omaportal-session -p omaportal-host -p omaportal-client -p omaportal-launcher -p omaportal-unlock`, `cargo clippy --locked --all-targets -p omaportal-proto -p omaportal-session -p omaportal-host -p omaportal-client -p omaportal-launcher -p omaportal-unlock -- -D warnings`, `python3 -m unittest discover -s tests`, `./tests/tray`, `./tests/notifications`, `./tests/firewall`, `./tests/install-linux`, and after a release build `./tests/setup`, `./tests/stream`, `./tests/doctor` and `python3 -B tests/manager.py`.
+- **Windows (built on Linux, run in a VM):** `./scripts/dev/windows aarch64|x86_64 build|test --no-run …`, and `./packaging/windows DIRECTORY` for the packages. [docs/windows.md](docs/windows.md#build-it-yourself) says what that takes. The tests of `-proto`, `-session`, `-client` and `-launcher` run there. The manager, `-host` and `-unlock` aren't ported.
 - **Release manifest & preflight:** Every tracked file in git must match `scripts/alpha-source.files` (sorted with `LC_ALL=C`). Run `python3 scripts/release-preflight --release` after adding, renaming, or removing any tracked file.
 
 ## Hard invariants
@@ -26,7 +28,7 @@ Omaportal opens the apps, windows or the whole desktop of another computer in wi
 - **Frostlight:** Omaportal began as [Frostlight](https://github.com/bgub/frostlight). `scripts/dev/from-frostlight` gives a checkout of it our names, so that its later changes can be merged.
 - **macOS TCC identity:** Keep `CFBundleIdentifier = io.github.unayung.omaportal` in `crates/omaportal-host/mac/Info.plist`, `build.sh`, and `crates/omaportal-host/mac/Catalog.m`, and `/tmp/omaportal-{uid}` in `crates/omaportal-host/src/host/service.rs`. Changing the bundle ID invalidates users' Screen Recording / Accessibility grants.
 - **Rust ↔ Objective-C bridge:** Every `extern "C"` declaration in `crates/omaportal-host/src/` must match `crates/omaportal-host/mac/Bridge.h`, and those of the viewer `crates/omaportal-client/native/mac/Viewer.h`. Verified by `./tests/check-bridge`.
-- **One viewer for all systems:** The code outside of `viewer/linux/` and `viewer/mac/` doesn't ask where it runs. Give the folder of each system a part with the same name and signature instead.
+- **One viewer for all systems:** The code outside of `viewer/linux/`, `viewer/mac/` and `viewer/windows/` doesn't ask where it runs. Give the folder of each system a part with the same name and signature instead.
 - **Licensing / clean-room:** All public code is MPL-2.0. Never copy third-party or copyleft code into the tree; `scripts/release-preflight` enforces SPDX/manifest hygiene.
 
 ## Common pitfalls
@@ -53,3 +55,10 @@ Omaportal opens the apps, windows or the whole desktop of another computer in wi
 ### Linux viewer (`crates/omaportal-client`)
 - **Cairo `arc()` inherits the current point:** `c.show_text(...)` leaves Cairo's current point at the end of the rendered string. Always call `c.new_path()` / `c.new_sub_path()` before drawing icons or arcs (e.g. `overlay.rs` `tooltip()` → `icon()`) to avoid stray connecting strokes across the canvas.
 - **Single-process `omaportal --queries` serialization:** Any slow Mac-side query stalls `omaportal --bridge resident` and `omaportal-manager`'s per-Mac worker thread, causing `client::path()` to time out (450ms) and drop back to fresh SSH. Keep query handlers strictly bounded and non-blocking.
+
+### Windows (`viewer/windows/`, `system/windows.rs`, `pins/windows.rs`)
+- **Local sockets of Windows (AF_UNIX) lose hang-ups:** Once in a few hundred times, one end never hears that the other one has closed. `local::pair()` goes over the loopback network there, which never did that. Whoever reads from a named one needs a way to notice by itself.
+- **COM goes away with SDL's last window,** together with what programs have of it. `Com::keep()` holds it until the end. Notifications live in a thread that leaves COM to that one, or their buttons do nothing.
+- **`ssh.exe` hangs when an SSH login starts it** and gets small writes through a pipe. Try everything that connects on the desktop, never through `ssh windows omaportal …`.
+- **Children without a window need `system::unseen`,** or a console flashes up. A child that got killed has the exit code 1, not none. ssh can't share a connection there (`SHARES`), so setup counts its connections: firewalls take five in half a minute.
+- **Only the program that got the last input may take the front.** `take_the_front()` sends an empty move of the mouse for that. A mirror that another program starts stays behind without it.

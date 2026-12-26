@@ -50,6 +50,11 @@ searches. What moves through text and deletes it works as in your other apps:
 A [whole desktop](linux-computers.md#the-whole-desktop) gets all keys as they are,
 with ⌘ as Super and ⌥ as Alt.
 
+### If you sit at Windows
+
+The Windows key stays there, and Ctrl does what ⌘ does on a Mac. [Omaportal on
+Windows](windows.md#keys) has the details.
+
 ## The toolbar
 
 Move the pointer to the middle of the right edge. A tab appears there, and a
