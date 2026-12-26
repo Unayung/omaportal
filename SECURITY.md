@@ -7,18 +7,20 @@ much more access than the window on screen suggests.
 
 ## Before connecting
 
-1. Limit Remote Login of a Mac to the intended account. On a computer with Linux,
-   let SSH in with keys only. Verify the SSH host fingerprint on the other computer
-   before accepting it on the one that you sit at. Stop on a changed or unknown key.
-   Check the destination and fingerprint independently.
+1. Limit Remote Login of a Mac to the intended account. On a computer with Linux, let
+   SSH in with keys only. The SSH server of Windows takes the password of every account
+   on that computer, but by default only from a network that you marked as private. A key
+   that one administrator accepts there opens the accounts of all of them. Verify the SSH
+   host fingerprint on the other computer before accepting it on the one that you sit at.
+   Stop on a changed or unknown key. Check the destination and fingerprint independently.
 2. Protect your login, SSH configuration, agent and keys on both. Prefer a
    dedicated passphrase-protected key. A separate key helps revocation.
    By default it still grants shell access. Keep both systems, the SSH
    client and media libraries up to date.
 3. On a Mac, grant Screen & System Audio Recording only to the build you trust, and
-   Accessibility only for control. Hyprland asks for no such permission, so whoever
-   has a shell there can see and control its desktop. Test with a disposable document
-   first. Avoid sensitive work on either device during the test.
+   Accessibility only for control. Hyprland and Windows ask for no such permission, so
+   whoever has a shell there can see and control the desktop. Test with a disposable
+   document first. Avoid sensitive work on either device during the test.
 4. Unlock the Mac locally, or opt in to remote unlock via `omaportal unlock`
    using Apple Screen Sharing over SSH. Never enter your Mac password into an
    unexpected prompt.
@@ -28,9 +30,8 @@ much more access than the window on screen suggests.
 The one-line installer and `omaportal update` get a release from the GitHub
 repository that published it, over HTTPS, and compare it with the checksums
 there. That detects damage. It doesn't protect against somebody who can publish
-releases in that repository. Packages are built [by a public
-workflow](.github/workflows/release.yml) from the tagged source, which each of
-them contains. To rely on neither, [build it yourself](docs/install.md#from-source).
+releases in that repository. Each package contains the source that it was built from. To
+rely on none of this, [build it yourself](docs/install.md#from-source).
 
 Other computers get their programs from yours over SSH. A Mac signs its app with a key
 that never leaves it. Whoever controls your account here can replace what is installed
@@ -73,11 +74,12 @@ there, just as they can run anything else in your account there.
   concurrent local input. Use `--view-only` to suppress remote input
   and transfers. Opening an app or creating a virtual display can still
   change the desktop. An SSH user can request a different session.
-- **Who is connected.** A viewer tells the other computer the name of yours. Linux
-  shows it there with [a way to end the
+- **Who is connected.** A viewer tells the other computer the name of yours. Linux shows
+  it there with [a way to end the
   connection](docs/linux-computers.md#who-uses-your-computer), and macOS shows by itself
-  that somebody sees the screen. That is information, not protection: anyone with a
-  shell can leave the name out, give another one or stop the program that shows it.
+  that somebody sees the screen. Windows shows neither. That is information, not
+  protection: anyone with a shell can leave the name out, give another one or stop the
+  program that shows it.
 - **Links.** If you choose so in the setup, the Mac can open pages in the
   Linux browser: one for each click or key in a mirror, within seconds of it,
   and only `http` and `https`. Linux can have the Mac open that page itself.

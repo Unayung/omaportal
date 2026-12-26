@@ -131,8 +131,8 @@ workflow only makes a draft.
    [SDL3](https://www.libsdl.org/license.php) (zlib) into the viewer, without
    its hidapi. Its license is in `THIRD_PARTY_LICENSES.txt`. The compiled shaders in
    `windows/shaders` are GPUI's (Apache-2.0). Windows decodes video
-   with its own Media Foundation, so its packages have no decoder. On Linux,
-   `openh264-sys2` compiles [OpenH264](https://github.com/cisco/openh264)
+   with its own Media Foundation, so its packages have no decoder. On Linux and
+   Windows, `openh264-sys2` compiles [OpenH264](https://github.com/cisco/openh264)
    (BSD 2-Clause) into the host, and its notice is in the same file. Cisco pays the
    patent fees only [for the binaries that it hands out
    itself](https://www.openh264.org/faq.html), not for this build. Check

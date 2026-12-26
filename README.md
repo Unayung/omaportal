@@ -4,19 +4,22 @@ Open the apps of your other computers on this one. Each window runs over there
 and appears alongside your own, with its icon, audio and input. You can also
 pick a specific window or stream the whole desktop.
 
-<a href="https://raw.githubusercontent.com/Unayung/omaportal/media/portal-line-keynote.avif"><img src="https://raw.githubusercontent.com/Unayung/omaportal/media/portal-line-keynote.avif" width="100%" alt="LINE and then Keynote fly from a Mac through a ring of sparks and land among the windows of an Omarchy desktop. A photo from Linux is dragged into both."></a>
+<a href="https://raw.githubusercontent.com/Unayung/omaportal/media/mac-and-windows-on-omarchy.avif"><img src="https://raw.githubusercontent.com/Unayung/omaportal/media/mac-and-windows-on-omarchy.avif" width="100%" alt="LINE flies from a Mac through a ring of sparks and lands among the windows of an Omarchy desktop. File Explorer comes from Windows 11 through a second ring. A painting is copied in it and pasted into Omarchy's own file manager."></a>
 
-LINE and Keynote have no Linux app. Here they run on a Mac and open on Omarchy like any
-other window. The portals, the sparks, the moves of the camera and the Mac's desktop are
-effects. What happens inside the windows was recorded for real, with the waiting cut out.
-[Download the film with its
-sound](https://github.com/Unayung/omaportal/raw/media/portal-line-keynote.mp4).
+One Omarchy desktop, three systems. LINE has no Linux app, so it runs on a Mac. File
+Explorer runs on Windows 11. A painting that is copied there gets pasted into the file
+manager of Omarchy.
+
+The portals, the sparks, the flying pictures, the moves of the camera and the labels are
+effects. What happens inside the windows was recorded for real, first LINE and then File
+Explorer, with the waiting cut out. Windows ran in a virtual machine. [Download the film
+with its sound](https://github.com/Unayung/omaportal/raw/media/mac-and-windows-on-omarchy.mp4).
 
 > **Thank you, [Frostlight](https://github.com/bgub/frostlight)!** Omaportal is a
 > fork of it. [@bgub](https://github.com/bgub) built the first version of all this:
 > a single Mac window that runs over there and sits among your Linux windows as if
-> it belonged. About a third of the code here is still from Frostlight, and its
-> history is where this repository starts. If you like Omaportal, go and give
+> it belonged. More than a quarter of the code here is still from Frostlight, and
+> its history is where this repository starts. If you like Omaportal, go and give
 > Frostlight a star.
 
 | | Opens windows of others | Lets others open its windows |
@@ -24,7 +27,7 @@ sound](https://github.com/Unayung/omaportal/raw/media/portal-line-keynote.mp4).
 | Omarchy | Yes | [Yes](docs/linux-computers.md) |
 | Other Linux desktops with Wayland | Yes | With Hyprland |
 | macOS | [Yes](docs/install.md#use-other-computers-from-a-mac) | Yes |
-| Windows 11 | [Yes, new](docs/windows.md) | Not yet |
+| Windows 11 | [Yes, new](docs/windows.md) | [Yes, new](docs/windows.md#open-its-windows-elsewhere), without sound |
 
 On Linux, Omaportal wears the theme of [Omarchy](https://omarchy.org), and works on other
 Wayland desktops, too. It isn't an official part of Omarchy.
@@ -40,13 +43,16 @@ replace either clipboard.
 
 ## See it work
 
-It goes both ways: on the left, a Mac app among Linux windows, and on the right, Omarchy
-in two windows of a Mac.
+Click a picture for its full size. All of them are real screens.
 
 <table>
   <tr>
-    <td width="50%"><a href="https://raw.githubusercontent.com/Unayung/omaportal/media/omarchy-with-mac-app.png"><img src="https://raw.githubusercontent.com/Unayung/omaportal/media/omarchy-with-mac-app.png" alt="An Omarchy desktop with Neovim, a terminal and the iOS Simulator of a Mac, side by side"></a></td>
-    <td width="50%"><a href="https://raw.githubusercontent.com/Unayung/omaportal/media/mac-with-omarchy.jpg"><img src="https://raw.githubusercontent.com/Unayung/omaportal/media/mac-with-omarchy.jpg" alt="Two windows of a Mac: one shows a whole Omarchy desktop, the other one only its music player"></a></td>
+    <td width="50%"><a href="https://raw.githubusercontent.com/Unayung/omaportal/media/omarchy-with-mac-app.png"><img src="https://raw.githubusercontent.com/Unayung/omaportal/media/omarchy-with-mac-app.png" alt="An Omarchy desktop with Neovim, a terminal and the iOS Simulator of a Mac, side by side"></a><br><b>Omarchy</b> with the iOS Simulator of a Mac</td>
+    <td width="50%"><a href="https://raw.githubusercontent.com/Unayung/omaportal/media/omarchy-with-windows-app.jpg"><img src="https://raw.githubusercontent.com/Unayung/omaportal/media/omarchy-with-windows-app.jpg" alt="An Omarchy desktop with File Explorer of Windows 11 next to the file manager of Omarchy. Both show the same painting."></a><br><b>Omarchy</b> with File Explorer of Windows 11</td>
+  </tr>
+  <tr>
+    <td width="50%"><a href="https://raw.githubusercontent.com/Unayung/omaportal/media/mac-with-omarchy.jpg"><img src="https://raw.githubusercontent.com/Unayung/omaportal/media/mac-with-omarchy.jpg" alt="Two windows of a Mac: one shows a whole Omarchy desktop, the other one only its music player"></a><br><b>A Mac</b> with an Omarchy desktop and its music player</td>
+    <td width="50%"><a href="https://raw.githubusercontent.com/Unayung/omaportal/media/windows-with-omarchy-apps.jpg"><img src="https://raw.githubusercontent.com/Unayung/omaportal/media/windows-with-omarchy-apps.jpg" alt="The Windows 11 desktop with the file manager and the writing app of Omarchy in a window each"></a><br><b>Windows 11</b> with two apps of Omarchy</td>
   </tr>
 </table>
 
@@ -69,30 +75,36 @@ page, and Chromium on Omarchy doesn't. One letter in Neovim fixes it.
 
 ## Install
 
-Two commands on the computer that you sit at do it. The second one also installs
-Omaportal on the other one and says what is left for you to do there. Nothing has to be
-compiled.
+There is no release yet. Until then, the computer that you sit at builds Omaportal from
+its source, which takes some minutes. From there, `omaportal setup` brings it to the
+others.
 
 ### 1. Install it here
 
-Use a Mac with Apple silicon and macOS 15 or newer, or a Wayland desktop on an x86-64 or
-ARM computer with Debian 13, Ubuntu 26.04, Fedora 44, Arch Linux or something newer. As
-your own user, without root, run
+**On Omarchy** or another Arch Linux, as your own user. Leave out `rust` if you have it from
+rustup:
 
 ```sh
-curl -fsSL https://github.com/Unayung/omaportal/releases/latest/download/install.sh | sh
+sudo pacman -S --needed base-devel git rust cmake nasm python openssh desktop-file-utils \
+    sdl3 cairo ffmpeg fontconfig freetype2 libxkbcommon libxkbcommon-x11
+git clone --single-branch https://github.com/Unayung/omaportal && cd omaportal
+./install-linux
 ```
 
-On [Windows 11](docs/windows.md), run this in PowerShell instead:
+Debian 13, Ubuntu 26.04 and Fedora 44 work, too. They have [other names for these
+packages](docs/install.md#from-source).
 
-```powershell
-irm https://github.com/Unayung/omaportal/releases/latest/download/install.ps1 | iex
+**On a Mac** with macOS 15 or newer, Xcode's Command Line Tools and
+[Homebrew](https://brew.sh):
+
+```sh
+brew install rust opus
+git clone --single-branch https://github.com/Unayung/omaportal && cd omaportal
+./build.sh
 ```
 
-If something is missing, it names the command that gets it. There is also [a
-package for Arch Linux](docs/install.md#as-a-package-of-arch-linux) and [a way to build
-everything yourself](docs/install.md#from-source), which a Mac with an Intel processor
-needs.
+**On Windows 11**, Omaportal comes [from a computer with
+Linux](docs/windows.md#build-it-yourself) until there is a release.
 
 ### 2. Let it reach the other one
 
@@ -101,6 +113,7 @@ The two talk over SSH, which gives you a shell on the other computer.
 - On a Mac, open **System Settings → General → Sharing** and turn on **Remote Login**,
   for your account only.
 - On Omarchy, press Super+Space and choose **Setup → Security → SSHD**.
+- On Windows 11, run [`omaportal share`](docs/windows.md#open-its-windows-elsewhere).
 
 ### 3. Connect them
 
@@ -112,18 +125,20 @@ omaportal setup sam@studio.local
 ```
 
 It creates an SSH key if you have none, has you compare the fingerprint of the other
-computer and installs Omaportal there. On a Mac, it then opens a window. Allow **Screen
-& System Audio Recording** and **Accessibility** in it. No developer account is
-required. [What it does in detail](docs/install.md#connect-another-computer).
+computer and installs Omaportal there. If that one has another system or processor, it
+builds the programs itself. Setup says what it lacks for that and offers to get it. On a
+Mac, it then opens a window. Allow **Screen & System Audio Recording** and
+**Accessibility** in it. No developer account is required. [What it does in
+detail](docs/install.md#connect-another-computer).
 
 ### Update or remove it
-
-A mirror says when one of the computers has an older Omaportal. This brings both to the
-latest release:
 
 ```sh
 omaportal update
 ```
+
+On Linux, this gets the newest source, builds it and brings it to the others. On a Mac, run
+`git pull && ./build.sh` in the source first.
 
 To remove it, run `~/.local/lib/omaportal/install-linux --uninstall` on Linux. On a Mac,
 move **Omaportal** from the Applications folder of your home to the Trash. On Windows,

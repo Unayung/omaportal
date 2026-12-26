@@ -3,6 +3,10 @@
 Begin with the computer that you sit at. From there, `omaportal setup` connects the
 others and installs the same version on them. Nothing has to be compiled for that.
 
+> **There is no release yet**, so nothing on this page can be downloaded so far. Until
+> then, [build it from source](#from-source) on this computer. `omaportal setup` has the
+> others do the same.
+
 ## This computer
 
 ```sh
@@ -96,7 +100,14 @@ sudo dnf install gcc gcc-c++ make cmake nasm pkgconf-pkg-config python3 openssh-
     fontconfig-devel freetype-devel libxkbcommon-devel libxkbcommon-x11-devel
 ```
 
-Its FFmpeg may lack the [decoders](decoder.md) that Omaportal needs.
+Fedora's FFmpeg lacks a [decoder](decoder.md) that Omaportal needs. [RPM
+Fusion](https://rpmfusion.org) has it:
+
+```sh
+sudo dnf install \
+    https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm
+sudo dnf install libavcodec-freeworld
+```
 
 **Arch Linux**
 
@@ -128,6 +139,8 @@ network or a private VPN, and keep SSH off the public internet.
   the key of this computer, which step 3 below shows you.
 - **On another Linux**, turn on its SSH server, for example with `sudo systemctl enable
   --now sshd`. On Debian and Ubuntu, that is `ssh` and comes with `openssh-server`.
+- **On Windows 11**, install Omaportal there first and [let it do
+  that](windows.md#open-its-windows-elsewhere).
 
 If Omaportal is on the other one already, [it can do that
 itself](#share-this-computer). Then run here
@@ -158,8 +171,8 @@ If a Mac's firewall is on, macOS asks whether omaportal may accept incoming
 connections as soon as a mirror opens. Allow that. Mirrors use SSH alone where
 UDP doesn't get through, which works but is less smooth. After two attempts in
 a row, Omaportal tries UDP once an hour at most. `omaportal doctor studio`
-tells you if it gave up, and has it try again at once. A computer with Linux needs no
-opening in its firewall except for SSH.
+tells you if it gave up, and has it try again at once. A computer with Linux or Windows
+needs no opening in its firewall except for SSH.
 
 A log is in `~/.cache/omaportal/setup.log`, or in `~/Library/Caches/omaportal` on a Mac.
 Both computers share the screen, input focus and clipboard of the other one. For first
@@ -167,12 +180,12 @@ use, take a test document without sensitive content and leave it unlocked.
 
 ### What the other one gets
 
-| From | To a Mac | To a computer with Linux |
-| --- | --- | --- |
-| A release for Linux | The app in it, for Apple silicon | The same programs if it has the same processor, else those of the same release |
-| A release for the Mac | The same app | The programs of the same release |
-| A release for Windows | The app of the same release, for Apple silicon | The programs of the same release |
-| What you built yourself | The same app from a Mac with the same processor, else it builds the app | The same programs from a computer with the same processor, else it builds them |
+| From | To a Mac | To a computer with Linux | To one with Windows |
+| --- | --- | --- | --- |
+| A release for Linux | The app in it, for Apple silicon | The same programs if it has the same processor, else those of the same release | The programs of the same release |
+| A release for the Mac | The same app | The programs of the same release | The programs of the same release |
+| A release for Windows | The app of the same release, for Apple silicon | The programs of the same release | The programs of the same release |
+| What you built yourself | The same app from a Mac with the same processor, else it builds the app | The same programs from a computer with the same processor, else it builds them | Nothing. [Install it there](windows.md#build-it-yourself) by hand |
 
 A Mac installs an app that is ready, and [signs it](#who-signs-the-app) if nobody has. To
 build one, it gets the source in `~/Library/Caches/omaportal`. That takes Xcode Command
@@ -196,9 +209,10 @@ start there. **Share this computer** in its launcher, or
 omaportal share
 ```
 
-gets it ready. On a Mac, that opens the window with the permissions. On Omarchy, it
-turns on SSH with Omarchy's own helper if that is still off, and then says what to type
-on the other computers, along with the fingerprint that they ask about.
+gets it ready. On a Mac, that opens the window with the permissions. On Omarchy and on
+[Windows](windows.md#open-its-windows-elsewhere), it turns on SSH if that is still off, and
+then says what to type on the other computers, along with the fingerprint that they ask
+about.
 
 ## Use other computers from a Mac
 
@@ -278,7 +292,7 @@ the tray use the same words.
 | Omaportal can’t see the screen of studio | Allow **Screen & System Audio Recording** on the Mac. **Set up…** opens the right window there |
 | studio is locked | Unlock it there, or [from here](#remote-unlock-optional) |
 | The display of studio is asleep | Wake the Mac |
-| Nobody is logged in to studio | Log in there. A computer with Linux has no desktop to show before that |
+| Nobody is logged in to studio | Log in there. Linux and Windows have no desktop to show before that |
 | This window is gone | **Open again** opens the app's window anew |
 
 A lost connection only freezes the picture for the first moments. After that,

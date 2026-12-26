@@ -61,7 +61,7 @@ checks that need a real session.
 Linux [builds the programs](docs/windows.md#build-it-yourself) and their tests:
 
 ```sh
-scripts/dev/windows aarch64 test --no-run -p omaportal-proto -p omaportal-session -p omaportal-client
+scripts/dev/windows aarch64 test --no-run -p omaportal-proto -p omaportal-session -p omaportal-host -p omaportal-client
 ```
 
 Copy the programs that it names to a Windows computer without anything important on it,

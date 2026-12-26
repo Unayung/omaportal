@@ -84,6 +84,8 @@ tray](tray.md), and Omarchy puts its icon behind the arrow in the bar.
 - Some windows don't show up in pictures of the screen, such as those of password
   managers. You do see them in a mirror. They stay hidden from everything else, and
   from a mirror with `--view-only`.
+- Hyprland draws its pointer into the picture of a window. So a mirror can show a second
+  one, where yours was last.
 - Hyprland has one keyboard focus and one pointer for everyone. If someone uses the
   other computer while you type in a mirror, you get in each other's way.
 - Your own input method writes into a mirror. If the other computer has one, too, and it

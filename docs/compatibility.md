@@ -13,9 +13,10 @@ it.
 
 **Fedora 44.** The package works as it is. For a build from source, the stock
 `libavcodec-free` with OpenH264 alone failed Omaportal’s `--test`. It buffered
-the first frame and lost BT.709 metadata. The [private FFmpeg
-build](decoder.md#private-software-decoder-for-a-local-source-install)
-passed without replacing system libraries.
+the first frame and lost BT.709 metadata. With `libavcodec-freeworld` [from RPM
+Fusion](install.md#from-source), it passed. So did the [private FFmpeg
+build](decoder.md#private-software-decoder-for-a-local-source-install),
+without replacing system libraries.
 
 **Headless rendering.** Keep Mesa’s software drivers installed even when
 using Pixman. Removing Mesa DRI and LLVM broke rendering in the Debian

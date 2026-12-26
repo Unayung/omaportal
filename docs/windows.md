@@ -1,9 +1,14 @@
 # Omaportal on Windows
 
 Windows 11 opens the apps and the desktops of your other computers, each app in a window
-of its own. It can't [show its own windows elsewhere](#what-isnt-there-yet) yet.
+of its own. It also works the other way around: a Mac or a Linux desktop [opens the
+windows of a computer with Windows](#open-its-windows-elsewhere).
 
 ## Install
+
+> **There is no release yet**, so the command below finds nothing to download. Until then,
+> [build the package](#build-it-yourself) on a computer with Linux, copy it over and run
+> the last two commands of this section.
 
 This takes Windows 11 on an x86-64 or ARM processor. In PowerShell, as yourself and not
 as an administrator, run
@@ -53,6 +58,59 @@ Enter.
 Settings are in `%APPDATA%\omaportal\machines.json`, and setup has a log in
 `%LOCALAPPDATA%\omaportal\setup.log`.
 
+## Open its windows elsewhere
+
+File Explorer next to your Linux windows takes two commands. On the computer with
+Windows, run
+
+```powershell
+omaportal share
+```
+
+It turns on the SSH server that comes with Windows, for which it asks you and then
+Windows asks for an administrator. After that, it shows what to type on the other
+computer, such as
+
+```sh
+omaportal setup sam@pc.local
+```
+
+along with the fingerprint that you compare there. Setup asks for the password of your
+account on Windows once. Nobody can sign in over SSH with a PIN or a passkey. If your
+account has no other password, setup shows a line that begins with `omaportal share`.
+Run that on Windows instead, and it accepts the key of the other computer.
+
+The server isn't only for your account. Whoever knows the password of another one on that
+computer can sign in there, too, so all of them need a good one. A key that one
+administrator accepts lets its owner in as each of them.
+
+Windows lets nobody in on a network that it takes for a public one, unless somebody has
+changed that rule in its firewall. `omaportal share` tells you if yours is one. If it is
+your own, choose **Private network** in its properties under **Settings → Network &
+internet**.
+
+### What you get
+
+| What you open | What Windows does |
+| --- | --- |
+| An app or a window | The window goes to the lower right corner of the screen and gets the size of your window |
+| `omaportal desktop` | You see the main screen, as it is |
+
+- Menus and dialogs come along, also where they are larger than the window. Other
+  windows that the app opens get a mirror of their own.
+- All keys go there as you press them, and your own input method works. Copy and paste
+  work both ways with text, pictures and files.
+- In the end, or when the connection breaks, the window goes back to its place and its
+  size.
+- Somebody has to be signed in to Windows, and the screen can't be locked. A mirror waits
+  for that and then begins by itself. The screen stays on for as long as a mirror is open.
+
+### What Windows doesn't allow
+
+A program that runs as an administrator takes no input from others, and so do the
+questions of Windows whether something may change the computer. Both need somebody who
+sits there. A mirror says so when one of them is in the way.
+
 ## Keys
 
 The Windows key belongs to Windows. Only a [whole
@@ -76,7 +134,11 @@ Alt+F4 closes the window here and leaves the app open there.
 
 ## What isn't there yet
 
-- Other computers can't open the windows of this one.
+- The apps of Windows make no sound on your other computers. Their notifications and the
+  commands of their menus don't show up there, and files can't be dragged out of them.
+- Nothing on Windows tells you that a window is open elsewhere, other than its place in
+  the corner.
+- `--virtual` for a screen of your own.
 - A locked Mac can't be [unlocked from here](install.md#remote-unlock-optional).
 - The [tray](tray.md), [notifications of a Mac](install.md#mac-notifications-on-linux) and
   the connection that waits in the background are missing. Each window signs in by
@@ -95,23 +157,34 @@ with the version that they have.
 
 To remove it, close its windows and choose **Uninstall** under **Settings → Apps →
 Installed apps → Omaportal**. That takes the apps out of the Start menu that you put
-there. Your settings and SSH keys stay.
+there. Your settings and SSH keys stay, and so does the SSH server. To turn that one off,
+run this as an administrator:
+
+```powershell
+Stop-Service sshd
+Set-Service sshd -StartupType Disabled
+```
 
 ## Tested so far
 
-Installing, connecting, apps, the whole desktop, typing Chinese, copy and paste, files,
-updates and removing it were tried on Windows 11 Pro for ARM (build 26300), in a virtual
-machine without a graphics card and with Omarchy on the other side. The programs for
-x86-64 ran there as well, because Windows on ARM can run them.
+Everything here was tried on Windows 11 Pro for ARM (build 26300), in a virtual machine
+without a graphics card and with Omarchy on the other side.
 
-Nobody has tried an actual PC, its graphics driver or its sound yet, nor the apps of a
-Mac.
+- **Omarchy's windows on Windows:** installing, connecting, apps, the whole desktop,
+  typing Chinese, copy and paste, files, updates and removing it. The programs for x86-64
+  ran there as well, because Windows on ARM can run them.
+- **Windows' windows on Omarchy:** File Explorer, Notepad, Paint, Calculator, Settings and
+  Edge with their menus and dialogs, the whole desktop, typing Chinese, copy and paste,
+  files, and connecting again after a break.
+
+Nobody has tried an actual PC, its graphics driver or its sound yet, nor Windows together
+with a Mac.
 
 ## Build it yourself
 
 Both packages come from Linux. This takes the programs of
-[llvm-mingw](https://github.com/mstorsjo/llvm-mingw) on your PATH and Rust for both
-processors:
+[llvm-mingw](https://github.com/mstorsjo/llvm-mingw) and `nasm` on your PATH, and Rust
+for both processors:
 
 ```sh
 rustup target add x86_64-pc-windows-gnullvm aarch64-pc-windows-gnullvm
