@@ -3,12 +3,14 @@
 
 usage: packaging/licenses OUTPUT [FFMPEG_PREFIX]
 
-Goes by what Cargo links into the programs for this computer.
+Goes by what Cargo links into the programs for this computer, or for CARGO_BUILD_TARGET.
 """
 from collections import defaultdict
 import json
+import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 
@@ -33,11 +35,22 @@ def linked(metadata):
     return [p for p in metadata["packages"] if p["id"] in found]
 
 
+def runtime(target):
+    """What llvm-mingw links into every program for Windows."""
+    machine = target.split("-")[0]
+    tools = Path(shutil.which(f"{machine}-w64-mingw32-clang")).resolve().parents[1]
+    notices = tools / f"{machine}-w64-mingw32/share/mingw32/COPYING.MinGW-w64-runtime.txt"
+    return [f"{name}\n\n{path.read_text(encoding='utf-8', errors='replace').strip()}" for name, path in (
+        ("The runtime of mingw-w64", notices),
+        ("libc++, libunwind and compiler-rt of LLVM", tools / "LICENSE.TXT"))]
+
+
 def main():
     output, *ffmpeg = map(Path, sys.argv[1:])
     host = re.search(r"^host: (.+)$", subprocess.check_output(["rustc", "-vV"], text=True), re.M)[1]
+    target = os.getenv("CARGO_BUILD_TARGET", host)
     metadata = json.loads(subprocess.check_output(
-        ["cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", host]))
+        ["cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", target]))
     texts = defaultdict(list)
     bare = []
     for package in linked(metadata):
@@ -63,6 +76,8 @@ def main():
                      "is its source, and packaging/ffmpeg in Omaportal's source builds it. You can put your own\n"
                      "build of these libraries in their place.\n\n"
                      + (prefix / "share/licenses/COPYING.LGPLv2.1").read_text().strip())
+    if "windows" in target:
+        parts += runtime(target)
     for text, names in sorted(texts.items(), key=lambda item: sorted(item[1])):
         parts.append("\n".join(sorted(set(names))) + "\n\n" + text)
     if bare:

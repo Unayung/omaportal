@@ -252,6 +252,7 @@ linux/omaportal.svg
 packaging/arch/PKGBUILD
 packaging/ffmpeg
 packaging/finish
+packaging/install.ps1
 packaging/install.sh
 packaging/licenses
 packaging/linux
@@ -260,6 +261,7 @@ packaging/mac-setup
 packaging/macos
 packaging/notarize
 packaging/setup-source
+packaging/windows
 scripts/alpha-source
 scripts/alpha-source.files
 scripts/dev/connect

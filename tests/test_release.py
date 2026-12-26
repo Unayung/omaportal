@@ -117,7 +117,8 @@ class Release(unittest.TestCase):
         self.finish()
         subprocess.run(["sha256sum", "-c", "--quiet", "SHA256SUMS"], cwd=self.files, check=True)
         listed = [line.split("  ")[1] for line in (self.files / "SHA256SUMS").read_text().splitlines()]
-        self.assertEqual(listed, sorted(["PKGBUILD", "install.sh", source.name, *(p.name for p in packages)]))
+        self.assertEqual(listed, sorted(["PKGBUILD", "install.ps1", "install.sh", source.name,
+                                         *(p.name for p in packages)]))
         self.assertEqual(sorted(p.name for p in self.files.iterdir()), sorted([*listed, "SHA256SUMS"]))
         said = subprocess.run(["bash", "-c", '. ./PKGBUILD; echo "$pkgver ${arch[*]}"; '
                                'echo "$source_aarch64 $sha256sums_aarch64"; echo "$source_x86_64 $sha256sums_x86_64"'],

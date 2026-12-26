@@ -34,8 +34,6 @@ CRATES = (
     "crates/omaportal-launcher/Cargo.toml",
     "crates/omaportal-unlock/Cargo.toml",
 )
-# The only file that isn't text. scripts/dev/mac-icon makes it.
-ICON = "crates/omaportal-host/mac/Omaportal.icns"
 REQUIRED = {
     *LOCKS, "Cargo.toml", *CRATES,
     "crates/omaportal-launcher/xattr-compat/Cargo.toml",
@@ -125,29 +123,65 @@ def check_export(tree, names):
         raise ValueError
 
 
-def pictures_only(icns):
-    """Whether an icon for macOS has PNGs in it and nothing else, not even notes about their origin."""
+def plain(png):
+    """Whether it is a picture and nothing else, without notes about its origin."""
     drawn = {b"IHDR", b"PLTE", b"IDAT", b"IEND", b"tRNS", b"sRGB", b"gAMA", b"cHRM", b"pHYs", b"sBIT", b"bKGD"}
-
-    def plain(png):
-        at = 8
-        while at < len(png):
-            size, kind = struct.unpack(">I4s", png[at:at + 8])
-            if kind not in drawn:
-                return False
-            at += size + 12
-        return png[:8] == b"\x89PNG\r\n\x1a\n" and at == len(png)
-
     at = 8
+    while at < len(png):
+        size, kind = struct.unpack(">I4s", png[at:at + 8])
+        if kind not in drawn:
+            return False
+        at += size + 12
+    return png[:8] == b"\x89PNG\r\n\x1a\n" and at == len(png)
+
+
+def mac_icon(icns):
+    at = 8
+    while at < len(icns):
+        size, = struct.unpack(">I", icns[at + 4:at + 8])
+        if not plain(icns[at + 8:at + size]):
+            return False
+        at += size
+    return icns[:8] == b"icns" + struct.pack(">I", len(icns)) and at == len(icns)
+
+
+def windows_icon(ico):
+    count, = struct.unpack("<H", ico[4:6])
+    at = 6 + 16 * count
+    for entry in struct.iter_unpack("<8xII", ico[6:at]):
+        # One after the other, with nothing between them.
+        if entry[1] != at or not plain(ico[at:at + entry[0]]):
+            return False
+        at += entry[0]
+    return ico[:4] == b"\0\0\1\0" and at == len(ico)
+
+
+def shader(dxbc):
+    """Whether it has a program and what that takes, but nothing about its source."""
+    known = {b"RDEF", b"ISGN", b"OSGN", b"SHDR", b"SHEX", b"SFI0", b"STAT"}
+    size, count = struct.unpack("<II", dxbc[24:32])
+    at = 32 + 4 * count
+    for offset, in struct.iter_unpack("<I", dxbc[32:at]):
+        if offset != at or dxbc[at:at + 4] not in known:
+            return False
+        at += 8 + struct.unpack("<I", dxbc[at + 4:at + 8])[0]
+    return dxbc[:4] == b"DXBC" and size == at == len(dxbc)
+
+
+# The only files that aren't text. scripts/dev/mac-icon and windows-icon make the first ones,
+# and windows/shaders/compile.ps1 makes the others.
+BINARIES = {
+    re.compile(r"crates/omaportal-host/mac/Omaportal\.icns"): mac_icon,
+    re.compile(r"windows/omaportal\.ico"): windows_icon,
+    re.compile(r"windows/shaders/\w+\.dxbc"): shader,
+}
+
+
+def expected_binary(name, data):
     try:
-        while at < len(icns):
-            size, = struct.unpack(">I", icns[at + 4:at + 8])
-            if not plain(icns[at + 8:at + size]):
-                return False
-            at += size
+        return any(place.fullmatch(name) and fits(data) for place, fits in BINARIES.items())
     except struct.error:
         return False
-    return icns[:8] == b"icns" + struct.pack(">I", len(icns)) and at == len(icns)
 
 
 def check_lock(name, data):
@@ -177,7 +211,7 @@ def findings(names, release):
             yield f"{name}: oversized source file"
             continue
         data = path.read_bytes()
-        if name == ICON and pictures_only(data):
+        if expected_binary(name, data):
             continue
         if b"\0" in data:
             yield f"{name}: binary file"
@@ -195,7 +229,8 @@ def findings(names, release):
             if not any(hashlib.sha256(block).hexdigest() == OPUS_COPYING for block in blocks):
                 yield f"{name}: missing or changed Opus 1.6.1 COPYING"
         for number, line in enumerate(content.splitlines(), 1):
-            # Narrow exceptions for synthetic test inputs and a public specification URL.
+            # Narrow exceptions for synthetic test inputs, a public specification URL and the
+            # name that Windows 10 and 11 have in manifests.
             if name == "crates/omaportal-session/src/connection.rs" and 'for s in ["mac", "work_mac"' in line:
                 line = line.replace('"10.' '1.2.3"', '')
             if name == "crates/omaportal-session/src/pins/linux.rs":
@@ -203,6 +238,8 @@ def findings(names, release):
             if name == "ARCHITECTURE.md":
                 line = re.sub(r"https://learn\.microsoft\.com/en-us/openspecs/windows_protocols/"
                               r"ms-rdpeclip/[a-f0-9-]{36}\b", "", line)
+            if name == "windows/omaportal.manifest":
+                line = line.replace("{8e0f7a12-" "bfb3-4fe8-b9a5-48fd50a15a9a}", "")
             for label, rule in RULES.items():
                 if rule.search(line):
                     yield f"{name}:{number}: possible {label}"
