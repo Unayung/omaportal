@@ -13,7 +13,9 @@ shift
 name=${CARGO_BUILD_TARGET//-/_}
 export "CARGO_TARGET_${name^^}_LINKER=$tool-clang" "CC_$name=$tool-clang" "CXX_$name=$tool-clang++" "AR_$name=llvm-ar" "RC_$name=$tool-windres"
 # Nothing that Windows doesn't have itself.
-export CARGO_ENCODED_RUSTFLAGS="${CARGO_ENCODED_RUSTFLAGS:+$CARGO_ENCODED_RUSTFLAGS$'\x1f'}-Ctarget-feature=+crt-static"
+export "CXXSTDLIB_$name=static=c++"
+libraries=$(dirname "$("$tool-clang" -print-file-name=libc++.a)")
+export CARGO_ENCODED_RUSTFLAGS="${CARGO_ENCODED_RUSTFLAGS:+$CARGO_ENCODED_RUSTFLAGS$'\x1f'}-Ctarget-feature=+crt-static"$'\x1f'"-Lnative=$libraries"
 RUSTC_WRAPPER=$(cd "$(dirname "$0")/../../windows" && pwd)/rustc
 export RUSTC_WRAPPER
 exec cargo "$@"

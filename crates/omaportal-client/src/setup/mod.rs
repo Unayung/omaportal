@@ -6,11 +6,11 @@ mod keys;
 mod line;
 mod linux;
 mod mac;
-#[cfg_attr(windows, path = "share/windows.rs")]
 mod share;
 mod terminal;
+mod windows;
 
-use crate::settings::{self, Machine, Machines};
+use crate::settings::{self, Machine, Machines, System};
 use crate::trouble;
 use anyhow::{Context, Result, bail, ensure};
 use computer::Computer;
@@ -38,7 +38,8 @@ const SHARE: &str = "\
 Usage: omaportal share
 
 Lets other computers open the windows of this one: says what is missing for that, turns
-on SSH if you want, and names the command for the other computers.";
+on SSH if you want, and names the command for the other computers. On Windows,
+omaportal share KEY lets in a computer without the password of your account.";
 
 /// `--updated` comes from the version before, once it has replaced itself.
 #[derive(Default)]
@@ -56,7 +57,7 @@ pub fn run(args: &[OsString]) -> Result<()> {
         ["update", "-h" | "--help"] => println!("{UPDATE}"),
         ["share", "-h" | "--help"] => println!("{SHARE}"),
         ["share"] => share::run()?,
-        ["share", ..] => bail!(SHARE),
+        ["share", key @ ..] => share::accept(&key.join(" "))?,
         ["setup"] => setup(None)?,
         ["setup", host] => setup(Some(host))?,
         ["update", options @ ..] => {
@@ -100,9 +101,17 @@ fn setup(host: Option<&str>) -> Result<()> {
     let others: Vec<_> = others.filter_map(|m| meet(m, &source).ok()).collect();
     computer.install(&others.iter().collect::<Vec<_>>(), false)?;
     let allowed = computer.prepare()?;
-    if !saved.iter().any(|m| m.host == host) {
+    let system = match computer.is(computer::System::Windows) {
+        true => System::Windows,
+        false => System::Unix,
+    };
+    if !saved.iter().any(|m| m.host == host && m.system == system) {
         let mut launcher = Command::new(settings::program("omaportal-launcher"));
-        let added = launcher.args(["--add-machine", &host]).output()?;
+        launcher.args(["--add-machine", &host]);
+        if system == System::Windows {
+            launcher.arg("windows");
+        }
+        let added = launcher.output()?;
         let said = String::from_utf8_lossy(&added.stderr);
         ensure!(added.status.success(), "Could not save it. {}", said.trim());
     }

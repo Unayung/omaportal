@@ -602,7 +602,7 @@ class LinuxComputers(Lab):
         desk = self.linux("desk")
         for tool in ("echo FreeBSD", "echo \"'uname' is not recognized\" >&2; exit 1"):
             script(desk / ".cargo/bin/uname", "#!/bin/bash\n" + tool)
-            self.assertIn("desk runs neither macOS nor Linux", self.run_tool("setup", "desk", code=1))
+            self.assertIn("desk runs neither macOS, Linux nor Windows", self.run_tool("setup", "desk", code=1))
 
 
 @linux
@@ -781,6 +781,30 @@ class ThisComputer(Lab):
         self.files.clear()
         shutil.rmtree(desk / ".local")
         self.assertIn("building Omaportal", self.run_tool("setup", "desk"))
+
+    @linux
+    def test_a_release_has_programs_for_windows(self):
+        pc = self.windows("pc", "unverified\nlocked")
+        text = self.run_tool("setup", "sam@pc", code=1)
+        self.in_order(text, "ssh-keyscan -t ed25519 localhost | ssh-keygen -lf -", "but not a PIN",
+                      "omaportal share ssh-ed25519 test-key sam", "Type your password", "Connected to sam@pc",
+                      "no package of it for pc")
+        self.assertEqual((pc / ".ssh/authorized_keys").read_text(), "ssh-ed25519 test-key sam\n")
+        self.serve()
+        name = f"omaportal-{self.version}-windows-x86_64"
+        packed = io.BytesIO()
+        with tarfile.open(fileobj=packed, mode="w:gz") as tar:
+            tar.add(self.lib / "version", f"{name}/version")
+        self.offer(f"v{self.version}", name, packed.getvalue())
+        text = self.run_tool("setup", "sam@pc")
+        self.in_order(text, f"Getting {name}", "pc: installed version", "Nobody is logged in to pc", "pc is ready")
+        self.assertEqual((pc / "installed").read_text(), (self.lib / "version").read_text())
+        self.assertEqual(self.events()[1:], ["signed in to sam@pc with a password",
+                                             "launcher --add-machine sam@pc windows"])
+        (pc / "allowed").touch()
+        text = self.run_tool("setup", "sam@pc")
+        self.assertNotIn("Getting", text)
+        self.assertNotIn("Nobody", text)
 
     @linux
     def test_a_release_has_the_app_for_macs(self):

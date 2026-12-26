@@ -45,8 +45,10 @@ crates/omaportal-client/src/setup/linux.rs
 crates/omaportal-client/src/setup/mac.rs
 crates/omaportal-client/src/setup/mod.rs
 crates/omaportal-client/src/setup/share.rs
+crates/omaportal-client/src/setup/share/unix.rs
 crates/omaportal-client/src/setup/share/windows.rs
 crates/omaportal-client/src/setup/terminal.rs
+crates/omaportal-client/src/setup/windows.rs
 crates/omaportal-client/src/viewer/apps.rs
 crates/omaportal-client/src/viewer/audio.rs
 crates/omaportal-client/src/viewer/clipboard.rs
@@ -283,6 +285,7 @@ packaging/macos
 packaging/notarize
 packaging/setup-source
 packaging/windows
+packaging/windows-setup.ps1
 scripts/alpha-source
 scripts/alpha-source.files
 scripts/dev/connect

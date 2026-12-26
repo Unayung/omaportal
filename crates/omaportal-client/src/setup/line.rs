@@ -7,6 +7,7 @@
 use super::{
     keys,
     terminal::{Said, converse, hear, pause, start_of_line},
+    windows,
 };
 use crate::connection::destination;
 use crate::settings;
@@ -31,6 +32,22 @@ enum Ask {
     Nobody,
     /// Whether the other computer's key is the right one.
     Key,
+}
+impl Ask {
+    fn options(self) -> &'static [&'static str] {
+        match self {
+            Self::Nobody => &["-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes"],
+            // The key that people compare. ssh never asks for a passphrase here, since
+            // nothing else could sign in with that later.
+            Self::Key => &[
+                "-T",
+                "-oStrictHostKeyChecking=ask",
+                "-oHostKeyAlgorithms=ssh-ed25519",
+                "-oPreferredAuthentications=publickey",
+                "-oNumberOfPasswordPrompts=0",
+            ],
+        }
+    }
 }
 
 pub struct Line {
@@ -132,29 +149,16 @@ impl Line {
         input: impl Read + Send,
         heard: impl FnMut(&str),
     ) -> Result<Said> {
-        self.talk(Ask::Nobody, command, input, heard)
+        self.talk(self.ssh(Ask::Nobody.options()).arg(command), input, heard)
     }
 
     fn talk(
         &self,
-        ask: Ask,
-        command: &str,
+        ssh: &mut Command,
         input: impl Read + Send,
         heard: impl FnMut(&str),
     ) -> Result<Said> {
-        let mut ssh = self.ssh(match ask {
-            Ask::Nobody => &["-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes"],
-            // The key that people compare. ssh never asks for a passphrase here, since
-            // nothing else could sign in with that later.
-            Ask::Key => &[
-                "-T",
-                "-oStrictHostKeyChecking=ask",
-                "-oHostKeyAlgorithms=ssh-ed25519",
-                "-oPreferredAuthentications=publickey",
-                "-oNumberOfPasswordPrompts=0",
-            ],
-        });
-        match converse(ssh.arg(command), input, heard) {
+        match converse(ssh, input, heard) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 bail!(Trouble::new(Kind::Client, &self.host, ""))
             }
@@ -169,9 +173,16 @@ impl Line {
     }
 
     fn obstacle(&self, ask: Ask) -> Result<Option<Obstacle>> {
-        // Windows has no uname, but that is no obstacle.
-        let said = self.talk(ask, "uname -s || exit 0", io::empty(), |_| {})?;
-        if said.status.success() {
+        // Then ssh also says whose server it has found. With -v, the shared connection would
+        // go on saying things.
+        let mut ssh = self.ssh(&[&["-oLogLevel=DEBUG1"], ask.options()].concat());
+        let mut said = self.talk(ssh.arg("uname -s || exit 0"), io::empty(), |_| {})?;
+        if served_by_windows(&mut said.lines) {
+            let _ = self.system.set(WINDOWS.into());
+        }
+        // Some of its shells don't even understand that. Only ssh itself ends with 255.
+        let windows = self.system() == WINDOWS && said.status.code() != Some(255);
+        if said.status.success() || windows {
             let _ = self.system.set(said.text().trim().to_owned());
             return Ok(None);
         }
@@ -205,11 +216,15 @@ impl Line {
                     self.obstacle(Ask::Nobody)?
                 }
                 Kind::Unverified => {
+                    let command = match self.system() {
+                        // The file is closed to everybody but administrators there.
+                        WINDOWS => "ssh-keyscan -t ed25519 localhost | ssh-keygen -lf -",
+                        _ => "ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub",
+                    };
                     println!(
                         "\nThis is the first connection to {name}, so check that it is yours. Open \
-                         a terminal\nover there and run\n\n    ssh-keygen -lf \
-                         /etc/ssh/ssh_host_ed25519_key.pub\n\nAnswer yes below only if {name} shows \
-                         the same SHA256 code.\n"
+                         a terminal\nover there and run\n\n    {command}\n\nAnswer yes below only \
+                         if {name} shows the same SHA256 code.\n"
                     );
                     match self.obstacle(Ask::Key)? {
                         Some(Obstacle(trouble, _)) if trouble.kind == Kind::Unverified => {
@@ -244,9 +259,15 @@ impl Line {
             .iter()
             .any(|way| refusal.contains(way))
         {
-            println!(
-                "\nNow {name} has to accept this computer. Type your password for {name} once:"
-            );
+            println!("\nNow {name} has to accept this computer.");
+            if self.system() == WINDOWS {
+                println!(
+                    "It takes the password of your account there, but not a PIN. Without a \
+                     password, press\nCtrl+C and run this on {name} instead:\n\n    omaportal share \
+                     {key}\n"
+                );
+            }
+            println!("Type your password for {name} once:");
             return self.sign_in_to_accept(&key);
         }
         println!(
@@ -273,14 +294,18 @@ impl Line {
             "-oStrictHostKeyChecking=yes",
             "-oPreferredAuthentications=keyboard-interactive,password",
         ]);
+        let (command, input) = match self.system() {
+            WINDOWS => (windows::SHELL, windows::script(&["accept", key])),
+            _ => (ACCEPT, format!("{key}\n")),
+        };
         let mut ssh = ssh
-            .arg(ACCEPT)
+            .arg(command)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .spawn()?;
         let mut stdin = ssh.stdin.take().unwrap();
         // ssh says what is wrong if it doesn't take this.
-        let _ = io::Write::write_all(&mut stdin, format!("{key}\n").as_bytes());
+        let _ = io::Write::write_all(&mut stdin, input.as_bytes());
         drop(stdin);
         ssh.wait()?;
         Ok(())
@@ -295,8 +320,29 @@ impl Drop for Line {
     }
 }
 
+/// What it is called here. It has no uname.
+pub const WINDOWS: &str = "Windows";
+
 /// Adds a key from standard input. The last line of the file may lack its end.
 const ACCEPT: &str = r#"exec /bin/sh -c 'umask 077; keys=~/.ssh/authorized_keys; mkdir -p ~/.ssh || exit; [ -z "$(tail -c 1 "$keys" 2>/dev/null)" ] || echo >> "$keys"; cat >> "$keys" || exit; if command -v restorecon > /dev/null; then restorecon -F ~/.ssh "$keys"; fi; exit 0'"#;
+
+/// Whether the server says that it is the one for Windows. After that, only those lines are
+/// left that ssh always says.
+fn served_by_windows(lines: &mut Vec<String>) -> bool {
+    let only = [
+        "debug1: ",
+        "OpenSSH_",
+        "Authenticated to ",
+        "Transferred: ",
+        "Bytes per second: ",
+    ];
+    let mut windows = false;
+    lines.retain(|line| {
+        windows |= line.contains("remote software version OpenSSH_for_Windows");
+        !only.iter().any(|start| line.starts_with(start))
+    });
+    windows
+}
 
 /// Soon at first, then rarely enough for every firewall.
 fn rarely(tries: &mut u32) -> u64 {
@@ -313,11 +359,12 @@ fn waiting_for(kind: Kind) -> &'static str {
         Kind::Refused => {
             "SSH has to be on there. On a Mac, open System Settings, General, Sharing and turn on \
              Remote Login,\nfor your account only. With Omarchy, choose Setup, Security, SSHD in its \
-             menu."
+             menu. On Windows, run\nomaportal share."
         }
         _ => {
             "Wake it, and connect both to the same network. If it runs Omarchy, choose Setup, \
-             Security, SSHD in\nits menu, because its firewall says nothing before that."
+             Security, SSHD in\nits menu, because its firewall says nothing before that. On Windows, \
+             run omaportal share."
         }
     }
 }
@@ -353,6 +400,26 @@ mod tests {
             "without an end\nsecond\nthird\n"
         );
         Ok(())
+    }
+
+    #[test]
+    fn a_server_says_that_it_is_for_windows() {
+        let said = |version: &str| {
+            let version =
+                format!("debug1: Remote protocol version 2.0, remote software version {version}");
+            let lines = [
+                "OpenSSH_10.6p1, OpenSSL 3.6.2",
+                &version,
+                "Authenticated to pc",
+                "It's off.",
+            ];
+            lines.map(str::to_owned).to_vec()
+        };
+        for (version, windows) in [("OpenSSH_for_Windows_9.5", true), ("OpenSSH_10.6", false)] {
+            let mut lines = said(version);
+            assert_eq!(served_by_windows(&mut lines), windows);
+            assert_eq!(lines, ["It's off."]);
+        }
     }
 
     #[test]

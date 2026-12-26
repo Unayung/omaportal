@@ -5,6 +5,7 @@ set -euo pipefail
 mkdir -p "$1"
 out=$(cd "$1" && pwd -P)
 cd "$(dirname "$0")/.."
+command -v nasm >/dev/null || { echo "This takes nasm. Without it, pictures would be slow on x86_64." >&2; exit 1; }
 stage=$(mktemp -d "$out/.omaportal.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$stage/target}"
@@ -13,14 +14,14 @@ export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$PWD=/src"$'\x1f'"--remap-pa
 export CFLAGS="-ffile-prefix-map=$registry=/cargo" CXXFLAGS="-ffile-prefix-map=$registry=/cargo"
 version=$(scripts/alpha-source identify)
 # What every Windows has. Anything else would only be missing there.
-system='(api-ms-win-[a-z0-9-]+|advapi32|bcrypt|bcryptprimitives|comctl32|d2d1|d3d11|dcomp|dwmapi|dwrite|dxgi|gdi32|icuuc|imm32|kernel32|mfplat|ntdll|ole32|oleaut32|propsys|setupapi|shell32|user32|userenv|version|winmm|ws2_32)\.dll'
+system='(api-ms-win-[a-z0-9-]+|advapi32|bcrypt|bcryptprimitives|comctl32|d2d1|d3d11|dcomp|dwmapi|dwrite|dxgi|gdi32|icuuc|imm32|kernel32|mfplat|ntdll|ole32|oleaut32|propsys|setupapi|shell32|user32|userenv|version|winmm|ws2_32|wtsapi32)\.dll'
 for machine in x86_64 aarch64; do
-    scripts/dev/windows $machine build --release --locked -p omaportal-client -p omaportal-launcher
+    scripts/dev/windows $machine build --release --locked -p omaportal-client -p omaportal-launcher -p omaportal-host
     name=omaportal-${version% *}-windows-$machine
     package=$stage/$name
     mkdir "$package"
     programs=$CARGO_TARGET_DIR/$machine-pc-windows-gnullvm/release
-    for program in omaportal omaportal-launcher; do
+    for program in omaportal omaportal-launcher omaportal-host; do
         llvm-strip -o "$package/$program.exe" "$programs/$program.exe"
         libraries=$(llvm-readobj --coff-imports "$package/$program.exe" | sed -n 's/^  Name: //p')
         if grep -vixE "$system" <<< "$libraries"; then echo "$program needs these, which Windows doesn't have." >&2; exit 1; fi
@@ -28,7 +29,8 @@ for machine in x86_64 aarch64; do
     done
     # The same, for whom a console would only be in the way.
     llvm-objcopy --subsystem=windows "$package/omaportal.exe" "$package/omaportal-viewer.exe"
-    cp LICENSE THIRD_PARTY_NOTICES.md packaging/install.ps1 "$package/"
+    llvm-objcopy --subsystem=windows "$package/omaportal-host.exe" "$package/omaportal-share.exe"
+    cp LICENSE THIRD_PARTY_NOTICES.md packaging/install.ps1 packaging/windows-setup.ps1 "$package/"
     # Notifications can't take their icon from a program. The largest picture is the last one.
     python3 - windows/omaportal.ico "$package/omaportal.png" <<'PYTHON'
 import struct

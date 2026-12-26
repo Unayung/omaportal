@@ -46,6 +46,13 @@ param([switch]$Uninstall)
         }
     }
 
+    # What answers other computers goes on for a while after they have asked. It says nothing
+    # if it isn't there.
+    function Stop-Answers {
+        $ErrorActionPreference = 'Continue'
+        if (Test-Path "$folder\omaportal-host.exe") { & "$folder\omaportal-host.exe" --bridge retire 2>$null }
+    }
+
     function Remove-Old {
         Get-ChildItem $folder -Filter *.old | Remove-Item -Force -ErrorAction SilentlyContinue
     }
@@ -55,6 +62,7 @@ param([switch]$Uninstall)
         Remove-Old
         $files = (Get-ChildItem $From -File).Name
         foreach ($name in $files) { Copy-Item "$From\$name" "$folder\$name.new" -Force }
+        Stop-Answers
         foreach ($name in $files) {
             # Programs that run can't be replaced, but they can get out of the way.
             if (Test-Path "$folder\$name") { Move-Item "$folder\$name" "$folder\$name.$PID.old" -Force }
@@ -82,6 +90,7 @@ param([switch]$Uninstall)
         foreach ($name in $about.Keys) { Set-ItemProperty $entry $name $about[$name] }
 
         Write-Host "Installed Omaportal $version. Open it from the Start menu, or run omaportal setup to connect another computer."
+        Write-Host 'To open the windows of this one elsewhere, run omaportal share.'
         if (-not (Get-Command ssh.exe -ErrorAction SilentlyContinue)) {
             Write-Host 'It also needs the OpenSSH Client. Add it in the settings of Windows, under Optional features.'
         }
@@ -91,13 +100,17 @@ param([switch]$Uninstall)
     }
 
     function Uninstall-Package {
+        Stop-Answers
         if (Get-Process | Where-Object { $_.Path -like "$folder\*" }) { throw 'Close the windows of Omaportal first.' }
         # What people have pinned doesn't work anymore, either.
         $shell = New-Object -ComObject WScript.Shell
         Get-ChildItem $menu -Filter *.lnk | Where-Object { $shell.CreateShortcut($_.FullName).TargetPath -like "$folder\*" } | Remove-Item
         Set-Commands { param($before) $before -ne $folder }
-        Remove-Item $entry, 'HKCU:\Software\Classes\AppUserModelId\io.github.unayung.omaportal' -Recurse -ErrorAction SilentlyContinue
+        $sockets = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'omaportal\run'
+        Remove-Item 'HKCU:\Software\Classes\AppUserModelId\io.github.unayung.omaportal', $sockets -Recurse -Force -ErrorAction SilentlyContinue
         Remove-Item $folder -Recurse -Force
+        # As long as something is left, people can try again.
+        Remove-Item $entry -Recurse -Force -ErrorAction SilentlyContinue
         Write-Host 'Removed Omaportal. Kept its settings and your SSH configuration.'
     }
 

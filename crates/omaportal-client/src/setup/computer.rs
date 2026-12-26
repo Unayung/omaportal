@@ -2,12 +2,13 @@
 //! go there over SSH, so that it needs nothing of Omaportal beforehand.
 use super::{
     here::Source,
-    line::Line,
+    line::{self, Line},
     linux, mac,
     terminal::{Progress, Said, converse},
+    windows,
 };
 use crate::trouble;
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use std::{
     collections::HashMap,
     io::{self, Read},
@@ -18,15 +19,7 @@ use std::{
 pub enum System {
     Mac,
     Linux,
-}
-impl System {
-    fn steps(self) -> [&'static str; 2] {
-        let source = include_str!("../../../../packaging/setup-source");
-        match self {
-            Self::Mac => [source, include_str!("../../../../packaging/mac-setup")],
-            Self::Linux => [source, include_str!("../../../../packaging/linux-setup")],
-        }
-    }
+    Windows,
 }
 
 /// What a step found out, line by line: `word=value`.
@@ -47,15 +40,20 @@ fn quoted(word: &str) -> String {
     format!("'{}'", word.replace('\'', r"'\''"))
 }
 
-/// A step as the other computer's bash gets it. What follows on standard input
+/// A step as the other computer's shell gets it. What follows on standard input
 /// belongs to the step.
 fn script(system: System, step: &[&str], env: &[(&str, &str)]) -> String {
+    let source = include_str!("../../../../packaging/setup-source");
+    let steps = match system {
+        System::Mac => include_str!("../../../../packaging/mac-setup"),
+        System::Linux => include_str!("../../../../packaging/linux-setup"),
+        System::Windows => return windows::script(step),
+    };
     let exports = env
         .iter()
         .map(|(key, value)| format!("export {key}={}\n", quoted(value)));
     let words: Vec<_> = step.iter().map(|word| quoted(word)).collect();
     let (exports, words) = (exports.collect::<String>(), words.join(" "));
-    let [source, steps] = system.steps();
     format!("{exports}omaportal_step() {{\n{source}\n{steps}\n}}\nomaportal_step {words}; exit\n")
 }
 
@@ -78,7 +76,8 @@ impl<'s> Computer<'s> {
         let system = match line.system() {
             "Darwin" => System::Mac,
             "Linux" => System::Linux,
-            _ => bail!("{name} runs neither macOS nor Linux."),
+            line::WINDOWS => System::Windows,
+            _ => bail!("{name} runs neither macOS, Linux nor Windows."),
         };
         Self {
             name,
@@ -138,10 +137,20 @@ impl<'s> Computer<'s> {
     ) -> Result<Said> {
         let apps = self.apps.as_deref().map(|apps| ("OMAPORTAL_APP_DIR", apps));
         let env: Vec<_> = env.iter().copied().chain(apps).collect();
-        let input = io::Cursor::new(script(self.system, step, &env)).chain(data);
+        let input = io::Cursor::new(script(self.system, step, &env));
         let said = match &self.line {
-            Some(line) => line.run("/bin/bash -s", input, heard)?,
-            None => converse(Command::new("/bin/bash").arg("-s"), input, heard)?,
+            Some(line) => {
+                let shell = match self.system {
+                    System::Windows => windows::SHELL,
+                    _ => "/bin/bash -s",
+                };
+                line.run(shell, input.chain(data), heard)?
+            }
+            None => converse(
+                Command::new("/bin/bash").arg("-s"),
+                input.chain(data),
+                heard,
+            )?,
         };
         ensure!(said.status.success(), "{}", said.reason());
         Ok(said)
@@ -205,6 +214,7 @@ impl<'s> Computer<'s> {
         let result = match self.system {
             System::Mac => mac::install(self, others)?,
             System::Linux => linux::install(self)?,
+            System::Windows => windows::install(self)?,
         };
         if result.is_some() {
             println!("{name}: installed version {version}.");
@@ -218,6 +228,7 @@ impl<'s> Computer<'s> {
         match self.system {
             System::Mac => mac::prepare(self),
             System::Linux => linux::prepare(self).map(|()| true),
+            System::Windows => windows::prepare(self).map(|()| true),
         }
     }
 
@@ -242,6 +253,18 @@ impl Work<'_, '_> {
         let progress = &mut self.progress;
         self.computer
             .talk(step, &[], data, |line| progress.line(line))
+    }
+
+    /// Gives a file to a program of the other computer.
+    pub fn send(&mut self, command: &str, file: impl Read + Send) -> Result<()> {
+        let line = self
+            .computer
+            .line
+            .as_ref()
+            .context("Not another computer")?;
+        let said = line.run(command, file, |line| self.progress.line(line))?;
+        ensure!(said.status.success(), "{}", said.reason());
+        Ok(())
     }
 }
 

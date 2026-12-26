@@ -186,6 +186,38 @@ LINUX_TOOLS = {
     """,
     **{name: "exit 0" for name in ("cc", "c++", "make", "cmake", "nasm")},
 }
+# Windows has another shell, which gets every step line by line. This one does what the
+# steps in packaging/windows-setup.ps1 do.
+POWERSHELL = """#!/usr/bin/env python3
+import re, shutil, sys
+from pathlib import Path
+first = sys.stdin.readline()
+lines = [sys.stdin.readline() for _ in range(int(re.search(r"1\\.\\.(\\d+) ", first)[1]))]
+assert lines[0].startswith("#") and lines[-1] == "}\\n", lines[-1]
+step, *words = re.findall("'([^']*)'", first.rpartition("))")[2])
+home = Path.home()
+installed = home / "installed"
+if step == "probe":
+    print("arch=x86_64")
+    if installed.exists():
+        print("version={}\\nsource={}".format(*installed.read_text().split()))
+elif step == "install":
+    folder = home / words[0]
+    installed.write_bytes(next(folder.glob("omaportal-*/version")).read_bytes())
+    shutil.rmtree(folder)
+elif step == "desktop":
+    print("desktop=" + ("yes" if (home / "allowed").exists() else "later"))
+elif step == "accept":
+    (home / ".ssh").mkdir()
+    (home / ".ssh/authorized_keys").write_text(words[0] + "\\n")
+else:
+    sys.exit("Unknown step")
+"""
+CMD = """#!/bin/bash
+[[ "$1 $2" =~ ^"/c rmdir /s /q "([a-z0-9-]+)" 2>nul & mkdir "([a-z0-9-]+)" & tar -xzf - -C " ]] || exit 9
+folder=${BASH_REMATCH[1]}
+[ "$folder" = "${BASH_REMATCH[2]}" ] && cd "$HOME" && rm -rf "./$folder" && mkdir "$folder" && tar -xzf - -C "$folder"
+"""
 # What a connection finds depends on the first line of the computer's "state", which
 # is gone after that. A socket is a file that says that somebody has signed in.
 SSH = """#!/usr/bin/env python3
@@ -245,6 +277,8 @@ said = dict(
     refused=f"ssh: connect to host {host} port 22: Connection refused",
     silent=f"ssh: connect to host {host} port 22: Operation timed out",
 )
+if (place / "windows").exists() and "-oLogLevel=DEBUG1" in options:
+    print("debug1: Remote protocol version 2.0, remote software version OpenSSH_for_Windows_9.5", file=sys.stderr)
 if now in said:
     # A change over there takes a while.
     if now != "changed":
@@ -385,6 +419,14 @@ class Lab(unittest.TestCase):
         home = self.computer(name, state, LINUX_TOOLS)
         (home / "processor").write_text(f"{processor or os.uname().machine}\n")
         (home / "allowed").touch()
+        return home
+
+    def windows(self, name, state="ready"):
+        home = self.computer(name, state, {})
+        script(home / ".cargo/bin/powershell", POWERSHELL)
+        script(home / ".cargo/bin/cmd", CMD)
+        for mark in ("processor", "windows"):
+            (home / mark).touch()
         return home
 
     def save(self, *hosts):
