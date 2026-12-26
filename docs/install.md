@@ -33,8 +33,12 @@ and run `./install-linux` in it.
 ### On a Mac
 
 Use macOS 15 or newer and Apple silicon. For a Mac with an Intel processor, [build the
-app](#build-the-mac-app). It goes to `~/Applications`, and your Mac
-[signs it](#who-signs-the-app) with a key of its own.
+app](#build-the-mac-app). It goes to `~/Applications`. Apple has
+[checked it](#who-signs-the-app), so it opens without a warning.
+
+Without the script, download `omaportal-VERSION-macos-arm64.tar.gz` from the same place,
+open it and move **Omaportal** into the Applications folder of your home. Other computers
+don't find it anywhere else. macOS asks once whether to open something from the internet.
 
 The app is also the command. Where this guide says `omaportal`, use
 `~/Applications/Omaportal.app/Contents/MacOS/omaportal`, or make a short name for it:
@@ -169,11 +173,11 @@ use, take a test document without sensitive content and leave it unlocked.
 | A release for the Mac | The same app | The programs of the same release |
 | What you built yourself | The same app from a Mac with the same processor, else it builds the app | The same programs from a computer with the same processor, else it builds them |
 
-A Mac only needs to [sign](#who-signs-the-app) an app that is ready. To build one, it
-gets the source in `~/Library/Caches/omaportal`. That takes Xcode Command Line Tools
-(`xcode-select --install`), Rust and Opus. If the last two are missing, it offers to
-install them with Homebrew. If one of your other Macs with the same processor has
-everything, that one builds the app.
+A Mac installs an app that is ready, and [signs it](#who-signs-the-app) if nobody has. To
+build one, it gets the source in `~/Library/Caches/omaportal`. That takes Xcode Command
+Line Tools (`xcode-select --install`), Rust and Opus. If the last two are missing, it
+offers to install them with Homebrew. If one of your other Macs with the same processor
+has everything, that one builds the app.
 
 A computer with Linux gets everything in `~/.local/lib/omaportal`, as if you had
 installed it there. If its system is too old for the programs, or has another processor
@@ -234,14 +238,21 @@ Omaportal uses what both versions know.
 
 ### Who signs the app
 
-macOS ties permissions to the app's signature. An installed app keeps its
-signer: your Apple Development identity if it had one, else a key made for this
-purpose on the Mac. It is in `~/Library/Application Support/Omaportal`, can
-sign code only, and no other Mac trusts it. With either one, permissions
-survive updates. The first update of an app that was signed ad hoc has to ask
-for them once more. If an identity needs the login keychain, macOS refuses to
-use it over SSH while that keychain is locked. Then choose between the Mac’s own
-key and running `./build.sh` on the Mac.
+macOS ties permissions to the app's signature. A release has the signature of its
+developer, and Apple has checked it. This signature is the same on every Mac, so
+permissions survive updates.
+
+An app that you build gets its signature on your Mac, from your Apple Development
+identity if you have one, else from a key made for this purpose. It is in
+`~/Library/Application Support/Omaportal`, can sign code only, and no other Mac
+trusts it. With either one, permissions survive updates, too. The first update of
+an app that was signed ad hoc has to ask for them once more. If an identity needs
+the login keychain, macOS refuses to use it over SSH while that keychain is
+locked. Then choose between the Mac’s own key and running `./build.sh` on the Mac.
+
+An installed app keeps its signer, even if a release replaces what you built. With
+`OMAPORTAL_NEW_SIGNER=1` in front of the last `sh` of the installer, it gets the
+signature of the release. macOS then asks for the permissions again.
 
 ## When a computer can't be reached
 
@@ -534,7 +545,8 @@ or submits anything. Without a deployment target, the minimum OS is the
 builder's. For an older one, build all native dependencies including static Opus
 for that target and test on that OS. A Mac that gets the app from `omaportal
 setup` [signs it itself](#who-signs-the-app). Don't pass the ad hoc ZIP on or
-bypass Gatekeeper.
+bypass Gatekeeper. For others, [sign it as its developer](#developer-id-release-checklist)
+before you go on with the Linux package.
 
 ### The Linux package
 
@@ -591,46 +603,27 @@ and publish it by hand.
 
 Only an authorized maintainer should proceed after reviewing redistribution
 rights, notices, matching source availability, supported OS versions and
-clean-machine tests. Bump the release version and Mac bundle build number.
-Use a **Developer ID Application** identity from
-`security find-identity -v -p codesigning` and a separately provisioned
-`notarytool` Keychain profile. Set `DEVELOPER_ID` to the selected certificate
-hash and `NOTARY_PROFILE` to that profile's name. Keep credentials out of the
-repository and shell history. After `ditto -x -k dist/*.zip check`, run
+clean-machine tests. It takes a **Developer ID Application** certificate and a login
+for Apple's notary service in the keychain of the Mac. The second of these commands
+asks for the login and saves it as NAME:
 
 ```sh
-app=check/Omaportal.app
-for bundle in "$app/Contents/Helpers/Omaportal Links.app" "$app"; do
-    codesign --force --sign "${DEVELOPER_ID:?}" --options runtime --timestamp "$bundle"
-done
-codesign --verify --deep --strict --verbose=2 "$app"
-codesign -dv --verbose=4 "$app"
-ditto -c -k --keepParent "$app" submission.zip
-xcrun notarytool submit submission.zip --keychain-profile "${NOTARY_PROFILE:?}" --wait
+security find-identity -v -p codesigning
+xcrun notarytool store-credentials NAME
 ```
 
-Check the authority, team, timestamp and runtime flag before submission.
-The last command uploads to Apple. Require **Accepted**. Otherwise inspect
-`xcrun notarytool log "$SUBMISSION_ID" --keychain-profile "$NOTARY_PROFILE"`
-with the returned ID and resolve the findings. Staple the accepted app,
-then recreate the ZIP and checksums because stapling changes the bundle.
+Keep credentials out of the repository and shell history. Everybody who gets the app
+can read the name on the certificate. After `packaging/macos` and before
+`packaging/linux`, run this in Terminal on the Mac. Over SSH, macOS keeps the login
+keychain locked.
 
 ```sh
-xcrun stapler staple "$app"
-xcrun stapler validate "$app"
-codesign --verify --deep --strict "$app"
-spctl --assess --type execute --verbose=4 "$app"
-release=${app##*/}
-version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
-arch=$(lipo -archs "$app/Contents/MacOS/omaportal")
-zip="omaportal-$version-macos-$arch.zip"
-ditto -c -k --keepParent "$app" "$zip"
-shasum -a 256 "$zip" > "$zip.sha256"
-shasum -a 256 -c "$zip.sha256"
-ditto -x -k "$zip" final
-xcrun stapler validate "final/$release"
-spctl --assess --type execute --verbose=4 "final/$release"
+NOTARY_PROFILE=NAME ./packaging/notarize "$PWD/dist"
 ```
+
+It signs the app in the `.tar.gz` with the hardened runtime and a timestamp, uploads
+it to Apple, waits for the answer and staples that to the app. Then it asks Gatekeeper
+and puts the app back into the `.tar.gz`. If Apple refuses, it shows the findings.
 
 Test a quarantined copy on a clean Mac of each supported version. Check the
 expected signing team independently and verify first launch, permissions,

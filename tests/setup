@@ -18,7 +18,7 @@ import time
 import unittest
 
 from manager_fixture import MAC
-from setup_fixture import APPLE, CARGO, Lab, certificate, script
+from setup_fixture import APPLE, CARGO, DEVELOPER, Lab, certificate, script
 
 # Other computers with Linux run its installer, which only that system has.
 linux = unittest.skipIf(MAC, "requires Linux")
@@ -451,6 +451,32 @@ class Macs(Lab):
         self.bring_app()
         text = self.run_tool("update")
         self.assertIn("It said: the codesign_allocate helper tool cannot be found", text)
+
+    def test_a_release_keeps_its_signature(self):
+        self.save("studio")
+        (self.studio / "allowed").touch()
+        installed = self.studio / "Applications/Omaportal.app/Contents/_CodeSignature/signer"
+        # The next one has the same signer, so macOS asks nothing.
+        for change in (b"The first one", b"The next one"):
+            self.change_source("README.md", change)
+            self.bring_app(signer=DEVELOPER)
+            self.assertNotIn("permissions", self.run_tool("update"))
+            self.assertEqual(self.app(), (self.id, DEVELOPER))
+        self.assertFalse((self.studio / "Library/Application Support/Omaportal").exists())
+        # Neither does it for an app that has another signer.
+        installed.write_text(CERTIFICATE)
+        self.change_source("README.md", b"Changed")
+        self.bring_app(signer=DEVELOPER)
+        self.assertNotIn("permissions", self.run_tool("update"))
+        self.assertEqual(self.app(), (self.id, CERTIFICATE))
+        self.assertEqual(self.lines("studio/events"), [])
+        # A release of somebody else is a new app to macOS.
+        installed.write_text("B" * 40)
+        self.change_source("README.md", b"Changed again")
+        self.bring_app(signer=DEVELOPER)
+        self.assertIn("Kept the installed version", self.run_tool("update", answers="n\n", code=1))
+        self.run_tool("update", answers="y\n")
+        self.assertEqual(self.app(), (self.id, DEVELOPER))
 
     def test_an_app_that_does_not_fit_stays_here(self):
         self.save("studio")

@@ -239,6 +239,7 @@ packaging/linux
 packaging/linux-setup
 packaging/mac-setup
 packaging/macos
+packaging/notarize
 packaging/setup-source
 scripts/alpha-source
 scripts/alpha-source.files

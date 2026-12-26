@@ -47,7 +47,7 @@ main() {
         "./${name%.tar.gz}/install-linux"
         return
     fi
-    # The Mac signs the app with a key of its own, as it does for "omaportal setup".
+    # The same as in "omaportal setup". It leaves a developer's signature as it is.
     source=Omaportal.app/Contents/Resources/source.tar.gz
     tar -xzOf "$name" $source | tar -xzf - packaging/mac-setup
     packaging/mac-setup adopt "" < "$name" >/dev/null

@@ -102,9 +102,11 @@ signer() {
     if [[ -n $apple && ($needed == '' || $needed == *anchor\ apple*) ]]; then echo "$apple"; else identity; fi
 }
 
-# Signs an app, so that macOS knows it again after the next update.
+# Signs an app, so that macOS knows it again after the next update. What comes
+# after the app goes to codesign.
 sign() {
-    local chosen identity keychain bundle home=$HOME quietly=() named
+    local new=$1 chosen identity keychain bundle home=$HOME quietly=() named
+    shift
     chosen=$(set -e; signer)
     { read -r identity; read -r keychain || true; } <<<"$chosen"
     # At least up to macOS 15, codesign only finds a keychain that is on the
@@ -121,19 +123,27 @@ sign() {
         quietly=(sandbox-exec -p '(version 1)(allow default)
             (deny process-exec (literal "/usr/bin/codesign_allocate"))')
     fi
-    for bundle in "$1"/Contents/MacOS/omaportal-* "$1/Contents/Helpers/Omaportal Links.app" "$1"; do
+    for bundle in "$new"/Contents/MacOS/omaportal-* "$new/Contents/Helpers/Omaportal Links.app" "$new"; do
         [[ -e $bundle ]] || continue
         named=()
         if [[ $bundle == */MacOS/* ]]; then named=(--identifier "io.github.unayung.omaportal.${bundle##*-}"); fi
-        HOME=$home ${quietly[@]+"${quietly[@]}"} codesign --force --sign "$identity" \
+        HOME=$home ${quietly[@]+"${quietly[@]}"} codesign --force --sign "$identity" "$@" \
             ${named[@]+"${named[@]}"} ${keychain:+--keychain "$keychain"} "$bundle"
     done
 }
 
-# Signs and installs an app that nobody has signed yet, from an archive on
-# standard input. Unless this Mac built it, its earlier builds are of no use now.
+# Installs an app from an archive on standard input, and signs it if nobody has.
+# Unless this Mac built it, its earlier builds are of no use now.
 adopt() {
-    local identity code reason='' new="$work/app/Omaportal.app"
+    local identity code needed reason='' new="$work/app/Omaportal.app"
+    # A release has the signature of a developer whom Apple knows. It is the same
+    # on every Mac, so it stays, unless that would cost the installed app its
+    # permissions.
+    local published='anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13]'
+    if [[ -d $app && ${OMAPORTAL_NEW_SIGNER:-} != 1 ]]; then
+        needed=$(requirement "$app")
+        published+=${needed:+" and ($needed)"}
+    fi
     if [[ ${2:-} != built ]]; then rm -rf "$work"; fi
     mkdir -p "$work"
     cat > "$work/app.tar.gz"
@@ -144,6 +154,7 @@ adopt() {
         mkdir "$work/app"
         tar -xzf "$work/app.tar.gz" -C "$work/app"
         codesign --verify --deep --strict "$new"
+        if codesign --verify -R="$published" "$new" 2>/dev/null; then break; fi
         if [[ $identity == none ]]; then
             printf 'signature=adhoc\nreason=%s\n' "${reason##*$'\n'}"
             break
@@ -219,7 +230,8 @@ install() {
 
 case ${1:-} in
     probe | signer) "$1" ;;
-    sign | unpack | build) "$1" "$2" ;;
+    sign) sign "${@:2}" ;;
+    unpack | build) "$1" "$2" ;;
     adopt) adopt "$2" "${3:-}" ;;
     install) install "${2:-}" ;;
     fetch) cat "$work/omaportal.tar.gz" ;;
@@ -234,5 +246,5 @@ case ${1:-} in
         "$app/Contents/MacOS/omaportal" --bridge retire >/dev/null 2>&1 || true
         "$app/Contents/MacOS/omaportal" --bridge status
         ;;
-    *) fail "Usage: packaging/mac-setup probe | signer | sign APP | install [APP]" ;;
+    *) fail "Usage: packaging/mac-setup probe | signer | sign APP [OPTION...] | install [APP]" ;;
 esac

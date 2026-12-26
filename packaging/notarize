@@ -1,0 +1,43 @@
+#!/bin/bash
+# Sign the app from packaging/macos as its developer and have Apple check it, so
+# that it opens on every Mac without a warning. This uploads the app to Apple. Run
+# it in Terminal on the Mac, because both need the keychain of whoever is there:
+#
+#   NOTARY_PROFILE=NAME packaging/notarize OUTPUT_DIRECTORY
+#
+# NAME is what "xcrun notarytool store-credentials NAME" has saved the login at
+# Apple as. The certificate is the first "Developer ID Application" in the
+# keychain, unless DEVELOPER_ID has the hash of another one.
+set -euo pipefail
+[[ $# == 1 && -d $1 && -n ${NOTARY_PROFILE:-} ]] || { echo "Usage: NOTARY_PROFILE=NAME $0 OUTPUT_DIRECTORY" >&2; exit 2; }
+fail() { echo "$1" >&2; exit 1; }
+out=$(cd "$1" && pwd -P)
+cd "$(dirname "$0")/.."
+packages=("$out"/omaportal-*-macos-*.tar.gz)
+package=${packages[0]}
+[[ ${#packages[@]} == 1 && -f $package ]] || fail "packaging/macos has to leave one package in $out"
+identity=${DEVELOPER_ID:-$(security find-identity -v -p codesigning | awk '/"Developer ID Application:/ {print $2; exit}')}
+[[ -n $identity ]] || fail 'This keychain has no certificate for "Developer ID Application".'
+stage=$(mktemp -d "$out/.omaportal.XXXXXXXX")
+trap 'rm -rf "$stage"' EXIT
+tar -xzf "$package" -C "$stage"
+app="$stage/Omaportal.app"
+echo "Signing ${package##*/}"
+# Apple asks for both. The app needs no exception from the first one.
+OMAPORTAL_SIGN=$identity packaging/mac-setup sign "$app" --options runtime --timestamp
+codesign --verify --deep --strict "$app"
+ditto -c -k --norsrc --keepParent "$app" "$stage/app.zip"
+echo "Apple is checking it, which takes some minutes"
+login=(--keychain-profile "$NOTARY_PROFILE")
+answer=$(xcrun notarytool submit "$stage/app.zip" "${login[@]}" --wait --output-format json)
+if [[ $(plutil -extract status raw - <<<"$answer") != Accepted ]]; then
+    xcrun notarytool log "$(plutil -extract id raw - <<<"$answer")" "${login[@]}" >&2
+    fail "Apple has not accepted it."
+fi
+# What it says comes along with the app, for Macs that can't ask Apple.
+xcrun stapler staple -q "$app"
+codesign --verify --deep --strict "$app"
+spctl --assess --type execute --verbose "$app"
+COPYFILE_DISABLE=1 tar --no-xattrs --uid 0 --gid 0 --uname '' --gname '' -czf "$stage/new.tar.gz" -C "$stage" Omaportal.app
+mv -f "$stage/new.tar.gz" "$package"
+echo "Ready for a release: $package"

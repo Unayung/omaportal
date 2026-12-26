@@ -21,6 +21,7 @@ from manager_fixture import BINARY, MAC
 
 ROOT = Path(__file__).resolve().parents[1]
 APPLE = "A" * 40
+DEVELOPER = "D" * 40
 
 
 def certificate(mac):
@@ -113,7 +114,9 @@ mac = Path(__file__).parents[2]
 target = Path(args[-1])
 folder = target / "Contents/_CodeSignature"
 signer = (folder / "signer").read_text() if folder.exists() else None
-rule = {{None: None, "-": 'cdhash H"1234"', "{APPLE}": 'identifier "io.github.unayung.omaportal" and anchor apple generic'}}.get(
+published = "anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13]"
+rule = {{None: None, "-": 'cdhash H"1234"', "{APPLE}": 'identifier "io.github.unayung.omaportal" and anchor apple generic',
+         "{DEVELOPER}": 'identifier "io.github.unayung.omaportal" and anchor apple generic and certificate leaf[subject.OU] = TEAM'}}.get(
     signer, f'identifier "io.github.unayung.omaportal" and certificate leaf = H"{{signer}}"')
 if "--sign" in args:
     identity = args[args.index("--sign") + 1]
@@ -140,6 +143,8 @@ elif "-dv" in args:
 else:
     assert "--verify" in args
     wanted = [a[3:] for a in args if a.startswith("-R=")]
+    if signer == "{DEVELOPER}":
+        wanted = [w.removeprefix(published).removeprefix(" and (").removesuffix(")") or rule for w in wanted]
     sys.exit(0 if signer and all(w == rule for w in wanted) else 3)
 """
 SECURITY = f"""
@@ -442,7 +447,7 @@ class Lab(unittest.TestCase):
                 tar.addfile(member, io.BytesIO(content))
         (self.lib / "version").write_text(identify(path))
 
-    def bring_app(self, minimum="15.0", source=None):
+    def bring_app(self, minimum="15.0", source=None, signer="-"):
         """An app that was built elsewhere comes with this version."""
         app = self.root / "elsewhere/Omaportal.app"
         shutil.rmtree(app.parent, ignore_errors=True)
@@ -451,7 +456,7 @@ class Lab(unittest.TestCase):
         for bundle, program in ((app, "omaportal"), (app / "Contents/Helpers/Omaportal Links.app", "Omaportal Links")):
             (bundle / "Contents/MacOS").mkdir(parents=True)
             (bundle / "Contents/_CodeSignature").mkdir()
-            (bundle / "Contents/_CodeSignature/signer").write_text("-")
+            (bundle / "Contents/_CodeSignature/signer").write_text(signer)
             (bundle / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
             script(bundle / "Contents/MacOS" / program, PROGRAM)
         script(app / "Contents/MacOS/omaportal-viewer", PROGRAM)
