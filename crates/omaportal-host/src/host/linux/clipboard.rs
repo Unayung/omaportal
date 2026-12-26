@@ -19,6 +19,7 @@ use std::{
     sync::{
         Arc, Condvar, Mutex, MutexGuard, OnceLock,
         atomic::{AtomicBool, Ordering::Relaxed},
+        mpsc,
     },
     thread,
     time::{Duration, Instant, SystemTime},
@@ -26,7 +27,11 @@ use std::{
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle, delegate_noop, event_created_child,
     globals::{GlobalListContents, registry_queue_init},
-    protocol::{wl_callback::WlCallback, wl_registry, wl_seat::WlSeat},
+    protocol::{
+        wl_callback::{self, WlCallback},
+        wl_registry,
+        wl_seat::WlSeat,
+    },
 };
 use wayland_protocols_wlr::data_control::v1::client::{
     zwlr_data_control_device_v1::{self as device, ZwlrDataControlDeviceV1 as Device},
@@ -479,11 +484,13 @@ impl Board {
         let (formats, data) = unpacked(packet)?;
         let state = State::Here(Arc::new(data));
         self.put(Gift::new(0, formats, packet[0] == b'P', state));
-        // The key takes another way to Hyprland, and must not overtake this.
-        let mut queue = self.connection.new_event_queue::<Events>();
-        self.connection.display().sync(&queue.handle(), ());
-        queue.roundtrip(&mut Events::default())?;
-        Ok(())
+        // The key takes another way to Hyprland, and must not overtake this. The thread
+        // with the events reads the answer: A second one that reads can miss it.
+        let (done, answer) = mpsc::channel();
+        self.connection.display().sync(&self.handle, done);
+        self.connection.flush()?;
+        let answer = answer.recv_timeout(PATIENCE);
+        answer.context("Hyprland doesn't answer")
     }
 }
 
@@ -578,9 +585,21 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Events {
     ) {
     }
 }
+impl Dispatch<WlCallback, mpsc::Sender<()>> for Events {
+    fn event(
+        _: &mut Self,
+        _: &WlCallback,
+        _: wl_callback::Event,
+        done: &mpsc::Sender<()>,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        // Whoever asked may have given up.
+        let _ = done.send(());
+    }
+}
 delegate_noop!(Events: Manager);
 delegate_noop!(Events: ignore WlSeat);
-delegate_noop!(Events: ignore WlCallback);
 
 /// An app that asks for nothing gets the end at once.
 fn hand(gift: &Gift, format: &str, app: OwnedFd) {
@@ -598,6 +617,7 @@ fn hand(gift: &Gift, format: &str, app: OwnedFd) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::host::output::{OUTPUT, Output};
 
     fn gift(formats: &'static [&'static str], state: State) -> Gift {
         let gift = Gift::new(7, formats, false, state);
@@ -664,6 +684,23 @@ mod tests {
         assert_eq!(gift.leaves(), before);
         gift.before = Some(b"text/plain".to_vec());
         assert_eq!(gift.leaves(), None);
+    }
+
+    #[test]
+    #[ignore = "takes the clipboard away from whoever uses this computer"]
+    fn every_paste_gets_through() {
+        OUTPUT.get_or_init(|| Output::new(false));
+        watch();
+        let (done, pastes) = mpsc::channel();
+        thread::spawn(move || {
+            for i in 0..5000 {
+                done.send(import(format!("T{i}").as_bytes())).unwrap();
+            }
+        });
+        for i in 0..5000 {
+            let imported = pastes.recv_timeout(Duration::from_secs(2));
+            assert_eq!(imported, Ok(true), "paste {i}");
+        }
     }
 
     #[test]
