@@ -75,36 +75,30 @@ page, and Chromium on Omarchy doesn't. One letter in Neovim fixes it.
 
 ## Install
 
-There is no release yet. Until then, the computer that you sit at builds Omaportal from
-its source, which takes some minutes. From there, `omaportal setup` brings it to the
-others.
+Two commands on the computer that you sit at do it. The second one also installs
+Omaportal on the other one and says what is left for you to do there. Nothing has to be
+compiled.
 
 ### 1. Install it here
 
-**On Omarchy** or another Arch Linux, as your own user. Leave out `rust` if you have it from
-rustup:
+Use a Mac with Apple silicon and macOS 15 or newer, or a Wayland desktop on an x86-64 or
+ARM computer with Debian 13, Ubuntu 26.04, Fedora 44, Arch Linux or something newer. As
+your own user, without root, run
 
 ```sh
-sudo pacman -S --needed base-devel git rust cmake nasm python openssh desktop-file-utils \
-    sdl3 cairo ffmpeg fontconfig freetype2 libxkbcommon libxkbcommon-x11
-git clone --single-branch https://github.com/Unayung/omaportal && cd omaportal
-./install-linux
+curl -fsSL https://github.com/Unayung/omaportal/releases/latest/download/install.sh | sh
 ```
 
-Debian 13, Ubuntu 26.04 and Fedora 44 work, too. They have [other names for these
-packages](docs/install.md#from-source).
+On [Windows 11](docs/windows.md), run this in PowerShell instead:
 
-**On a Mac** with macOS 15 or newer, Xcode's Command Line Tools and
-[Homebrew](https://brew.sh):
-
-```sh
-brew install rust opus
-git clone --single-branch https://github.com/Unayung/omaportal && cd omaportal
-./build.sh
+```powershell
+irm https://github.com/Unayung/omaportal/releases/latest/download/install.ps1 | iex
 ```
 
-**On Windows 11**, Omaportal comes [from a computer with
-Linux](docs/windows.md#build-it-yourself) until there is a release.
+If something is missing, it names the command that gets it. There is also [a
+package for Arch Linux](docs/install.md#as-a-package-of-arch-linux) and [a way to build
+everything yourself](docs/install.md#from-source), which a Mac with an Intel processor
+needs.
 
 ### 2. Let it reach the other one
 
@@ -113,7 +107,8 @@ The two talk over SSH, which gives you a shell on the other computer.
 - On a Mac, open **System Settings → General → Sharing** and turn on **Remote Login**,
   for your account only.
 - On Omarchy, press Super+Space and choose **Setup → Security → SSHD**.
-- On Windows 11, run [`omaportal share`](docs/windows.md#open-its-windows-elsewhere).
+- On Windows, install Omaportal first and run [`omaportal
+  share`](docs/windows.md#open-its-windows-elsewhere).
 
 ### 3. Connect them
 
@@ -125,20 +120,18 @@ omaportal setup sam@studio.local
 ```
 
 It creates an SSH key if you have none, has you compare the fingerprint of the other
-computer and installs Omaportal there. If that one has another system or processor, it
-builds the programs itself. Setup says what it lacks for that and offers to get it. On a
-Mac, it then opens a window. Allow **Screen & System Audio Recording** and
-**Accessibility** in it. No developer account is required. [What it does in
-detail](docs/install.md#connect-another-computer).
+computer and installs Omaportal there. On a Mac, it then opens a window. Allow **Screen
+& System Audio Recording** and **Accessibility** in it. No developer account is
+required. [What it does in detail](docs/install.md#connect-another-computer).
 
 ### Update or remove it
+
+A mirror says when one of the computers has an older Omaportal. This brings both to the
+latest release:
 
 ```sh
 omaportal update
 ```
-
-On Linux, this gets the newest source, builds it and brings it to the others. On a Mac, run
-`git pull && ./build.sh` in the source first.
 
 To remove it, run `~/.local/lib/omaportal/install-linux --uninstall` on Linux. On a Mac,
 move **Omaportal** from the Applications folder of your home to the Trash. On Windows,

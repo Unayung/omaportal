@@ -6,10 +6,6 @@ windows of a computer with Windows](#open-its-windows-elsewhere).
 
 ## Install
 
-> **There is no release yet**, so the command below finds nothing to download. Until then,
-> [build the package](#build-it-yourself) on a computer with Linux, copy it over and run
-> the last two commands of this section.
-
 This takes Windows 11 on an x86-64 or ARM processor. In PowerShell, as yourself and not
 as an administrator, run
 

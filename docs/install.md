@@ -3,10 +3,6 @@
 Begin with the computer that you sit at. From there, `omaportal setup` connects the
 others and installs the same version on them. Nothing has to be compiled for that.
 
-> **There is no release yet**, so nothing on this page can be downloaded so far. Until
-> then, [build it from source](#from-source) on this computer. `omaportal setup` has the
-> others do the same.
-
 ## This computer
 
 ```sh
