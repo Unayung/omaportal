@@ -104,7 +104,7 @@ sudo pacman -S --needed base-devel cmake nasm python openssh desktop-file-utils 
 Then
 
 ```sh
-git clone https://github.com/Unayung/omaportal && cd omaportal
+git clone --single-branch https://github.com/Unayung/omaportal && cd omaportal
 ./install-linux
 ```
 

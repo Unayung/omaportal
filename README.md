@@ -4,6 +4,14 @@ Open the apps of your other computers on this one. Each window runs over there
 and appears alongside your own, with its icon, audio and input. You can also
 pick a specific window or stream the whole desktop.
 
+<a href="https://raw.githubusercontent.com/Unayung/omaportal/media/portal-line-keynote.avif"><img src="https://raw.githubusercontent.com/Unayung/omaportal/media/portal-line-keynote.avif" width="100%" alt="LINE and then Keynote fly from a Mac through a ring of sparks and land among the windows of an Omarchy desktop. A photo from Linux is dragged into both."></a>
+
+LINE and Keynote have no Linux app. Here they run on a Mac and open on Omarchy like any
+other window. The portals, the sparks, the moves of the camera and the Mac's desktop are
+effects. What happens inside the windows was recorded for real, with the waiting cut out.
+[Download the film with its
+sound](https://github.com/Unayung/omaportal/raw/media/portal-line-keynote.mp4).
+
 > **Thank you, [Frostlight](https://github.com/bgub/frostlight)!** Omaportal is a
 > fork of it. [@bgub](https://github.com/bgub) built the first version of all this:
 > a single Mac window that runs over there and sits among your Linux windows as if
@@ -29,6 +37,35 @@ replace either clipboard.
 [Install and uninstall](docs/install.md) · [Shortcuts](docs/shortcuts.md) ·
 [Compatibility](docs/compatibility.md) · [Security](SECURITY.md) ·
 [Coming from Frostlight?](docs/install.md#coming-from-frostlight)
+
+## See it work
+
+It goes both ways: on the left, a Mac app among Linux windows, and on the right, Omarchy
+in two windows of a Mac.
+
+<table>
+  <tr>
+    <td width="50%"><a href="https://raw.githubusercontent.com/Unayung/omaportal/media/omarchy-with-mac-app.png"><img src="https://raw.githubusercontent.com/Unayung/omaportal/media/omarchy-with-mac-app.png" alt="An Omarchy desktop with Neovim, a terminal and the iOS Simulator of a Mac, side by side"></a></td>
+    <td width="50%"><a href="https://raw.githubusercontent.com/Unayung/omaportal/media/mac-with-omarchy.jpg"><img src="https://raw.githubusercontent.com/Unayung/omaportal/media/mac-with-omarchy.jpg" alt="Two windows of a Mac: one shows a whole Omarchy desktop, the other one only its music player"></a></td>
+  </tr>
+</table>
+
+**Edit on Omarchy, run on a Mac.** The iOS Simulator is the only window here that comes
+from the Mac. A small script, which isn't part of Omaportal, sends each saved file there
+and builds the app.
+
+<a href="https://raw.githubusercontent.com/Unayung/omaportal/media/edit-on-omarchy-run-on-mac.avif"><img src="https://raw.githubusercontent.com/Unayung/omaportal/media/edit-on-omarchy-run-on-mac.avif" width="100%" alt="A text is changed in Neovim on Omarchy. After saving, the iPhone in the window next to it shows the new text."></a>
+
+**Omarchy apps on a Mac.** The editor and the music player get a Mac window each. Close
+them, and they are back on Omarchy. The whole desktop opens in a window, too, and ⌘ is
+Super there.
+
+<a href="https://raw.githubusercontent.com/Unayung/omaportal/media/omarchy-apps-on-a-mac.avif"><img src="https://raw.githubusercontent.com/Unayung/omaportal/media/omarchy-apps-on-a-mac.avif" width="100%" alt="Omawrite and cliamp in two windows of a Mac, then the whole Omarchy desktop in one window, where a terminal opens."></a>
+
+**Fix what only an iPhone gets wrong.** Safari in the simulator hides the button of this
+page, and Chromium on Omarchy doesn't. One letter in Neovim fixes it.
+
+<a href="https://raw.githubusercontent.com/Unayung/omaportal/media/fix-iphone-safari-from-omarchy.avif"><img src="https://raw.githubusercontent.com/Unayung/omaportal/media/fix-iphone-safari-from-omarchy.avif" width="100%" alt="A page in Chromium and in Safari on an iPhone. Safari covers its button until 100vh becomes 100dvh in Neovim."></a>
 
 ## Install
 

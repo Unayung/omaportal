@@ -22,6 +22,9 @@ Keep the workspace lockfile, packaging tools, CI and tests in the export. Local
 benchmarks, notes and build outputs stay private. Review the
 [licensing notes](licensing.md) and contents manually before sharing.
 
+The pictures and films of the README are on the branch `media`, which has a history of
+its own. Every installation carries the source, so they would make each one larger.
+
 ## Reproduce the archive
 
 In the same shell, before running the [builds](../CONTRIBUTING.md) in the
