@@ -1,3 +1,5 @@
+// The programs that it puts in place are shell scripts.
+#[cfg(unix)]
 #[test]
 fn terminal_setup_and_picker_handoffs() -> anyhow::Result<()> {
     use std::{fs, os::unix::fs::PermissionsExt, path::Path, process::Command};
@@ -32,7 +34,11 @@ fn terminal_setup_and_picker_handoffs() -> anyhow::Result<()> {
     let first = sdl("");
     assert!(!first.status.success());
     assert!(String::from_utf8(first.stderr)?.contains("--add-machine"));
-    let config = root.join(".config/omaportal");
+    let config = root.join(if cfg!(target_os = "macos") {
+        "Library/Application Support/omaportal"
+    } else {
+        ".config/omaportal"
+    });
     fs::create_dir_all(&config)?;
     fs::write(config.join("settings.json"), r#"{"muted":true}"#)?;
     assert!(sdl("--add-machine studio").status.success());
@@ -61,19 +67,24 @@ fn terminal_setup_and_picker_handoffs() -> anyhow::Result<()> {
     }
     assert_eq!(bytes, fs::read(path)?);
     assert!(!run("invalid", "").status.success());
-    assert!(!run("gpui", "--windows").status.success());
     let calls = root.join("calls");
-    assert!(!calls.exists());
-
-    // A failed GPUI startup can dispatch once. A failed viewer is final.
-    assert_eq!(run("auto", "--windows").status.code(), Some(19));
-    assert_eq!(sdl("--machine book --choose org.Mail").status.code(), Some(19));
-    assert_eq!(sdl("org.Mail").status.code(), Some(19));
+    let mut expected = String::new();
+    // Macs always have a display, so that the launcher would really open there.
+    if cfg!(target_os = "linux") {
+        assert!(!run("gpui", "--windows").status.success());
+        assert!(!calls.exists());
+        // A failed GPUI startup can dispatch once. A failed viewer is final.
+        assert_eq!(run("auto", "--windows").status.code(), Some(19));
+        expected += &format!("pick --machine id:{studio}\n");
+    }
     assert_eq!(
-        fs::read_to_string(calls)?,
-        format!(
-            "pick --machine id:{studio}\npick --choose org.Mail --machine id:{book}\nremote org.Mail --machine id:{studio}\n"
-        )
+        sdl("--machine book --choose org.Mail").status.code(),
+        Some(19)
     );
+    assert_eq!(sdl("org.Mail").status.code(), Some(19));
+    expected += &format!(
+        "pick --choose org.Mail --machine id:{book}\nremote org.Mail --machine id:{studio}\n"
+    );
+    assert_eq!(fs::read_to_string(calls)?, expected);
     Ok(())
 }
