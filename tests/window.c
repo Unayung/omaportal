@@ -102,6 +102,14 @@ int main(void) {
     assert(companionIsPopupLayer(kCGPopUpMenuWindowLevel));
     assert(!companionIsPopupLayer(kCGFloatingWindowLevel));
 
+    // What is dragged is cut off at the edge, a menu isn't.
+    CGRect window = CGRectMake(100, 100, 400, 300), icon = CGRectMake(480, 380, 64, 64);
+    assert(CGRectEqualToRect(companionRect(kCGDraggingWindowLevel, icon, window),
+                             CGRectMake(480, 380, 20, 20)));
+    assert(CGRectIsEmpty(companionRect(kCGDraggingWindowLevel, CGRectMake(600, 10, 64, 64), window)));
+    assert(CGRectEqualToRect(companionRect(kCGDraggingWindowLevel, CGRectMake(0, 0, 1920, 1280), window), window));
+    assert(CGRectEqualToRect(companionRect(kCGPopUpMenuWindowLevel, icon, window), icon));
+
     // Layer-0 provenance transient admission: strict causality and overlap.
     assert(companionIsProvenanceTransient(true, true, 100.10, 100.00, 0.0, 100.20));
     assert(companionIsProvenanceTransient(true, true, 102.05, 100.00, 102.00, 102.15));

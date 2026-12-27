@@ -885,6 +885,9 @@ static NSDictionary<NSNumber *, NSValue *> *companions(CGRect parent) {
         if (!rowBounds(row, &rect))
             continue;
         int layer = [row[(__bridge id)kCGWindowLayer] intValue];
+        rect = companionRect(layer, rect, parent);
+        if (CGRectIsEmpty(rect))
+            continue;
         CGRect chosen = companionIsPopupLayer(layer) ? popupRect(rect) : rect;
         CompanionCandidate candidate = {
             .wid = number.unsignedIntValue,

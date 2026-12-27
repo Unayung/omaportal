@@ -108,6 +108,13 @@ static inline bool companionIsPopupLayer(int layer) {
     return layer >= kCGPopUpMenuWindowLevel;
 }
 
+// While somebody drags a file, macOS 15 covers the whole screen with a transparent
+// window of the app. If the picture grew to that, the pointer would be elsewhere. So
+// only the part over the window counts.
+static inline CGRect companionRect(int layer, CGRect rect, CGRect parent) {
+    return layer == kCGDraggingWindowLevel ? CGRectIntersection(rect, parent) : rect;
+}
+
 // Admit a layer-0 window of the same app as a transient companion only when it
 // newly appeared on screen shortly after a delivered remote input, stole focus
 // directly from the mirrored group, and overlaps the parent window.
