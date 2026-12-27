@@ -19,6 +19,14 @@ VERSION = re.search(r'^version = "(.+)"$', (ROOT / "Cargo.toml").read_text(), re
 MACHINE = platform.machine()
 
 
+def archive(files, **into):
+    with tarfile.open(mode="w:gz", **into) as out:
+        for name, data in files.items():
+            item = tarfile.TarInfo(name)
+            item.size, item.mode = len(data), 0o755
+            out.addfile(item, io.BytesIO(data))
+
+
 class Files(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -46,23 +54,17 @@ class Release(unittest.TestCase):
     def pack(self, machine):
         name = f"omaportal-{VERSION}-linux-{machine}"
         script = b'#!/bin/sh\necho "$0" > "$HOME/ran"\n'
-        with tarfile.open(self.files / f"{name}.tar.gz", "w:gz") as out:
-            item = tarfile.TarInfo(f"{name}/install-linux")
-            item.size, item.mode = len(script), 0o755
-            out.addfile(item, io.BytesIO(script))
-        return self.files / f"{name}.tar.gz"
+        package = self.files / f"{name}.tar.gz"
+        archive({f"{name}/install-linux": script, f"{name}/releases": self.address.encode()}, name=package)
+        return package
 
-    def pack_app(self):
+    def pack_app(self, **more):
         """What a Mac gets has the script for its installation in its source."""
         script = b'#!/bin/bash\necho "$*" > "$HOME/ran"; cat > "$HOME/app"; echo permissions=new\n'
         source, app = io.BytesIO(), self.files / f"omaportal-{VERSION}-macos-arm64.tar.gz"
-        for out, name, data in ((source, "packaging/mac-setup", script),
-                                (app, "Omaportal.app/Contents/Resources/source.tar.gz", None)):
-            data = source.getvalue() if data is None else data
-            with tarfile.open(mode="w:gz", **({"fileobj": out} if out is source else {"name": out})) as tar:
-                item = tarfile.TarInfo(name)
-                item.size, item.mode = len(data), 0o755
-                tar.addfile(item, io.BytesIO(data))
+        archive({"packaging/mac-setup": script}, fileobj=source)
+        files = {"source.tar.gz": source.getvalue(), **more}
+        archive({f"Omaportal.app/Contents/Resources/{name}": data for name, data in files.items()}, name=app)
         return app
 
     def finish(self, address=None, code=0):
@@ -99,7 +101,10 @@ class Release(unittest.TestCase):
 
     def test_installer_on_a_mac(self):
         self.pack(MACHINE)
-        app = self.pack_app()
+        # An app that doesn't know where its updates are stays out of a release.
+        self.pack_app()
+        self.finish(code=1)
+        app = self.pack_app(releases=self.address.encode())
         self.finish()
         fake = self.base / "bin/uname"
         fake.write_text("#!/bin/sh\n[ $1 = -m ] && echo arm64 || echo ${FAKE_SYSTEM:-Darwin}\n")
@@ -131,6 +136,7 @@ class Release(unittest.TestCase):
         self.finish(code=1)
         self.pack(MACHINE)
         self.finish("https://example.com/elsewhere", code=1)
+        self.finish("https://example.com/releases", code=1)
 
 
 if __name__ == "__main__":

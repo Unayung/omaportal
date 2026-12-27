@@ -239,6 +239,9 @@ you have saved. `omaportal update --machine studio` takes only that one along. A
 computer with a newer version keeps it. Open mirrors reconnect by themselves. If a
 package manager installed Omaportal on a computer, it stays in charge there.
 
+On a Mac, 0.4.0 and 0.4.1 say that they were built locally and don't find newer
+versions. Run the line that installs Omaportal once more there.
+
 If you built it in a Git checkout on Linux, the newest source comes from there instead.
 That needs an upstream branch, and no changes of your own that are in the way. On a Mac,
 run `./build.sh` in the checkout again.
@@ -607,9 +610,9 @@ nothing but what every Windows has.
 
 `packaging/finish OUTPUT_DIRECTORY https://github.com/OWNER/omaportal/releases`
 adds the checksums, the one-line installers and the recipe for Arch Linux. They
-get packages from the address given there, and so does `omaportal update` if
-`OMAPORTAL_RELEASES` had the same address while `packaging/macos`, `packaging/linux`
-and `packaging/windows` ran.
+get packages from the address given there, and so does `omaportal update`. For that,
+`OMAPORTAL_RELEASES` needs the same address while `packaging/macos`, `packaging/linux`
+and `packaging/windows` run. A package without it is refused.
 
 [A workflow](../.github/workflows/release.yml) does all of this but the packages for
 Windows when a tag such as `v0.3.0` gets pushed, for x86-64 and ARM. It takes the address of its own

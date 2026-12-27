@@ -10,8 +10,16 @@ import hashlib
 from pathlib import Path
 import re
 import sys
+import tarfile
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def origin(package):
+    """Where omaportal update looks for newer versions once this one is installed."""
+    with tarfile.open(package) as files:
+        note = next((file for file in files if file.name.endswith("/releases")), None)
+        return note and files.extractfile(note).read().decode().strip()
 
 
 def main():
@@ -27,6 +35,9 @@ def main():
     machines = [m[1] for name in sums if (m := re.fullmatch(r"omaportal-.+-linux-(\w+)\.tar\.gz", name))]
     if not machines:
         sys.exit(f"No package of version {version} in {folder}")
+    for name in sums:
+        if name.startswith("omaportal-") and origin(folder / name) != address:
+            sys.exit(f"{name} was built without OMAPORTAL_RELEASES={address}, so it would never find an update there")
     lines = []
     for machine in machines:
         name = f"omaportal-{version}-linux-{machine}.tar.gz"
