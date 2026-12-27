@@ -2,7 +2,7 @@
 # are the same, for everybody else. Any Windows can make them again, because their compiler
 # is a part of it:
 #
-#   compile.ps1 FOLDER_OF_GPUI\src\platform\windows OUTPUT_FOLDER
+#   compile.ps1 FOLDER_OF_GPUI_RENDERER_D3D11\src OUTPUT_FOLDER
 param([string]$Source, [string]$Output)
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
@@ -32,11 +32,10 @@ public static class Shaders {
     }
 }
 '@
-foreach ($module in 'quad', 'shadow', 'path_rasterization', 'path_sprite', 'underline', 'monochrome_sprite', 'polychrome_sprite', 'emoji_rasterization') {
-    $file = if ($module -eq 'emoji_rasterization') { 'color_text_raster' } else { 'shaders' }
-    foreach ($kind in 'vertex', 'fragment') {
-        $target = if ($kind -eq 'vertex') { 'vs_4_1' } else { 'ps_4_1' }
-        $shader = [Shaders]::Compile("$Source\$file.hlsl", "${module}_$kind", $target)
-        [IO.File]::WriteAllBytes("$Output\${module}_$kind.dxbc", $shader)
+foreach ($module in 'quad', 'opaque_quad', 'shadow', 'path_tile', 'underline', 'monochrome_sprite', 'subpixel_sprite', 'polychrome_sprite') {
+    foreach ($stage in ('vertex', 'vs'), ('fragment', 'ps')) {
+        $name, $kind = $stage
+        $shader = [Shaders]::Compile("$Source\shaders.hlsl", "${module}_$name", "${kind}_4_1")
+        [IO.File]::WriteAllBytes("$Output\${module}_$kind.cso", $shader)
     }
 }

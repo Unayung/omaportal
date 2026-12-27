@@ -16,6 +16,7 @@ export "CARGO_TARGET_${name^^}_LINKER=$tool-clang" "CC_$name=$tool-clang" "CXX_$
 export "CXXSTDLIB_$name=static=c++"
 libraries=$(dirname "$("$tool-clang" -print-file-name=libc++.a)")
 export CARGO_ENCODED_RUSTFLAGS="${CARGO_ENCODED_RUSTFLAGS:+$CARGO_ENCODED_RUSTFLAGS$'\x1f'}-Ctarget-feature=+crt-static"$'\x1f'"-Lnative=$libraries"
-RUSTC_WRAPPER=$(cd "$(dirname "$0")/../../windows" && pwd)/rustc
-export RUSTC_WRAPPER
+# GPUI can only compile its shaders on Windows.
+GPUI_SHADERS_DIR=$(cd "$(dirname "$0")/../../windows/shaders" && pwd)
+export GPUI_SHADERS_DIR
 exec cargo "$@"

@@ -170,7 +170,7 @@ def shader(dxbc):
 BINARIES = {
     re.compile(r"crates/omaportal-host/mac/Omaportal\.icns"): mac_icon,
     re.compile(r"windows/omaportal\.ico"): windows_icon,
-    re.compile(r"windows/shaders/\w+\.dxbc"): shader,
+    re.compile(r"windows/shaders/\w+\.cso"): shader,
 }
 
 

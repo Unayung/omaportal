@@ -110,7 +110,7 @@ class Preflight(unittest.TestCase):
             (self.root / name).write_bytes(bad)
             self.check(failure="binary")
         (self.root / name).write_bytes(icon)
-        for name in ("windows/omaportal.ico", "windows/shaders/quad_vertex.dxbc"):
+        for name in ("windows/omaportal.ico", "windows/shaders/quad_vs.cso"):
             good, file = (ROOT / name).read_bytes(), self.root / name
             self.names.add(name)
             self.manifest()
