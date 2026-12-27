@@ -341,6 +341,7 @@ impl Palette {
     fn arrived(&mut self) {
         self.field = Field::default();
         self.message = None;
+        self.quitting = None;
         self.chosen = false;
         self.since = Instant::now();
         self.list.set_offset(point(px(0.), px(0.)));
@@ -376,6 +377,7 @@ impl Palette {
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         self.message = None;
+        self.quitting = None;
         for i in 0..self.saved.machines.len() {
             let id = &self.saved.machines[i].id;
             if self.scope.as_ref().is_some_and(|scope| scope != id) {
@@ -569,6 +571,7 @@ impl Palette {
             self.selection = i;
             self.chosen = true;
             self.message = None;
+            self.quitting = None;
             self.preview(cx);
             cx.notify();
         }
@@ -708,6 +711,7 @@ impl Palette {
             return;
         };
         self.message = None;
+        self.quitting = None;
         let i = row.machine.unwrap_or_default();
         match row.action {
             Action::App { .. } => self.open_app(i, &row.bundle, cx),
@@ -879,15 +883,20 @@ impl Palette {
             return;
         };
         cx.notify();
+        let app = self.state(i).catalog.apps.get(&row.bundle);
+        let name = app.map_or(row.name.clone(), |app| app.name.clone());
         if !self.is_quitting(&row) {
+            // The row may be only one of them.
+            match app.map_or(0, |app| app.windows.len()) {
+                0 | 1 => self.message = None,
+                all => self.say(format!("This closes all {all} windows of {name}.")),
+            }
             self.chosen = true;
             self.quitting = Some(row);
             return;
         }
         self.quitting = None;
         let machine = self.saved.machines[i].clone();
-        let app = self.state(i).catalog.apps.get(&row.bundle);
-        let name = app.map_or(row.name.clone(), |app| app.name.clone());
         self.say(format!("Asking {name} to quit…"));
         cx.spawn(async move |this, cx| {
             let id = machine.id.clone();
@@ -1023,11 +1032,13 @@ impl Palette {
 
     // Keys
 
-    fn shortcut(&mut self, k: &Keystroke, cx: &mut Context<Self>) -> bool {
+    fn shortcut(&mut self, k: &Keystroke, held: bool, cx: &mut Context<Self>) -> bool {
         match k.key.as_str() {
             "r" => self.refresh(cx),
             "d" => self.favorite(cx),
             "p" => self.pin(cx),
+            // A key that stays down repeats, but nobody has asked twice then.
+            "k" if held => {}
             "k" => self.quit(cx),
             "," | "i" => {
                 let id = self.selected().and_then(|row| row.machine);
@@ -1102,14 +1113,17 @@ impl Palette {
             }
         }
         let handled = if k.modifiers.secondary(cx) {
-            self.shortcut(k, cx)
+            self.shortcut(k, e.is_held, cx)
         } else if k.modifiers.alt && cfg!(target_os = "macos") {
             self.travel(Step::Word, k, cx)
         } else if k.modifiers.control || k.modifiers.platform || k.modifiers.alt {
             return;
         } else {
             match k.key.as_str() {
-                "escape" if self.quitting.is_some() => self.quitting = None,
+                "escape" if self.quitting.is_some() => {
+                    self.quitting = None;
+                    self.message = None;
+                }
                 "escape" if empty || matches!(self.place, Place::Address(_)) => self.back(cx),
                 "escape" => {
                     self.field = Field::default();

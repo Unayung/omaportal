@@ -8,7 +8,7 @@ use super::{
         windows::{self, Window},
     },
 };
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, anyhow};
 use serde_json::{Map, Value, json};
 
 /// Every window that the viewer may see, and its app.
@@ -71,10 +71,14 @@ fn preview(id: u32, pid: i32) -> Result<Vec<u8>> {
 /// unsaved work first, or stay.
 pub fn quit(app: &str) -> Result<()> {
     desktop::check()?;
-    let mut windows = windows(&Apps::installed())?;
-    windows.retain(|(id, _)| id == app);
-    ensure!(!windows.is_empty(), "This app has no open window");
-    windows.iter().try_for_each(|(_, window)| window.close())
+    let mut asked = Err(anyhow!("This app has no open window"));
+    // Some may already have gone with the first one.
+    for (id, window) in windows(&Apps::installed())? {
+        if id == app {
+            asked = asked.or(window.close());
+        }
+    }
+    asked
 }
 
 pub fn answer(kind: &str, id: u32, pid: i32) -> Result<Vec<u8>> {

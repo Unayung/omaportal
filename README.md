@@ -172,6 +172,7 @@ method and keyboard layout [work too](docs/typing.md).
 | Pick an existing window | The launcher lists them first. `omaportal pick` lists nothing else |
 | See everything that is installed there | **Apps** in the launcher, below the windows of that computer |
 | Open an app without the launcher | `omaportal app mail`, with its name or a part of it |
+| Quit an app over there | **Ctrl+K** in the launcher, twice |
 | See the menu bar, system dialogs or multiple apps | `omaportal desktop` |
 | Use a command from the Mac's menu bar | **Ctrl+Shift+P**, then type its name ([more](docs/shortcuts.md#find-a-menu-command)) |
 | View without remote input, resize or clipboard | `omaportal desktop --view-only` |

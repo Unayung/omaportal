@@ -605,11 +605,18 @@ impl Palette {
             .rounded(px(self.look.corner(6.)))
             .hover(move |s| s.bg(hover))
             .child(sign)
-            .on_click(cx.listener(|s, _, _, cx| {
+            .on_click(cx.listener(|s, e, _, cx| {
                 // The row below would open it.
                 cx.stop_propagation();
-                s.quit(cx)
+                s.click_quits(e, cx)
             }))
+    }
+
+    /// Nobody has asked twice with a double click.
+    fn click_quits(&mut self, e: &ClickEvent, cx: &mut Context<Self>) {
+        if e.click_count() == 1 {
+            self.quit(cx)
+        }
     }
 
     fn app(&self, row: &Row) -> Option<&ApplicationInfo> {
@@ -974,7 +981,7 @@ impl Palette {
                 };
                 d.child(
                     self.button("quit", label, "^K", false)
-                        .on_click(cx.listener(|s, _, _, cx| s.quit(cx))),
+                        .on_click(cx.listener(|s, e, _, cx| s.click_quits(e, cx))),
                 )
             })
     }
