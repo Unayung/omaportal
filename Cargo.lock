@@ -3547,7 +3547,7 @@ dependencies = [
 
 [[package]]
 name = "omaportal-client"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "anyhow",
  "base64",
@@ -3576,7 +3576,7 @@ dependencies = [
 
 [[package]]
 name = "omaportal-host"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "anyhow",
  "base64",
@@ -3599,7 +3599,7 @@ dependencies = [
 
 [[package]]
 name = "omaportal-launcher"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "anyhow",
  "async-channel 2.5.0",
@@ -3617,7 +3617,7 @@ dependencies = [
 
 [[package]]
 name = "omaportal-proto"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "anyhow",
  "quinn",
@@ -3631,7 +3631,7 @@ dependencies = [
 
 [[package]]
 name = "omaportal-sdl"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "cc",
  "sdl3-src",
@@ -3639,7 +3639,7 @@ dependencies = [
 
 [[package]]
 name = "omaportal-session"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "anyhow",
  "icu_normalizer",
@@ -3654,7 +3654,7 @@ dependencies = [
 
 [[package]]
 name = "omaportal-unlock"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "aes",
  "anyhow",
