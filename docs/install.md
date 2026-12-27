@@ -70,9 +70,10 @@ had it. Your settings, computers and pinned apps stay.
 | The launcher | `mesa-vulkan-drivers` | `mesa-vulkan-drivers` | `vulkan-driver` |
 | Sound of what this computer [shares](linux-computers.md) | `pulseaudio-utils` | `pulseaudio-utils` | `libpulse` |
 
-Omarchy has all of that already. Without Vulkan, a simpler window picker takes
-the place of the launcher. Video decoding uses your graphics chip if its VAAPI
-driver is there, else your [processor](decoder.md).
+Omarchy has all of that already. Without Vulkan, the launcher uses OpenGL. If
+that is too old, a simpler window picker takes its place. Video decoding uses
+your graphics chip if its VAAPI driver is there, else your
+[processor](decoder.md).
 
 ### From source
 

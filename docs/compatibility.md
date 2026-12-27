@@ -8,8 +8,8 @@ trusted SSH destination, glibc 2.39 or newer and SDL 3.2 or newer with Wayland
 support. [Packages](install.md#on-linux) bring the rest, and [builds from
 source](install.md#from-source) need FFmpeg’s native `h264` decoder. Its `hevc`
 decoder makes mirrors [smoother](decoder.md#which-format-a-mirror-uses). The
-launcher uses Vulkan. The SDL picker can select an open Mac window without
-it.
+launcher uses Vulkan or, without it, OpenGL ES 3. The SDL picker can select an
+open window with less.
 
 **Fedora 44.** The package works as it is. For a build from source, the stock
 `libavcodec-free` with OpenH264 alone failed Omaportal’s `--test`. It buffered
@@ -28,7 +28,7 @@ Fedora.
 The ARM64 package was installed with the one-line installer in plain containers
 of Debian 13, Ubuntu 26.04.1 and Fedora 44, and as an Arch package in a sandbox
 on Omarchy. It passed `--test` in all of them. The x86-64 package comes from the same script
-but has not run on physical hardware yet.
+and runs on a PC with Omarchy.
 
 In each rootless ARM64 container below the core release passed `--test`,
 the Rust tests and synthetic manager checks. These covered missing services
@@ -40,8 +40,8 @@ and reconnecting under both headless compositors with fake SSH.
 | Ubuntu 26.04.1 | 3.4.2 | 8.0.1 | 14 | 1.11 |
 | Fedora 44 | 3.4.20 | 7.1.6, private build | 15 | 1.11 |
 
-On **Omarchy ARM64**, private Sway sessions exercised GPUI, SDL fallback
-without Vulkan, strict GPUI failure and the default `wayland-0` socket.
+On **Omarchy ARM64**, private Sway and Hyprland sessions exercised GPUI with and
+without Vulkan, SDL fallback, strict GPUI failure and the default `wayland-0` socket.
 Viewer checks also covered Weston with Xwayland available.
 
 On **Debian 13 x86-64 under full QEMU TCG emulation**, a cross-built core

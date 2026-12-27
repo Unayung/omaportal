@@ -15,8 +15,8 @@ saves local settings only. It does not contact the host or change SSH trust.
 The first Mac becomes the default. Use `--machine HOST` to select another.
 
 `omaportal launcher` and plain `omaportal pick` use
-`OMAPORTAL_LAUNCHER=auto` by default. GPUI needs working Wayland and Vulkan
-support. If GPUI fails during initialization or the first draw, Omaportal
+`OMAPORTAL_LAUNCHER=auto` by default. GPUI needs working Wayland and Vulkan or
+OpenGL ES 3. If GPUI fails during initialization or the first draw, Omaportal
 tries the SDL viewer on the selected or default Mac. Wayland sessions with
 `XDG_SESSION_TYPE=wayland` and no `WAYLAND_DISPLAY` use SDL directly on the
 default socket. In a terminal, it prints why GPUI failed. Once the launcher
@@ -171,6 +171,7 @@ Use an isolated HOME and XDG directories, offscreen SDL and dummy audio.
 Run both locked Cargo test suites and `tests/install-linux`. Use a private
 Wayland compositor for the ID and refused-grab checks. A compatible
 host returning `CHOOSE` should see one mirror request and no automatic retry.
-In the isolated compositor, set `VK_DRIVER_FILES` to a nonexistent file.
+In the isolated compositor, set `VK_DRIVER_FILES` to a nonexistent file,
+`MESA_GL_VERSION_OVERRIDE` to 2.1 and `MESA_GLES_VERSION_OVERRIDE` to 2.0.
 Check that automatic mode opens `omaportal-picker`, explicit GPUI fails
 without an SSH request, and closing the picker starts no stream.

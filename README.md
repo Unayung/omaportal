@@ -149,7 +149,8 @@ On a Mac, that can be TextEdit.
 **Enter**. If it has several windows, choose one. **Ctrl+P** adds an app to
 your app menu or removes it. **F1** shows all keys.
 
-**With the SDL picker**, for desktops without Vulkan, select the open TextEdit window.
+**With the SDL picker**, for graphics that the launcher can't use, select the open
+TextEdit window.
 
 ```sh
 OMAPORTAL_LAUNCHER=sdl omaportal launcher

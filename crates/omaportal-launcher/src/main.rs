@@ -243,7 +243,7 @@ const GPUI_NEEDS: &str = if cfg!(target_os = "macos") {
 } else if cfg!(windows) {
     "It needs Direct3D 11, and somebody who is logged in. OMAPORTAL_LAUNCHER=sdl does without it."
 } else {
-    "Check WAYLAND_DISPLAY and Vulkan or set OMAPORTAL_LAUNCHER=sdl."
+    "Check WAYLAND_DISPLAY and the graphics driver or set OMAPORTAL_LAUNCHER=sdl."
 };
 
 /// Whether GPUI can open a window, too. It needs a display with a name. SDL also
