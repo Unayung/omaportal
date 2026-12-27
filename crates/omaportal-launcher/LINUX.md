@@ -150,7 +150,12 @@ charge of 4 KiB per file. Paste copied files promptly if they need to last.
 `Audio::metrics()` reports cumulative missing and trimmed stereo frames for
 one playback stream. Divide by 48 for milliseconds. Missing frames exclude
 startup before the first packet and intentional mute. Trims count frames
-removed by burst recovery. No audio content is recorded.
+removed by burst recovery, or because nothing needed them. No audio content is
+recorded.
+
+After a gap in the network, up to 0.2 s of sound waits for the next one. A Mac
+on Wi-Fi can be away for 0.1 s twice a second while it looks for AirDrop. If
+nothing needs that much for four seconds, the sound is on time again.
 
 ## Regression checks
 

@@ -37,16 +37,23 @@ impl PlaybackSlot {
 
 const PACKET: usize = 960; // 20 ms at 48 kHz
 const FADE: usize = 96; // 2 ms
+const LONGEST: usize = 10 * PACKET;
+const MEMORY: usize = 200 * PACKET; // 4 s
 type Frame = [f32; 2];
 
 // Video and audio share an ordered SSH stream. Keep one packet of slack
 // for late reads, and let the device pull only what it needs each cycle.
+// A Mac on Wi-Fi may be away for 0.1 s twice a second, while its radio looks
+// for AirDrop. What comes after such a gap then waits for the next one.
 struct Playout {
     queue: VecDeque<Frame>,
     gain: usize,
     active: bool,
     starved: u64,
     trimmed: u64,
+    // The least that waited here since the last look, and how long ago that was.
+    lowest: usize,
+    played: usize,
 }
 
 impl Playout {
@@ -57,6 +64,8 @@ impl Playout {
             active: false,
             starved: 0,
             trimmed: 0,
+            lowest: 0,
+            played: 0,
         }
     }
 
@@ -76,8 +85,17 @@ impl Playout {
         }
         // A large burst means stale audio. Splice the current playback
         // position into the newest 40 ms instead of clearing the stream.
-        if self.queue.len() > 3 * PACKET {
-            let skip = self.queue.len() - 2 * PACKET;
+        // Less than that stays until nothing has needed it for a while.
+        let mut skip = 0;
+        if self.queue.len() > LONGEST {
+            skip = self.queue.len() - 2 * PACKET;
+        } else if self.played >= MEMORY {
+            if self.lowest > 2 * PACKET {
+                skip = self.lowest - PACKET;
+            }
+            (self.lowest, self.played) = (usize::MAX, 0);
+        }
+        if skip > 0 {
             for i in 0..FADE {
                 let old = self.queue[i];
                 let new = &mut self.queue[skip + i];
@@ -116,6 +134,8 @@ impl Playout {
                 *frame = frame.map(|x| x * self.gain as f32 / FADE as f32);
             }
         }
+        self.lowest = self.lowest.min(self.queue.len());
+        self.played += out.len();
         count
     }
 }
@@ -295,7 +315,7 @@ fn jitter_and_bursts() {
     assert_eq!(out.last(), Some(&[0.; 2]));
     for i in 0..12 {
         audio.push(&[if i < 2 { 1. } else { -1. }; PACKET * 2]);
-        assert!(audio.queue.len() <= 3 * PACKET);
+        assert!(audio.queue.len() <= LONGEST);
     }
     assert_eq!(audio.pull(&mut out), out.len());
     assert_eq!(out[0], [0.; 2]);
@@ -311,8 +331,9 @@ fn splice_and_partial_underrun() {
     audio.pull(&mut out);
     audio.pull(&mut out[..FADE]);
     audio.push(&[1.; PACKET * 2]);
-    audio.push(&[-1.; PACKET * 2]);
-    audio.push(&[-1.; PACKET * 2]);
+    for _ in 0..9 {
+        audio.push(&[-1.; PACKET * 2]);
+    }
     assert_eq!(audio.queue.len(), 2 * PACKET);
     audio.pull(&mut out);
     assert_eq!(out[0], [1.; 2]);
@@ -336,11 +357,31 @@ fn counts_missing_and_trimmed_stereo_frames() {
     assert_eq!(p.pull_requested(&mut out, PACKET + 200), 80);
     assert_eq!(p.starved, (PACKET + 120) as u64);
     p.pull(&mut out[..20]);
-    for _ in 0..3 {
+    for _ in 0..10 {
         p.push(&[1.; PACKET * 2]);
     }
     p.silence();
     p.pull(&mut out);
     assert_eq!(p.starved, (PACKET + 140) as u64);
-    assert_eq!(p.trimmed, (2 * PACKET) as u64);
+    assert_eq!(p.trimmed, (9 * PACKET) as u64);
+}
+
+// The radio of a Mac mini leaves every 0.52 s. Only its first gap may be heard,
+// and once the network is steady the sound is on time again.
+#[test]
+fn a_radio_that_is_away_twice_a_second() {
+    let mut audio = Playout::new();
+    let mut out = [[0.; 2]; 240];
+    let mut waiting = 0;
+    for tick in 0..6000 {
+        waiting += usize::from(tick % 4 == 0);
+        if tick >= 4000 || tick % 104 >= 20 {
+            for _ in 0..std::mem::take(&mut waiting) {
+                audio.push(&[0.5; PACKET * 2]);
+            }
+        }
+        let missing = out.len() - audio.pull(&mut out);
+        assert!(tick < 24 || missing == 0, "{missing} at {tick}");
+    }
+    assert!(audio.queue.len() <= 2 * PACKET, "{}", audio.queue.len());
 }
