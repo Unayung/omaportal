@@ -26,6 +26,8 @@ struct OmaportalApp: App {
 }
 
 enum Style {
+    /// "iPad" or "iPhone".
+    static let device = UIDevice.current.model
     static let accent = Color(red: 0.48, green: 0.64, blue: 0.97)
     static let background = Color(red: 0.11, green: 0.11, blue: 0.16)
     static let card = Color(red: 0.16, green: 0.17, blue: 0.23)

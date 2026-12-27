@@ -81,7 +81,7 @@ private struct Contents: View {
                 Section {
                     // Windows has no other screen than its own.
                     if !catalog.has("windows") {
-                        row("Desktop in the size of this iPad", "One more screen", nil) {
+                        row("Desktop in the size of this \(Style.device)", "One more screen", nil) {
                             open(Target(machine: machine, request: "virtual \(Self.size) \(Self.rate) cursor2 audio", title: "Desktop"))
                         }
                     }
@@ -205,7 +205,7 @@ private struct Contents: View {
                 Text(print).font(.callout.monospaced()).textSelection(.enabled)
                 Button("Connect to it") { trust(print) }.foregroundStyle(problem.changed == nil ? Style.accent : Style.warning)
             } else if problem.refused {
-                Text("It doesn't let this iPad in yet").font(.headline)
+                Text("It doesn't let this \(Style.device) in yet").font(.headline)
                 KeyCard()
             } else {
                 Text(problem.text).foregroundStyle(Style.warning)
@@ -260,7 +260,7 @@ private struct Editor: View {
                 TextField("User name there", text: $machine.user)
                 TextField("Port", value: $machine.port, format: .number.grouping(.never)).keyboardType(.numberPad)
                 Toggle("It runs Windows", isOn: $machine.windows)
-                Section("Key of this iPad") { KeyCard() }
+                Section("Key of this \(Style.device)") { KeyCard() }
             }
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()

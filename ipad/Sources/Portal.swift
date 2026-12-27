@@ -33,22 +33,27 @@ struct Portal: View {
     let target: Target
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.verticalSizeClass) private var height
     @State private var status = Status()
     @State private var attempt = 0
     @State private var keyboard = 0
     @State private var held = 0
     @AppStorage("muted") private var muted = false
 
+    /// An upright phone only has room for the buttons and a few words.
+    private var narrow: Bool { width == .compact && height == .regular }
+
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 14) {
+            HStack(spacing: narrow ? 6 : 14) {
                 Button { dismiss() } label: { Image(systemName: "chevron.left").frame(width: 34, height: 34) }
                     .accessibilityLabel("Close")
-                Text(target.title).font(.subheadline.weight(.medium)).lineLimit(1)
-                Text(target.machine.name).font(.caption).foregroundStyle(.secondary)
+                if !narrow || status.news == nil { Text(target.title).font(.subheadline.weight(.medium)).lineLimit(1) }
+                if !narrow { Text(target.machine.name).font(.caption).foregroundStyle(.secondary) }
                 Spacer()
-                if let news = status.news { Text(news).font(.caption).foregroundStyle(Style.warning).lineLimit(1) }
-                if let time = status.milliseconds {
+                if let news = status.news { Text(news).font(.caption).foregroundStyle(Style.warning).lineLimit(narrow ? 2 : 1) }
+                if !narrow, let time = status.milliseconds {
                     Text("\(status.way) · \(time, specifier: "%.0f") ms").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
                 // The keys that the keyboard on the screen lacks. These apply to the next one.
