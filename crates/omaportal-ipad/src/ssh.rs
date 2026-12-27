@@ -104,26 +104,23 @@ impl client::Handler for Check {
 
 type Line = Arc<Handle<Check>>;
 /// One connection for each computer, which all questions and windows share.
-static LINES: LazyLock<tokio::sync::Mutex<HashMap<Machine, Line>>> =
-    LazyLock::new(Default::default);
+static LINES: LazyLock<Mutex<HashMap<Machine, Line>>> = LazyLock::new(Default::default);
 
 async fn line(machine: &Machine) -> Result<Line> {
-    let mut lines = LINES.lock().await;
-    if let Some(line) = lines.get(machine).filter(|line| !line.is_closed()) {
-        return Ok(line.clone());
+    let known = LINES.lock().unwrap().get(machine).cloned();
+    if let Some(line) = known.filter(|line| !line.is_closed()) {
+        return Ok(line);
     }
-    let line = Arc::new(
-        timeout(CONNECT, connect(machine))
-            .await
-            .context("It doesn't answer")??,
-    );
-    lines.insert(machine.clone(), line.clone());
+    // Nobody waits for this one with the lock. Two at once do no harm.
+    let line = timeout(CONNECT, connect(machine)).await;
+    let line = Arc::new(line.context("It doesn't answer")??);
+    LINES.lock().unwrap().insert(machine.clone(), line.clone());
     Ok(line)
 }
 
 /// After the iPad slept, a connection may look alive that nobody holds anymore.
 pub fn forget() {
-    RUNTIME.block_on(async { LINES.lock().await.clear() })
+    LINES.lock().unwrap().clear()
 }
 
 async fn connect(machine: &Machine) -> Result<Handle<Check>> {

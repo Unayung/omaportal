@@ -5,6 +5,12 @@ struct OmaportalApp: App {
     @State private var store = Store()
     @Environment(\.scenePhase) private var phase
 
+    init() {
+        // Rust only does this for programs of its own. Without it, writing to a connection
+        // that has just closed ends the app.
+        signal(SIGPIPE, SIG_IGN)
+    }
+
     var body: some Scene {
         WindowGroup {
             Launcher()

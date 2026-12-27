@@ -94,8 +94,10 @@ impl Session {
         let result = self.stream(machine, request, &tell);
         self.close_line();
         let why = match result {
-            Err(e) if !self.closed.load(Ordering::Acquire) => format!("{e:#}"),
-            _ => String::new(),
+            _ if self.closed.load(Ordering::Acquire) => String::new(),
+            Err(e) if e.is::<std::io::Error>() => "The connection was lost".into(),
+            Err(e) => format!("{e:#}"),
+            Ok(()) => String::new(),
         };
         tell(plain(Kind::Ended, why.as_bytes()));
     }
