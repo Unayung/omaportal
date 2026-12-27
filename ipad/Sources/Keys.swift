@@ -35,10 +35,16 @@ enum Keys {
         return shifted.firstIndex(of: character).map { ($0, true) }
     }
 
-    /// The key of a shortcut, which is about the place of the key and not what it types.
+    /// What the keys from A on type on a US keyboard, in the order of their HID usages.
+    private static let places = Array("abcdefghijklmnopqrstuvwxyz1234567890\0\0\0\0 -=[]\\\0;'`,./")
+
+    /// The key of a shortcut. A layout such as Zhuyin has no letters, so there the place
+    /// of the key counts.
     static func code(_ key: UIKey) -> Int? {
-        special[key.keyCode] ?? modifiers[key.keyCode]
-            ?? key.charactersIgnoringModifiers.lowercased().first.flatMap { Self.key($0)?.code }
+        if let code = special[key.keyCode] ?? modifiers[key.keyCode] { return code }
+        if let typed = key.charactersIgnoringModifiers.lowercased().first, let found = Self.key(typed) { return found.code }
+        let place = key.keyCode.rawValue - UIKeyboardHIDUsage.keyboardA.rawValue
+        return places.indices.contains(place) ? Self.key(places[place])?.code : nil
     }
 
     /// Commands that type a text, with keys where a US keyboard has them, since games and

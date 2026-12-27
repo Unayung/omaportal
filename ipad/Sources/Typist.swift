@@ -48,6 +48,10 @@ final class Typist: UITextView, UITextViewDelegate {
     override func paste(_ sender: Any?) {
         if let text = UIPasteboard.general.string { send(.text(text)) }
     }
+    /// Everything but pasting is up to the other computer, so its shortcuts get there.
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        action == #selector(paste(_:)) && UIPasteboard.general.hasStrings
+    }
     private func tap(_ code: Int) {
         send(.key(code, down: true, again: false, flags: 0))
         send(.key(code, down: false, again: false, flags: 0))
