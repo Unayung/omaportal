@@ -5,6 +5,7 @@ final class Typist: UITextView, UITextViewDelegate {
     enum Stroke {
         case key(Int, down: Bool, again: Bool, flags: Int)
         case text(String)
+        case paste
         case reset
     }
     var send: (Stroke) -> Void = { _ in }
@@ -46,11 +47,12 @@ final class Typist: UITextView, UITextViewDelegate {
         send(.text(done))
     }
     override func paste(_ sender: Any?) {
-        if let text = UIPasteboard.general.string { send(.text(text)) }
+        send(.paste)
     }
-    /// Everything but pasting is up to the other computer, so its shortcuts get there.
+    /// Everything but pasting is up to the other computer, so its shortcuts get there. It
+    /// may also have something to paste itself.
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
-        action == #selector(paste(_:)) && UIPasteboard.general.hasStrings
+        action == #selector(paste(_:))
     }
     private func tap(_ code: Int) {
         send(.key(code, down: true, again: false, flags: 0))
@@ -68,6 +70,9 @@ final class Typist: UITextView, UITextViewDelegate {
             let shortcut = flags & (Keys.control | Keys.command | Keys.option) != 0
             // Everything else types something, which may be up to an input method.
             guard modifier || shortcut || Keys.special[key.keyCode] != nil else { continue }
+            // iPadOS only lets an app read the clipboard without a question if this comes
+            // as its own command.
+            if code == Keys.v, flags == Keys.command { continue }
             rest.remove(press)
             down[key.keyCode] = code
             send(.key(code, down: true, again: false, flags: flags))

@@ -99,6 +99,29 @@ pub unsafe extern "C" fn omaportal_send(
         .is_ok()
 }
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn omaportal_paste(
+    session: *const Session,
+    geometry: u64,
+    data: *const u8,
+    length: usize,
+) -> bool {
+    let bytes = unsafe { std::slice::from_raw_parts(data, length) };
+    unsafe { &*session }.paste(geometry, bytes).is_ok()
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn omaportal_give(
+    session: *const Session,
+    change: u32,
+    data: *const u8,
+    length: usize,
+) {
+    let bytes = match length {
+        0 => &[],
+        _ => unsafe { std::slice::from_raw_parts(data, length) },
+    };
+    unsafe { &*session }.give(change, bytes);
+}
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn omaportal_close(session: *const Session) {
     let session = unsafe { Arc::from_raw(session) };
     session.close();

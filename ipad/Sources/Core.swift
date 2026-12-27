@@ -61,6 +61,13 @@ final class Session {
     var frame: (_ data: Data, _ geometry: UInt64) -> Void = { _, _ in }
     var audio: (Data) -> Void = { _ in }
     var cursor: (Data) -> Void = { _ in }
+    var able: (_ words: Set<Substring>) -> Void = { _ in }
+    /// These have the number of a change of the clipboard there, except for `wanted`,
+    /// which has that of the one here.
+    var copied: (_ packet: Data, _ change: UInt32) -> Void = { _, _ in }
+    var kept: (_ why: UInt8, _ change: UInt32) -> Void = { _, _ in }
+    var wanted: (_ change: UInt32) -> Void = { _ in }
+    var refused: () -> Void = {}
     var pulse: (_ microseconds: UInt64) -> Void = { _ in }
     var ended: (_ why: String) -> Void = { _ in }
 
@@ -95,6 +102,11 @@ final class Session {
         case OMAPORTAL_AUDIO: audio(data)
         case OMAPORTAL_CURSOR: cursor(data)
         case OMAPORTAL_PULSE: pulse(time)
+        case OMAPORTAL_ABLE: able(Set(String(decoding: data, as: UTF8.self).split(separator: " ")))
+        case OMAPORTAL_CLIP: copied(data, UInt32(truncatingIfNeeded: time))
+        case OMAPORTAL_KEPT: if let why = data.first { kept(why, UInt32(truncatingIfNeeded: time)) }
+        case OMAPORTAL_WANTED: wanted(UInt32(truncatingIfNeeded: time))
+        case OMAPORTAL_REFUSED: refused()
         case OMAPORTAL_ENDED:
             let why = String(decoding: data, as: UTF8.self)
             DispatchQueue.main.async { self.ended(why) }
@@ -106,6 +118,19 @@ final class Session {
     func send(_ command: String, at geometry: UInt64) {
         guard let raw else { return }
         if !omaportal_send(raw, geometry, command) { NSLog("Refused: %@", command) }
+    }
+    /// See Clipboard for what is in a packet.
+    func paste(_ packet: Data, at geometry: UInt64) {
+        guard let raw else { return }
+        packet.withUnsafeBytes { bytes in
+            _ = omaportal_paste(raw, geometry, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
+        }
+    }
+    func give(_ change: UInt32, _ packet: Data?) {
+        guard let raw else { return }
+        (packet ?? Data()).withUnsafeBytes { bytes in
+            omaportal_give(raw, change, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
+        }
     }
     func close() {
         guard let raw else { return }

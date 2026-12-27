@@ -7,6 +7,8 @@ cat > $T/answer <<END
 #!/bin/sh
 case "\$SSH_ORIGINAL_COMMAND" in
   *" catalog") ;;
+  *" quic "*) echo NO; exit ;;
+  *" pattern "*) exec python3 "$PWD/Tests/host.py" $T/log "\$SSH_ORIGINAL_COMMAND" ;;
   *" quit "*) echo "quit \${SSH_ORIGINAL_COMMAND##* quit }" >> $T/log; echo OK; exit ;;
   *) exit 1 ;;
 esac
@@ -30,9 +32,17 @@ END
 /usr/sbin/sshd -f $T/conf -E $T/sshd.log
 export TEST_RUNNER_LOG=$T/log TEST_RUNNER_KEY="$(tr '\n' '|' < $T/key)"
 export TEST_RUNNER_MACHINE='{"host":"127.0.0.1","port":2223,"user":"'$USER'","known":"'$(ssh-keygen -lf $T/host.pub | cut -d' ' -f2)'"}'
-for t in "testAsksTwice 0.4.4 offer linux quit" "testOlderHost 0.4.3 offer linux"; do
-  echo "${t#* }" > $T/version; : > $T/log
-  xcodebuild test -scheme OmaportalPad -destination "id=$1" -derivedDataPath build -only-testing:QuitTests/QuitTests/${t%% *} \
-    -resultBundlePath $T/${t%% *}.xcresult 2>&1 | grep -E "error:|Test Case.*(passed|failed)|TEST (SUCC|FAIL)"
+try() { # TEST [VERSION AND ABILITIES]
+  echo "$2" > $T/version; : > $T/log
+  xcodebuild test -scheme OmaportalPad -destination "id=$S" -derivedDataPath build -only-testing:UITests/$1 \
+    -resultBundlePath $T/${1#*/}.xcresult 2>&1 | grep -E "error:|Test Case.*(passed|failed)|TEST (SUCC|FAIL)"
+}
+S=$1
+try QuitTests/testAsksTwice "0.4.4 offer linux quit"
+try QuitTests/testOlderHost "0.4.3 offer linux"
+for t in testAsksBeforeAnAppThereGetsIt testRefusing testBothWays testKept; do
+  printf 'héllo 注音' | xcrun simctl pbcopy $S
+  try ClipboardTests/$t "0.4.4 offer linux"
+  echo "The iPad has: $(xcrun simctl pbpaste $S) $(xcrun simctl pbinfo $S 2>/dev/null | grep -o 'public.png' | head -1)"
 done
 [ -n "$2" ] && xcrun xcresulttool export attachments --path $T/testAsksTwice.xcresult --output-path "$2" > /dev/null

@@ -19,6 +19,14 @@ final class Status {
     var failed = false
     var way = ""
     var milliseconds: Double?
+    /// Something that the user should know for a moment.
+    private(set) var news: String?
+    func tell(_ text: String) {
+        news = text
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+            if self?.news == text { self?.news = nil }
+        }
+    }
 }
 
 struct Portal: View {
@@ -39,6 +47,7 @@ struct Portal: View {
                 Text(target.title).font(.subheadline.weight(.medium)).lineLimit(1)
                 Text(target.machine.name).font(.caption).foregroundStyle(.secondary)
                 Spacer()
+                if let news = status.news { Text(news).font(.caption).foregroundStyle(Style.warning).lineLimit(1) }
                 if let time = status.milliseconds {
                     Text("\(status.way) · \(time, specifier: "%.0f") ms").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
@@ -56,7 +65,7 @@ struct Portal: View {
             .padding(.horizontal, 12)
             .frame(height: 44)
             .background(Style.background)
-            Screen(json: store.json(target.machine), request: target.request, follows: target.follows, status: status, keyboard: keyboard, muted: muted, held: $held)
+            Screen(json: store.json(target.machine), target: target, status: status, keyboard: keyboard, muted: muted, held: $held)
                 .id(attempt)
                 .overlay { if let note = status.note { card(note) } }
         }
@@ -89,17 +98,16 @@ struct Portal: View {
 
 private struct Screen: UIViewRepresentable {
     let json: String
-    let request: String
-    let follows: Bool
+    let target: Target
     let status: Status
     let keyboard: Int
     let muted: Bool
     @Binding var held: Int
 
     func makeUIView(context: Context) -> PortalView {
-        let view = PortalView(status: status, follows: follows)
+        let view = PortalView(status: status, target: target)
         view.muted = muted
-        view.open(json, request)
+        view.open(json, target.request)
         view.shownKeyboard = keyboard
         return view
     }
@@ -125,6 +133,9 @@ final class PortalView: UIView, UIGestureRecognizerDelegate, UIPointerInteractio
 
     private let status: Status
     private let follows: Bool
+    private let computer: UUID
+    /// Everything there, and not just an app.
+    private let whole: Bool
     private let session = Session()
     private let decoder = Decoder()
     private let sound = Sound()
@@ -144,9 +155,19 @@ final class PortalView: UIView, UIGestureRecognizerDelegate, UIPointerInteractio
     private var remainder = CGPoint.zero
     private var clicks = (count: 0, time: 0.0, place: CGPoint.zero)
 
-    init(status: Status, follows: Bool) {
+    /// What the host can do.
+    private var able: Set<Substring> = []
+    /// The last change there that it told of, and the one here that it may ask for.
+    private var heard: UInt32 = 0
+    private var offered: UInt32?
+    /// Commands that wait until a paste has been read.
+    private var queue: [(String, UInt64)]?
+
+    init(status: Status, target: Target) {
         self.status = status
-        self.follows = follows
+        follows = target.follows
+        computer = target.machine.id
+        whole = target.request.hasPrefix("main") || target.request.hasPrefix("virtual")
         super.init(frame: .zero)
         backgroundColor = .black
         clipsToBounds = true
@@ -178,6 +199,17 @@ final class PortalView: UIView, UIGestureRecognizerDelegate, UIPointerInteractio
         }
         session.audio = { [sound] in sound.play($0) }
         session.cursor = { [weak self] data in DispatchQueue.main.async { self?.shape(data) } }
+        session.able = { [weak self] words in DispatchQueue.main.async { self?.able = words } }
+        session.copied = { [weak self] packet, change in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                Clipboard.shared.take(packet, from: self.computer)
+                self.heard = max(self.heard, change)
+            }
+        }
+        session.kept = { [weak self] why, change in DispatchQueue.main.async { self?.kept(why, change) } }
+        session.wanted = { [weak self] change in DispatchQueue.main.async { self?.give(change) } }
+        session.refused = { [weak self] in DispatchQueue.main.async { self?.status.tell("It couldn't be pasted there") } }
         session.pulse = { [weak self] time in DispatchQueue.main.async { self?.status.milliseconds = Double(time) / 1000 } }
         session.ended = { [weak self] why in
             guard let self else { return }
@@ -258,7 +290,56 @@ final class PortalView: UIView, UIGestureRecognizerDelegate, UIPointerInteractio
         pixels(size, scale: scale).map { "S \($0.width) \($0.height) \($0.scale)" }
     }
 
-    private func send(_ command: String) { session.send(command, at: geometry) }
+    private func send(_ command: String) {
+        if queue != nil { queue?.append((command, geometry)) } else { session.send(command, at: geometry) }
+    }
+
+    // MARK: The clipboard
+
+    private func kept(_ why: UInt8, _ change: UInt32) {
+        // As KEPT_NOTHING and KEPT_TOO_LARGE say.
+        if why == 3 { Clipboard.shared.emptied(computer) } else { Clipboard.shared.passed(computer) }
+        if why == 1 { status.tell("Copied over there only, as it is larger than 64 MB") }
+        heard = max(heard, change)
+    }
+    /// Before something that may paste. The content only leaves when an app asks for it.
+    private func offer() {
+        guard allowed, able.contains("offer"), let kind = Clipboard.shared.offers(computer) else { return }
+        let change = Clipboard.shared.change
+        offered = change
+        send("O \(kind) \(change) \(heard)")
+    }
+    /// Once for each offer, and only what was offered.
+    private func give(_ change: UInt32) {
+        guard offered == change, Clipboard.shared.change == change else { return session.give(change, nil) }
+        offered = nil
+        Clipboard.shared.read(pasting: false) { [session] in session.give(change, $0) }
+    }
+    private func paste() {
+        guard allowed else { return }
+        guard Clipboard.shared.offers(computer) != nil else {
+            return Keys.press(Keys.v, Keys.command).forEach(send)
+        }
+        if whole, able.contains("linux") {
+            // Such a desktop has its own idea of Super+V. What it pastes is read now, while
+            // iPadOS knows that the user wants that.
+            Clipboard.shared.read(pasting: true) { _ in }
+            offer()
+            return Keys.press(Keys.v, Keys.command).forEach(send)
+        }
+        guard queue == nil else { return }
+        // What is held would get in the way of the key that pastes.
+        send("R 0 0 0 0")
+        let geometry = geometry
+        queue = []
+        Clipboard.shared.read(pasting: true) { [weak self] packet in
+            guard let self else { return }
+            if let packet { session.paste(packet, at: geometry) } else { status.tell("There was nothing to paste") }
+            let later = queue ?? []
+            queue = nil
+            later.forEach { self.session.send($0, at: $1) }
+        }
+    }
 
     /// 0…65535 in the picture, or nothing outside of it.
     private func place(_ point: CGPoint, clamped: Bool = false) -> (Int, Int)? {
@@ -308,10 +389,15 @@ final class PortalView: UIView, UIGestureRecognizerDelegate, UIPointerInteractio
     }
     private func click(_ button: Int, _ point: CGPoint) {
         guard move(point, flags: held) else { return }
+        if opensMenus(button, held) { offer() }
         let n = count(point)
         send("B \(button) 1 \(n) \(held)")
         send("B \(button) 0 \(n) \(held)")
         letGo()
+    }
+    /// Where a click could lead to a menu that pastes.
+    private func opensMenus(_ button: Int, _ flags: Int) -> Bool {
+        button != 0 || flags & Keys.control != 0 || whole || able.contains("linux")
     }
     private func letGo() { if held != 0 { release() } }
 
@@ -404,6 +490,7 @@ final class PortalView: UIView, UIGestureRecognizerDelegate, UIPointerInteractio
         guard button == nil, move(point, flags: flags) else { return }
         let pressed = event.buttonMask.contains(.secondary) ? 1 : event.buttonMask.contains(.button(3)) ? 2 : 0
         button = pressed
+        if opensMenus(pressed, flags) { offer() }
         send("B \(pressed) 1 \(count(point)) \(flags)")
     }
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -424,14 +511,23 @@ final class PortalView: UIView, UIGestureRecognizerDelegate, UIPointerInteractio
     func toggleKeyboard() {
         if typist.isFirstResponder { _ = typist.resignFirstResponder() } else { typist.becomeFirstResponder() }
     }
+    /// What may paste together with V.
+    private var pastes: Int { Keys.command | (able.contains("linux") ? Keys.control : 0) }
     private func type(_ stroke: Typist.Stroke) {
         switch stroke {
+        case .paste: paste()
         case .key(let code, let down, let again, let flags):
+            if down, !again, code == Keys.v, (flags | held) & pastes != 0 { offer() }
             send("K \(code) \(down ? 1 : 0) \(again ? 1 : 0) \(flags | held)")
             if !down { letGo() }
         case .text(let text):
             if held != 0, let key = text.lowercased().first.flatMap(Keys.key) {
-                Keys.press(key.code, held).forEach(send)
+                if key.code == Keys.v, held == Keys.command {
+                    paste()
+                } else {
+                    if key.code == Keys.v, held & pastes != 0 { offer() }
+                    Keys.press(key.code, held).forEach(send)
+                }
                 letGo()
             } else {
                 Keys.typing(text).forEach(send)

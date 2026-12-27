@@ -3,7 +3,7 @@ import UIKit
 /// The protocol has the numbers of a Mac's keys.
 enum Keys {
     static let shift = 1, control = 2, option = 4, command = 8
-    static let returns = 36, tab = 48, space = 49, delete = 51, escape = 53
+    static let v = 9, returns = 36, tab = 48, space = 49, delete = 51, escape = 53
     static let left = 123, right = 124, down = 125, up = 126
 
     static func flags(_ flags: UIKeyModifierFlags) -> Int {

@@ -6,10 +6,11 @@ use crate::{
 use anyhow::{Context, Result, bail, ensure};
 use omaportal_proto::{
     local::{self, Stream},
-    protocol::{Abilities, Command, HEVC, line, wire::*},
+    protocol::{Abilities, Command, HEVC, MAX_TRANSFER, line, wire::*},
     quic::{self, Caller, ConnectOutcome},
 };
 use std::{
+    collections::VecDeque,
     io::{BufRead, BufReader, Read, Write},
     sync::{
         Mutex,
@@ -38,6 +39,13 @@ pub enum Kind {
     Clip = 10,
     /// Microseconds until the host's answer to a ping, as the time.
     Pulse = 11,
+    /// The host's clipboard has something that isn't coming, with the reason in one byte.
+    /// As with Clip, the time is the number of the change.
+    Kept = 12,
+    /// An app there wants what was offered with the number in the time.
+    Wanted = 13,
+    /// The last paste didn't work.
+    Refused = 14,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Event<'a> {
@@ -51,6 +59,48 @@ pub struct Event<'a> {
 enum Order {
     Ack(u64, u64),
     Input(u64, Command),
+    Send(Goal, Vec<u8>),
+}
+/// What becomes of something from the clipboard here.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Goal {
+    /// The host pastes it into the picture with that geometry.
+    Paste(u64),
+    /// An app there waits for it.
+    Give(u32),
+}
+struct Upload {
+    id: u64,
+    goal: Goal,
+    bytes: Vec<u8>,
+    offset: usize,
+}
+/// Between two parts of an upload, so that it leaves room for the picture.
+const GAP: Duration = Duration::from_millis(4);
+
+/// Only the last place of a pointer counts if several wait.
+fn line_up(waiting: &mut VecDeque<Order>, order: Order) {
+    if let Order::Input(g, Command::Move(..)) = &order
+        && let Some(Order::Input(last, Command::Move(..))) = waiting.back()
+        && g == last
+    {
+        waiting.pop_back();
+    }
+    waiting.push_back(order);
+}
+/// The next one that can go. What follows a paste waits for it, but pictures go on. An
+/// app that waits for its content still gets everything else.
+fn ready(waiting: &mut VecDeque<Order>, upload: Option<&Upload>) -> Option<Order> {
+    let blocked = match waiting.front()? {
+        Order::Ack(..) => false,
+        Order::Input(..) => upload.is_some_and(|u| matches!(u.goal, Goal::Paste(_))),
+        Order::Send(..) => upload.is_some(),
+    };
+    if !blocked {
+        return waiting.pop_front();
+    }
+    let ack = |order: &Order| matches!(order, Order::Ack(..));
+    waiting.remove(waiting.iter().position(ack)?)
 }
 pub struct Session {
     orders: Sender<Order>,
@@ -81,6 +131,20 @@ impl Session {
     pub fn input(&self, geometry: u64, command: &str) -> Result<()> {
         let _ = self.orders.send(Order::Input(geometry, command.parse()?));
         Ok(())
+    }
+    /// The bytes begin with the kind of content, as in a CLIP.
+    pub fn paste(&self, geometry: u64, bytes: &[u8]) -> Result<()> {
+        ensure!((1..=MAX_TRANSFER).contains(&bytes.len()));
+        let _ = self
+            .orders
+            .send(Order::Send(Goal::Paste(geometry), bytes.into()));
+        Ok(())
+    }
+    /// The answer to Wanted. Without any bytes, there is nothing.
+    pub fn give(&self, change: u32, bytes: &[u8]) {
+        let bytes = Some(bytes).filter(|b| b.len() <= MAX_TRANSFER);
+        let bytes = bytes.unwrap_or_default().into();
+        let _ = self.orders.send(Order::Send(Goal::Give(change), bytes));
     }
     pub fn close(&self) {
         self.closed.store(true, Ordering::Release);
@@ -117,6 +181,8 @@ impl Session {
             Kind::Connected,
             format!("{greeting} {way}").as_bytes(),
         ));
+        // From now on, the host tells what is copied there.
+        let _ = self.orders.send(Order::Input(0, Command::Clipboard));
         let inbox = self
             .inbox
             .lock()
@@ -135,8 +201,10 @@ impl Session {
     }
 
     fn write(&self, mut stream: &Stream, inbox: Receiver<Order>) -> Result<()> {
-        let mut next = Instant::now();
-        let mut kept = None;
+        let (mut next, mut due) = (Instant::now(), Instant::now());
+        let mut waiting = VecDeque::new();
+        let mut upload: Option<Upload> = None;
+        let mut uploads = 0;
         loop {
             if Instant::now() >= next {
                 let id = self.pings.0.fetch_add(1, Ordering::AcqRel) + 1;
@@ -146,33 +214,56 @@ impl Session {
                 writeln!(stream, "PING {id}")?;
                 next += Duration::from_secs(1);
             }
-            let order = match kept.take() {
-                Some(order) => order,
-                None => match inbox.recv_timeout(next.saturating_duration_since(Instant::now())) {
-                    Ok(order) => order,
-                    Err(RecvTimeoutError::Timeout) => {
-                        // The reader ends first if the host does.
-                        continue;
+            while let Some(order) = ready(&mut waiting, upload.as_ref()) {
+                match order {
+                    Order::Ack(id, us) => writeln!(stream, "A {id} {us}")?,
+                    Order::Input(geometry, command) => writeln!(stream, "I {geometry} {command}")?,
+                    Order::Send(Goal::Give(change), bytes) if bytes.is_empty() => {
+                        writeln!(stream, "GIVE 0 {change}")?;
                     }
-                    Err(RecvTimeoutError::Disconnected) => return Ok(()),
-                },
-            };
-            match order {
-                Order::Ack(id, us) => writeln!(stream, "A {id} {us}")?,
-                Order::Input(geometry, command) => {
-                    // Only the last place of a pointer counts if several wait.
-                    if matches!(command, Command::Move(..))
-                        && let Ok(after) = inbox.try_recv()
-                    {
-                        let newer =
-                            matches!(after, Order::Input(g, Command::Move(..)) if g == geometry);
-                        kept = Some(after);
-                        if newer {
-                            continue;
-                        }
+                    Order::Send(goal, bytes) => {
+                        uploads += 1;
+                        upload = Some(Upload {
+                            id: uploads,
+                            goal,
+                            bytes,
+                            offset: 0,
+                        });
                     }
-                    writeln!(stream, "I {geometry} {command}")?;
                 }
+            }
+            if let Some(u) = &mut upload
+                && Instant::now() >= due
+            {
+                let rest = &u.bytes[u.offset..];
+                let part = &rest[..rest.len().min(CHUNK)];
+                let (id, total, len) = (u.id, u.bytes.len(), part.len());
+                writeln!(stream, "X {id} {total} {} {len}", u.offset)?;
+                stream.write_all(part)?;
+                u.offset += len;
+                due = Instant::now() + GAP;
+                if u.offset == total {
+                    match u.goal {
+                        Goal::Paste(geometry) => writeln!(stream, "COMMIT {id} {geometry}")?,
+                        Goal::Give(change) => writeln!(stream, "GIVE {id} {change}")?,
+                    }
+                    upload = None;
+                    continue;
+                }
+            }
+            let until = if upload.is_some() {
+                due.min(next)
+            } else {
+                next
+            };
+            match inbox.recv_timeout(until.saturating_duration_since(Instant::now())) {
+                Ok(order) => {
+                    line_up(&mut waiting, order);
+                    inbox.try_iter().for_each(|o| line_up(&mut waiting, o));
+                }
+                // The reader ends first if the host does.
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return Ok(()),
             }
         }
     }
@@ -227,9 +318,18 @@ impl Session {
                     bail!(reason(&String::from_utf8_lossy(&text)));
                 }
                 END => return Ok(()),
-                NAK => {}
+                NAK => tell(event(&h, Kind::Refused, &[])),
                 kind => {
                     let data = inline(r, h)?;
+                    if let (KEPT, [why, change @ ..]) = (kind, &data[..])
+                        && let Ok(change) = change.try_into().map(u32::from_be_bytes)
+                    {
+                        tell(numbered(&h, Kind::Kept, change, &[*why]));
+                    } else if kind == WANTED
+                        && let Ok(change) = data[..].try_into().map(u32::from_be_bytes)
+                    {
+                        tell(numbered(&h, Kind::Wanted, change, &[]));
+                    }
                     let known = match kind {
                         AUDIO => Kind::Audio,
                         ABLE => {
@@ -258,6 +358,13 @@ fn event<'a>(h: &Header, kind: Kind, data: &'a [u8]) -> Event<'a> {
         geometry: h.geometry,
         time: h.time_us,
         data,
+    }
+}
+
+fn numbered<'a>(h: &Header, kind: Kind, change: u32, data: &'a [u8]) -> Event<'a> {
+    Event {
+        time: change.into(),
+        ..event(h, kind, data)
     }
 }
 
@@ -383,6 +490,68 @@ mod tests {
             }
             local::hang_up(&ours, || false);
         });
+        Ok(())
+    }
+
+    /// What the host hears of these, with the bytes of an upload counted.
+    fn hears(session: &Session, count: usize) -> Result<Vec<String>> {
+        let (ours, theirs) = local::pair()?;
+        let inbox = session.inbox.lock().unwrap().take().unwrap();
+        let mut reader = BufReader::new(theirs);
+        std::thread::scope(|scope| {
+            scope.spawn(|| session.write(&ours, inbox));
+            let mut said = vec![];
+            while said.len() < count {
+                let mut text = String::new();
+                reader.read_line(&mut text)?;
+                if text.starts_with("X ") {
+                    let len = text.trim().rsplit(' ').next().unwrap().parse()?;
+                    reader.read_exact(&mut vec![0; len])?;
+                }
+                if !text.starts_with("PING") {
+                    said.push(text.trim().to_owned());
+                }
+            }
+            local::hang_up(&ours, || false);
+            Ok(said)
+        })
+    }
+
+    #[test]
+    fn typing_waits_for_a_paste_but_pictures_go_on() -> Result<()> {
+        let session = Session::default();
+        assert!(session.paste(7, &[]).is_err());
+        session.paste(7, &[b'T'; CHUNK + 1])?;
+        session.input(7, "K 1 1 0 0")?;
+        session.ack(4, 90);
+        session.paste(7, b"Tx")?;
+        let expected = [
+            "A 4 90",
+            "X 1 16385 0 16384",
+            "X 1 16385 16384 1",
+            "COMMIT 1 7",
+            "I 7 K 1 1 0 0",
+            "X 2 2 0 2",
+            "COMMIT 2 7",
+        ];
+        assert_eq!(hears(&session, 7)?, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn an_app_that_waits_gets_keys_too() -> Result<()> {
+        let session = Session::default();
+        session.give(5, &[b'I'; CHUNK + 1]);
+        session.input(7, "K 1 1 0 0")?;
+        session.give(6, &[]);
+        let expected = [
+            "I 7 K 1 1 0 0",
+            "X 1 16385 0 16384",
+            "X 1 16385 16384 1",
+            "GIVE 1 5",
+            "GIVE 0 6",
+        ];
+        assert_eq!(hears(&session, 5)?, expected);
         Ok(())
     }
 }

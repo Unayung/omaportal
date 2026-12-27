@@ -19,8 +19,12 @@ enum {
     OMAPORTAL_CARET = 7,
     OMAPORTAL_BLOCKED = 8,
     OMAPORTAL_CHILD = 9,
-    OMAPORTAL_CLIP = 10,
+    OMAPORTAL_CLIP = 10,  // T, P (a password), I (PNG) or F, then the content
     OMAPORTAL_PULSE = 11, // how long the answer to a ping took, as the time
+    // For these and OMAPORTAL_CLIP, the time is the number of the change.
+    OMAPORTAL_KEPT = 12,    // copied there but not coming, and one byte why
+    OMAPORTAL_WANTED = 13,  // an app pastes what the command O has offered
+    OMAPORTAL_REFUSED = 14, // the last paste didn't work
 };
 
 // Free what these return with omaportal_free. NULL means that it failed.
@@ -45,6 +49,12 @@ const OmaportalSession *omaportal_open(const char *machine, const char *request,
 void omaportal_ack(const OmaportalSession *session, uint64_t id, uint64_t decode_us);
 // The geometry is that of the frame the user sees. See docs/transport.md for commands.
 bool omaportal_send(const OmaportalSession *session, uint64_t geometry, const char *command);
+// Pastes this there, in the form of OMAPORTAL_CLIP. Later commands wait for it.
+bool omaportal_paste(const OmaportalSession *session, uint64_t geometry, const uint8_t *data,
+                     size_t length);
+// The answer to OMAPORTAL_WANTED, or nothing.
+void omaportal_give(const OmaportalSession *session, uint32_t change, const uint8_t *data,
+                    size_t length);
 void omaportal_close(const OmaportalSession *session);
 
 #endif
