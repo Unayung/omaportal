@@ -105,7 +105,8 @@ internet**.
 
 A program that runs as an administrator takes no input from others, and so do the
 questions of Windows whether something may change the computer. Both need somebody who
-sits there. A mirror says so when one of them is in the way.
+sits there. A mirror says so when one of them is in the way. The launcher can't quit such
+a program, either.
 
 ## Keys
 
