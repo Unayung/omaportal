@@ -286,7 +286,11 @@ pub struct Camera {
     queue: EventQueue<State>,
     state: State,
     shm: WlShm,
+    copies: Copies,
+    source: Source,
     scene: Take,
+    /// The scene has the pointer in it.
+    painted: bool,
     pointer: Option<Tip>,
     /// The last shape that the viewer got.
     shape: Vec<u8>,
@@ -380,7 +384,10 @@ impl Camera {
             queue,
             state,
             shm,
+            copies,
+            source,
             scene: Take::new(Of::Scene, film),
+            painted: !apart,
             pointer,
             shape: vec![],
         })
@@ -458,6 +465,24 @@ impl Camera {
         result
     }
 
+    /// Goes on with the pointer in the picture, or without it.
+    fn paint(&mut self, painted: bool) {
+        let options = if painted {
+            Options::PaintCursors
+        } else {
+            Options::empty()
+        };
+        self.scene.end();
+        self.state.scene = Status {
+            size: self.state.scene.size,
+            ..Status::default()
+        };
+        let handle = self.queue.handle();
+        let film = (self.copies).create_session(&self.source, options, &handle, Of::Scene);
+        self.scene = Take::new(Of::Scene, film);
+        self.painted = painted;
+    }
+
     fn show(&self, memory: Arc<Memory>) {
         let (w, h) = (memory.width as usize, memory.height as usize);
         let Size(width, height) = rate::possible(w as i32, h as i32);
@@ -512,6 +537,10 @@ impl Camera {
         let (width, height) = (memory.width as usize, memory.height as usize);
         let screen = self.state.scene.size;
         let pixels = (**memory).as_ref();
+        // Hyprland 0.57 hands out nothing but holes, even for a pointer that is there.
+        // One that the graphics card draws would be nowhere then. Hyprland never
+        // paints one twice.
+        let painted = pixels.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 0);
         let shape = pointer::shape(
             pixels,
             (width, height),
@@ -522,6 +551,9 @@ impl Camera {
         if let Some(shape) = shape.filter(|shape| *shape != self.shape) {
             record(CURSOR, &shape);
             self.shape = shape;
+        }
+        if painted != self.painted {
+            self.paint(painted);
         }
     }
 }
