@@ -96,20 +96,21 @@ fn visible_screen(cx: &App) -> Option<DisplayId> {
     screen.map(|screen| screen.id())
 }
 
-/// Another screen, if the one with the focus is hidden.
+/// Another screen, if the one with the focus only shows a window to somebody else.
+/// Whoever uses the whole desktop from there sees the launcher on theirs.
 #[cfg(target_os = "linux")]
 fn instead(screens: &serde_json::Value) -> Option<String> {
-    let hidden = |s: &&serde_json::Value| {
-        let name = s["name"].as_str();
-        name.is_some_and(|name| name.starts_with("omaportal-"))
-    };
+    // On a laptop, ours are called like its own.
+    fn ours(name: &str) -> Option<&str> {
+        let name = name.strip_prefix("eDP-").unwrap_or(name);
+        name.strip_prefix("omaportal-")
+    }
     let screens = screens.as_array()?;
-    screens
-        .iter()
-        .find(|s| s["focused"] == true)
-        .filter(hidden)?;
-    let visible = screens.iter().find(|s| !hidden(s))?;
-    visible["name"].as_str().map(str::to_owned)
+    let focused = screens.iter().find(|s| s["focused"] == true)?;
+    // Those of whole desktops have no number.
+    ours(focused["name"].as_str()?)?.parse::<u32>().ok()?;
+    let mut names = screens.iter().filter_map(|s| s["name"].as_str());
+    names.find(|name| ours(name).is_none()).map(str::to_owned)
 }
 
 /// Themes may let the desktop shine through.
@@ -1303,17 +1304,21 @@ mod tests {
 
     #[test]
     fn opens_where_somebody_sees_it() {
-        let screens = |hidden: bool| {
-            json!([
-                {"name": "omaportal-1", "focused": hidden},
-                {"name": "DP-2", "focused": !hidden},
-            ])
-        };
-        assert_eq!(instead(&screens(true)).as_deref(), Some("DP-2"));
-        assert_eq!(instead(&screens(false)), None);
-        assert_eq!(
-            instead(&json!([{"name": "omaportal-1", "focused": true}])),
-            None
-        );
+        for (focused, others, expected) in [
+            ("omaportal-1", &["DP-2"] as &[_], Some("DP-2")),
+            ("eDP-omaportal-1", &["eDP-1"], Some("eDP-1")),
+            ("omaportal-1", &["omaportal-desktop", "DP-2"], Some("DP-2")),
+            ("omaportal-1", &["omaportal-2"], None),
+            ("DP-2", &["omaportal-1"], None),
+            ("omaportal-desktop", &["DP-2"], None),
+            ("eDP-omaportal-desktop", &["eDP-1"], None),
+        ] {
+            let others = others
+                .iter()
+                .map(|name| json!({"name": name, "focused": false}));
+            let focus = json!({"name": focused, "focused": true});
+            let screens = others.chain([focus]).collect();
+            assert_eq!(instead(&screens).as_deref(), expected, "{focused}");
+        }
     }
 }
