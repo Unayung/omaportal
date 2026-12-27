@@ -15,14 +15,13 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[1]
 LOCKS = {
     "Cargo.lock": {
-        ("omaportal-proto", None),
-        ("omaportal-session", None),
-        ("omaportal-host", None),
-        ("omaportal-client", None),
-        ("omaportal-sdl", None),
-        ("omaportal-launcher", None),
-        ("omaportal-unlock", None),
-        ("xattr", "0.2.3"),
+        "omaportal-proto",
+        "omaportal-session",
+        "omaportal-host",
+        "omaportal-client",
+        "omaportal-sdl",
+        "omaportal-launcher",
+        "omaportal-unlock",
     },
 }
 CRATES = (
@@ -36,8 +35,6 @@ CRATES = (
 )
 REQUIRED = {
     *LOCKS, "Cargo.toml", *CRATES,
-    "crates/omaportal-launcher/xattr-compat/Cargo.toml",
-    "crates/omaportal-launcher/xattr-compat/src/lib.rs",
     "crates/omaportal-launcher/tests/cli.rs",
     "SECURITY.md", "docs/licensing.md", "THIRD_PARTY_NOTICES.md",
     "scripts/alpha-source", "scripts/alpha-source.files", "scripts/release-preflight",
@@ -188,8 +185,7 @@ def check_lock(name, data):
     local = set()
     for package in tomllib.loads(data)["package"]:
         if "source" not in package:
-            crate = package["name"]
-            local.add((crate, package["version"] if crate == "xattr" else None))
+            local.add(package["name"])
         elif (package["source"] != "registry+https://github.com/rust-lang/crates.io-index"
               or not re.fullmatch("[0-9a-f]{64}", package.get("checksum", ""))):
             return False

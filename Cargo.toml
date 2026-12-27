@@ -22,8 +22,3 @@ opt-level = 1
 
 [profile.release.package.omaportal-launcher]
 opt-level = 1
-
-# zed-async-tar still requests the old 0.2 interface which relies on
-# libc::ENOATTR, removed on Linux. Forward it to the maintained crate.
-[patch.crates-io]
-xattr = { path = "crates/omaportal-launcher/xattr-compat" }

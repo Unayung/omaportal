@@ -40,23 +40,13 @@ obligations.
   app icons from the connected Mac. Do not bundle users' icons, previews
   or captures with a release.
 - Review the lockfile on every dependency update. At this review it
-  covered 711 distinct registry package/version pairs, including optional,
+  covered 694 distinct registry package/version pairs, including optional,
   build-only and other-platform dependencies. All had registry checksums
   and declared license metadata. This count is not a binary inventory.
 
-### Local patch and Rust dependencies
+### Rust dependencies
 
-`Cargo.toml` patches the old `xattr` dependency of
-[zed-async-tar](https://docs.rs/crate/zed-async-tar/0.5.0-zed).
-The [local package](../crates/omaportal-launcher/xattr-compat/Cargo.toml) occupies version
-0.2.3 and [re-exports](../crates/omaportal-launcher/xattr-compat/src/lib.rs) the registry
-[xattr 1.7.0](https://docs.rs/crate/xattr/1.7.0/source/Cargo.toml).
-Its one-line adapter contains no upstream implementation. The local version
-number alone does not establish provenance or license. Both upstream xattr
-versions declare MIT or Apache-2.0. Preserve applicable notices for the
-actual linked code. Recheck any change to the adapter separately.
-
-The pinned [GPUI crate](https://docs.rs/crate/gpui/0.2.2/source/Cargo.toml)
+The pinned [GPUI crate](https://docs.rs/crate/gpui/0.3.0/source/Cargo.toml)
 declares Apache-2.0. Check the exact published crates, including bundled C,
 assembly, fonts and data. Preserve [Apache licenses and applicable NOTICE
 material](https://www.apache.org/licenses/LICENSE-2.0), MIT, BSD, ISC and

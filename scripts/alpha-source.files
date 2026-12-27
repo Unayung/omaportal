@@ -195,8 +195,6 @@ crates/omaportal-launcher/src/remote.rs
 crates/omaportal-launcher/src/rows.rs
 crates/omaportal-launcher/src/ui.rs
 crates/omaportal-launcher/tests/cli.rs
-crates/omaportal-launcher/xattr-compat/Cargo.toml
-crates/omaportal-launcher/xattr-compat/src/lib.rs
 crates/omaportal-proto/Cargo.toml
 crates/omaportal-proto/protocol.h
 crates/omaportal-proto/src/lib.rs

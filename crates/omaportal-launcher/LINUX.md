@@ -124,7 +124,7 @@ your desktop decides whether a window may take the focus. Hyprland needs
   five-second notice. Compositors can reserve individual shortcuts after success.
 - The installer writes a hidden `omaportal-launcher.desktop` for the launcher's
   Wayland app ID. Only `omaportal.desktop` appears in menus. Launching a viewer
-  from the launcher clears inherited activation tokens. GPUI 0.2.2 manages tokens
+  from the launcher clears inherited activation tokens. GPUI 0.3.0 manages tokens
   for its own windows, URI and path actions. There is no fresh token handoff
   for a spawned viewer. Focus remains compositor-controlled.
 - Concurrent launchers lock a sibling of `machines.json` before reloading
