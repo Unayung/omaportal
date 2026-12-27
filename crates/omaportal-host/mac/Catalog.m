@@ -194,7 +194,10 @@ static NSString *iconData(NSURL *url) {
     NSString *cached = [icons objectForKey:key];
     if (cached)
         return cached;
-    NSImage *icon = bundleIcon(url);
+    // The files of Apple's own apps have some odd pictures in macOS 27: an empty one for
+    // Books, a square one for Phone. For these apps, the system answers at once.
+    NSImage *icon = [path hasPrefix:@"/System/"] ? [NSWorkspace.sharedWorkspace iconForFile:path]
+                                                 : bundleIcon(url);
     if (!icon) {
         [icons setObject:@"" forKey:key cost:1];
         return @"";
