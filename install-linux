@@ -360,7 +360,8 @@ def build(package, ffmpeg=None):
             if package:
                 # On x86_64, NASM leaves the full path of each of its sources in the symbols.
                 subprocess.run(["objcopy", "--wildcard", f"--strip-symbol={registry}/*", programs[name]], check=True)
-                binary = programs[name].read_bytes()
+                # Screen readers find a window under this path, which looks like the home folder of root.
+                binary = programs[name].read_bytes().replace(b"/org/a11y/atspi/accessible/root", b"")
                 if any(os.fsencode(p) + b"/" in binary for p in (registry, Path.cwd(), Path.home())):
                     sys.exit(f"Local path in {name}. Check RUSTFLAGS and rebuild in a fresh target directory.")
     return programs
