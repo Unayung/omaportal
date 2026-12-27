@@ -1,0 +1,390 @@
+import AVFoundation
+import GameController
+import SwiftUI
+
+/// What to open. The words are those of a request to the host.
+struct Target: Identifiable, Hashable {
+    let id = UUID()
+    let machine: Machine
+    let request: String
+    let title: String
+}
+
+/// How a stream is doing, for the bar above it.
+@Observable
+final class Status {
+    var note: String? = "Connecting…"
+    var failed = false
+    var way = ""
+    var milliseconds: Double?
+}
+
+struct Portal: View {
+    let target: Target
+    @Environment(Store.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @State private var status = Status()
+    @State private var attempt = 0
+    @State private var keyboard = 0
+    @State private var held = 0
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 14) {
+                Button { dismiss() } label: { Image(systemName: "chevron.left").frame(width: 34, height: 34) }
+                    .accessibilityLabel("Close")
+                Text(target.title).font(.subheadline.weight(.medium)).lineLimit(1)
+                Text(target.machine.name).font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                if let time = status.milliseconds {
+                    Text("\(status.way) · \(time, specifier: "%.0f") ms").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
+                // The keys that the keyboard on the screen lacks. These apply to the next one.
+                ForEach([("⌃", Keys.control), ("⌥", Keys.option), ("⌘", Keys.command)], id: \.1) { name, flag in
+                    Button(name) { held ^= flag }
+                        .frame(width: 34, height: 30)
+                        .background(held & flag != 0 ? Style.accent.opacity(0.35) : Style.card, in: .rect(cornerRadius: 7))
+                }
+                Button { keyboard += 1 } label: { Image(systemName: "keyboard").frame(width: 34, height: 34) }
+                    .accessibilityLabel("Keyboard")
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 44)
+            .background(Style.background)
+            Screen(json: store.json(target.machine), request: target.request, status: status, keyboard: keyboard, held: $held)
+                .id(attempt)
+                .overlay { if let note = status.note { card(note) } }
+        }
+        .background(.black)
+        .statusBarHidden()
+        .persistentSystemOverlays(.hidden)
+        .onChange(of: store.returns) { retry() }
+    }
+
+    private func card(_ note: String) -> some View {
+        VStack(spacing: 14) {
+            if !status.failed { ProgressView() }
+            Text(note).multilineTextAlignment(.center)
+            if status.failed {
+                HStack {
+                    Button("Close") { dismiss() }.buttonStyle(.bordered)
+                    Button("Try again") { retry() }.buttonStyle(.borderedProminent)
+                }
+            }
+        }
+        .padding(24)
+        .frame(maxWidth: 420)
+        .background(Style.card, in: .rect(cornerRadius: 16))
+    }
+    private func retry() {
+        status = Status()
+        attempt += 1
+    }
+}
+
+private struct Screen: UIViewRepresentable {
+    let json: String
+    let request: String
+    let status: Status
+    let keyboard: Int
+    @Binding var held: Int
+
+    func makeUIView(context: Context) -> PortalView {
+        let view = PortalView(status: status)
+        view.open(json, request)
+        view.shownKeyboard = keyboard
+        return view
+    }
+    func updateUIView(_ view: PortalView, context: Context) {
+        view.held = held
+        view.release = { held = 0 }
+        if view.shownKeyboard != keyboard {
+            view.shownKeyboard = keyboard
+            view.toggleKeyboard()
+        }
+    }
+    static func dismantleUIView(_ view: PortalView, coordinator: ()) { view.close() }
+}
+
+/// The picture, and everything that fingers, a pointer and keys do to it.
+final class PortalView: UIView, UIGestureRecognizerDelegate, UIPointerInteractionDelegate {
+    var held = 0
+    var release: () -> Void = {}
+    var shownKeyboard = 0
+
+    private let status: Status
+    private let session = Session()
+    private let decoder = Decoder()
+    private let video = AVSampleBufferDisplayLayer()
+    private let arrow = CALayer()
+    private let typist = Typist()
+    /// Those of the picture that is on the screen.
+    private var size = CGSize.zero
+    private var geometry: UInt64 = 0
+    private var hot = CGPoint.zero
+    /// The button of a pointer that is down.
+    private var button: Int?
+    private var remainder = CGPoint.zero
+    private var clicks = (count: 0, time: 0.0, place: CGPoint.zero)
+
+    init(status: Status) {
+        self.status = status
+        super.init(frame: .zero)
+        backgroundColor = .black
+        clipsToBounds = true
+        isMultipleTouchEnabled = true
+        video.videoGravity = .resizeAspect
+        layer.addSublayer(video)
+        arrow.isHidden = true
+        layer.addSublayer(arrow)
+        addSubview(typist)
+        typist.send = { [weak self] in self?.type($0) }
+        gestures()
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    // MARK: The stream
+
+    func open(_ json: String, _ request: String) {
+        session.connected = { [weak self] _, allowed, way in
+            DispatchQueue.main.async {
+                self?.status.way = way == "quic" ? "QUIC" : "SSH"
+                if !allowed { self?.status.note = "This computer doesn't let others control it." }
+            }
+        }
+        session.format = { [decoder] in decoder.learn($0) }
+        session.frame = { [weak self, decoder] data, geometry in
+            guard let picture = decoder.decode(data) else { return }
+            DispatchQueue.main.async { self?.show(picture, geometry) }
+        }
+        session.cursor = { [weak self] data in DispatchQueue.main.async { self?.shape(data) } }
+        session.pulse = { [weak self] time in DispatchQueue.main.async { self?.status.milliseconds = Double(time) / 1000 } }
+        session.ended = { [weak self] why in
+            guard let self else { return }
+            status.failed = true
+            status.milliseconds = nil
+            status.note = why.isEmpty ? "It was closed there." : why
+        }
+        session.open(json, request)
+    }
+    func close() {
+        _ = typist.resignFirstResponder()
+        session.ended = { _ in }
+        session.close()
+    }
+
+    private func show(_ picture: CVPixelBuffer, _ geometry: UInt64) {
+        var format: CMVideoFormatDescription?
+        CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: picture, formatDescriptionOut: &format)
+        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: CMClockGetTime(CMClockGetHostTimeClock()), decodeTimeStamp: .invalid)
+        var sample: CMSampleBuffer?
+        guard let format else { return }
+        CMSampleBufferCreateReadyWithImageBuffer(
+            allocator: nil, imageBuffer: picture, formatDescription: format, sampleTiming: &timing, sampleBufferOut: &sample)
+        guard let sample else { return }
+        let marks = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true) as? [NSMutableDictionary]
+        marks?.first?[kCMSampleAttachmentKey_DisplayImmediately] = true
+        let renderer = video.sampleBufferRenderer
+        if renderer.status == .failed { renderer.flush() }
+        renderer.enqueue(sample)
+        let first = size == .zero
+        size = CVImageBufferGetDisplaySize(picture)
+        self.geometry = geometry
+        if first {
+            status.note = nil
+            // The keyboard on the screen would cover the picture.
+            if GCKeyboard.coalesced != nil { typist.becomeFirstResponder() }
+            send("F")
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        video.frame = bounds
+        CATransaction.commit()
+    }
+
+    private func send(_ command: String) { session.send(command, at: geometry) }
+
+    /// 0…65535 in the picture, or nothing outside of it.
+    private func place(_ point: CGPoint, clamped: Bool = false) -> (Int, Int)? {
+        guard size != .zero else { return nil }
+        let area = AVMakeRect(aspectRatio: size, insideRect: bounds)
+        guard clamped || area.contains(point) else { return nil }
+        let part = { (v: CGFloat) in Int((min(max(v, 0), 1) * 65535).rounded()) }
+        return (part((point.x - area.minX) / area.width), part((point.y - area.minY) / area.height))
+    }
+    @discardableResult
+    private func move(_ point: CGPoint, clamped: Bool = false, flags: Int = 0) -> Bool {
+        guard let (x, y) = place(point, clamped: clamped) else { return false }
+        send("M \(x) \(y) 0 \(flags)")
+        return true
+    }
+
+    // MARK: Fingers
+
+    private func gestures() {
+        let direct = [UITouch.TouchType.direct.rawValue as NSNumber, UITouch.TouchType.pencil.rawValue as NSNumber]
+        let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
+        let two = UITapGestureRecognizer(target: self, action: #selector(tappedWithTwo))
+        two.numberOfTouchesRequired = 2
+        let hold = UILongPressGestureRecognizer(target: self, action: #selector(dragged))
+        hold.minimumPressDuration = 0.35
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(scrolled))
+        for gesture in [tap, two, hold, pan] {
+            gesture.allowedTouchTypes = direct
+            gesture.delegate = self
+            addGestureRecognizer(gesture)
+        }
+        // A wheel, or two fingers on a touchpad.
+        let wheel = UIPanGestureRecognizer(target: self, action: #selector(scrolled))
+        wheel.allowedScrollTypesMask = .all
+        wheel.allowedTouchTypes = []
+        addGestureRecognizer(wheel)
+        addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hovered)))
+        addInteraction(UIPointerInteraction(delegate: self))
+    }
+
+    /// Counts quick clicks in the same place, as double and triple clicks.
+    private func count(_ point: CGPoint) -> Int {
+        let now = CACurrentMediaTime()
+        let near = hypot(point.x - clicks.place.x, point.y - clicks.place.y) < 24
+        clicks = (near && now - clicks.time < 0.4 ? clicks.count + 1 : 1, now, point)
+        return clicks.count
+    }
+    private func click(_ button: Int, _ point: CGPoint) {
+        guard move(point, flags: held) else { return }
+        let n = count(point)
+        send("B \(button) 1 \(n) \(held)")
+        send("B \(button) 0 \(n) \(held)")
+        letGo()
+    }
+    private func letGo() { if held != 0 { release() } }
+
+    @objc private func tapped(_ g: UITapGestureRecognizer) { click(0, g.location(in: self)) }
+    @objc private func tappedWithTwo(_ g: UITapGestureRecognizer) { click(1, g.location(in: self)) }
+    /// Holding a finger down takes hold of something. Without moving, it is a right click.
+    private var start: CGPoint?
+    @objc private func dragged(_ g: UILongPressGestureRecognizer) {
+        let point = g.location(in: self)
+        switch g.state {
+        case .began:
+            start = point
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        case .changed:
+            if let from = start {
+                guard hypot(point.x - from.x, point.y - from.y) > 8 else { return }
+                start = nil
+                guard move(from) else { return g.state = .cancelled }
+                send("B 0 1 1 0")
+            }
+            move(point, clamped: true)
+        default:
+            if let from = start {
+                start = nil
+                if g.state == .ended { click(1, from) }
+            } else {
+                move(point, clamped: true)
+                send("B 0 0 1 0")
+            }
+        }
+    }
+    @objc private func scrolled(_ g: UIPanGestureRecognizer) {
+        if g.state == .began {
+            remainder = .zero
+            move(g.location(in: self))
+        }
+        let way = g.translation(in: self)
+        g.setTranslation(.zero, in: self)
+        remainder.x += way.x
+        remainder.y += way.y
+        let (x, y) = (Int(remainder.x), Int(remainder.y))
+        remainder.x -= CGFloat(x)
+        remainder.y -= CGFloat(y)
+        switch g.state {
+        case .began: send("W \(y) \(x) 1 0")
+        case .changed: if (x, y) != (0, 0) { send("W \(y) \(x) 2 0") }
+        default:
+            let speed = g.velocity(in: self)
+            send("W \(Int(speed.y)) \(Int(speed.x)) 4 0")
+        }
+    }
+
+    // MARK: A mouse or touchpad
+
+    @objc private func hovered(_ g: UIHoverGestureRecognizer) {
+        let point = g.location(in: self)
+        guard g.state == .began || g.state == .changed else { return arrow.isHidden = true }
+        follow(point)
+        move(point, flags: Keys.flags(g.modifierFlags))
+    }
+    private func follow(_ point: CGPoint) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        arrow.isHidden = arrow.contents == nil || place(point) == nil
+        arrow.frame.origin = CGPoint(x: point.x - hot.x, y: point.y - hot.y)
+        CATransaction.commit()
+    }
+    private func shape(_ data: Data) {
+        let bytes = [UInt8](data)
+        guard bytes.count > 12 else { return }
+        let number = { Int(bytes[$0]) << 8 | Int(bytes[$0 + 1]) }
+        let (width, height) = (number(4), number(6))
+        guard bytes.count == 12 + 16 * width * height,
+              let provider = CGDataProvider(data: Data(bytes[12...]) as CFData) else { return }
+        arrow.contents = CGImage(
+            width: 2 * width, height: 2 * height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 8 * width,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
+            provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+        arrow.bounds.size = CGSize(width: width, height: height)
+        hot = CGPoint(x: number(8), y: number(10))
+        interactions.compactMap { $0 as? UIPointerInteraction }.first?.invalidate()
+    }
+    func pointerInteraction(_: UIPointerInteraction, styleFor region: UIPointerRegion) -> UIPointerStyle? {
+        arrow.contents == nil ? nil : .hidden()
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let touch = touches.first(where: { $0.type == .indirectPointer }), let event else { return }
+        let point = touch.location(in: self), flags = Keys.flags(event.modifierFlags)
+        guard button == nil, move(point, flags: flags) else { return }
+        let pressed = event.buttonMask.contains(.secondary) ? 1 : event.buttonMask.contains(.button(3)) ? 2 : 0
+        button = pressed
+        send("B \(pressed) 1 \(count(point)) \(flags)")
+    }
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard button != nil, let touch = touches.first(where: { $0.type == .indirectPointer }) else { return }
+        follow(touch.location(in: self))
+        move(touch.location(in: self), clamped: true, flags: Keys.flags(event?.modifierFlags ?? []))
+    }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let pressed = button, let touch = touches.first(where: { $0.type == .indirectPointer }) else { return }
+        button = nil
+        move(touch.location(in: self), clamped: true)
+        send("B \(pressed) 0 \(clicks.count) \(Keys.flags(event?.modifierFlags ?? []))")
+    }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { touchesEnded(touches, with: event) }
+
+    // MARK: Keys
+
+    func toggleKeyboard() {
+        if typist.isFirstResponder { _ = typist.resignFirstResponder() } else { typist.becomeFirstResponder() }
+    }
+    private func type(_ stroke: Typist.Stroke) {
+        switch stroke {
+        case .key(let code, let down, let again, let flags):
+            send("K \(code) \(down ? 1 : 0) \(again ? 1 : 0) \(flags | held)")
+            if !down { letGo() }
+        case .text(let text):
+            if held != 0, let key = text.lowercased().first.flatMap(Keys.key) {
+                Keys.press(key.code, held).forEach(send)
+                letGo()
+            } else {
+                Keys.typing(text).forEach(send)
+            }
+        case .reset: send("R 0 0 0 0")
+        }
+    }
+}

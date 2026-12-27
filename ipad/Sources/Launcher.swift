@@ -1,0 +1,225 @@
+import SwiftUI
+
+/// The computers, and what the chosen one has open.
+struct Launcher: View {
+    @Environment(Store.self) private var store
+    @State private var chosen: Machine.ID?
+    @State private var editing: Machine?
+    @State private var target: Target?
+
+    var body: some View {
+        NavigationSplitView {
+            List(selection: $chosen) {
+                ForEach(store.machines) { machine in
+                    Label(machine.name, systemImage: "desktopcomputer").tag(machine.id)
+                        .contextMenu {
+                            Button("Edit", systemImage: "pencil") { editing = machine }
+                            Button("Remove", systemImage: "trash", role: .destructive) { store.machines.removeAll { $0.id == machine.id } }
+                        }
+                }
+            }
+            .navigationTitle("Omaportal")
+            .toolbar { Button("Add a computer", systemImage: "plus") { editing = Machine() } }
+            .overlay {
+                if store.machines.isEmpty {
+                    ContentUnavailableView {
+                        Label("No computers yet", systemImage: "desktopcomputer")
+                    } description: {
+                        Text("Add a Mac, or a computer with Linux or Windows, that has Omaportal.")
+                    } actions: {
+                        Button("Add a computer") { editing = Machine() }.buttonStyle(.borderedProminent)
+                    }
+                }
+            }
+        } detail: {
+            if let machine = store.machines.first(where: { $0.id == chosen }) {
+                Contents(machine: machine) { target = $0 }.id(machine)
+            } else {
+                Text("Choose a computer").foregroundStyle(.secondary)
+            }
+        }
+        .sheet(item: $editing) { Editor(machine: $0) { chosen = $0 } }
+        .fullScreenCover(item: $target) { Portal(target: $0) }
+        .onAppear {
+            chosen = chosen ?? store.machines.first?.id
+            #if DEBUG
+            if let request = ProcessInfo.processInfo.environment["OMAPORTAL_TEST_OPEN"], !request.isEmpty, let machine = store.machines.first {
+                target = Target(machine: machine, request: request, title: request)
+            }
+            #endif
+        }
+    }
+}
+
+private struct Contents: View {
+    let machine: Machine
+    let open: (Target) -> Void
+    @Environment(Store.self) private var store
+    @State private var catalog: Catalog?
+    @State private var problem: Problem?
+    @State private var filter = ""
+
+    var body: some View {
+        List {
+            if let problem { trouble(problem) }
+            if let catalog {
+                let windows = catalog.windows.filter { matches($0.title) || matches(catalog.apps[$0.bundle]?.name ?? "") }
+                if !windows.isEmpty {
+                    Section("Open") {
+                        ForEach(windows) { window in
+                            row(window.title, catalog.apps[window.bundle]?.name, catalog.apps[window.bundle]?.icon) {
+                                open(Target(machine: machine, request: "window \(window.id) \(window.pid) \(Self.rate)", title: window.title))
+                            }
+                        }
+                    }
+                }
+                Section {
+                    row("Desktop", nil, nil) {
+                        open(Target(machine: machine, request: "main 2360 1640 \(Self.rate) cursor2", title: "Desktop"))
+                    }
+                }
+                let apps = catalog.apps.filter { matches($0.value.name) }.sorted { $0.value.name.localizedStandardCompare($1.value.name) == .orderedAscending }
+                Section("Apps") {
+                    ForEach(apps, id: \.key) { id, app in
+                        row(app.name, nil, app.icon) {
+                            open(Target(machine: machine, request: "mirror \(id) \(Self.rate)", title: app.name))
+                        }
+                    }
+                }
+            } else if problem == nil {
+                HStack { ProgressView(); Text("Connecting…").foregroundStyle(.secondary) }
+            }
+        }
+        .searchable(text: $filter, prompt: "Open…")
+        .navigationTitle(machine.name)
+        .refreshable { await load() }
+        .task(id: store.returns) {
+            // Windows come and go.
+            while !Task.isCancelled {
+                await load()
+                try? await Task.sleep(for: .seconds(problem == nil ? 5 : 15))
+            }
+        }
+    }
+    /// Megabits per second.
+    private static let rate = 30
+
+    private func matches(_ text: String) -> Bool { filter.isEmpty || text.localizedCaseInsensitiveContains(filter) }
+
+    private func load() async {
+        do {
+            let data = try await Core.ask(store.json(machine), "catalog")
+            catalog = try JSONDecoder().decode(Catalog.self, from: data)
+            problem = nil
+        } catch {
+            if Task.isCancelled { return }
+            problem = error as? Problem ?? Problem(text: "It answers in a way that this app doesn't understand. Update Omaportal there.")
+        }
+    }
+
+    private func row(_ title: String, _ detail: String?, _ icon: String?, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Icon(data: icon).frame(width: 28, height: 28)
+                Text(title).lineLimit(1).foregroundStyle(.primary)
+                if let detail { Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                Spacer()
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .hoverEffect()
+    }
+
+    @ViewBuilder private func trouble(_ problem: Problem) -> some View {
+        Section {
+            if let print = problem.unknown ?? problem.changed {
+                Text(problem.changed == nil ? "Is this your computer?" : "This isn't the computer it was before").font(.headline)
+                Text(problem.changed == nil
+                    ? "It says that its key has this fingerprint. On that computer, ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub shows it, too."
+                    : "Its key has changed. That happens after its system was installed again, but it could also be another computer in between.")
+                    .foregroundStyle(.secondary)
+                Text(print).font(.callout.monospaced()).textSelection(.enabled)
+                Button("Connect to it") { trust(print) }.foregroundStyle(problem.changed == nil ? Style.accent : Style.warning)
+            } else if problem.refused {
+                Text("It doesn't let this iPad in yet").font(.headline)
+                KeyCard()
+            } else {
+                Text(problem.text).foregroundStyle(Style.warning)
+            }
+        }
+    }
+    private func trust(_ print: String) {
+        guard let index = store.machines.firstIndex(where: { $0.id == machine.id }) else { return }
+        store.machines[index].known = print
+    }
+}
+
+private struct Icon: View {
+    let data: String?
+    var body: some View {
+        if let data, let bytes = Data(base64Encoded: data), let image = UIImage(data: bytes) {
+            Image(uiImage: image).resizable().scaledToFit()
+        } else {
+            Image(systemName: "macwindow").foregroundStyle(Style.accent)
+        }
+    }
+}
+
+/// How to let this iPad in.
+private struct KeyCard: View {
+    @Environment(Store.self) private var store
+    var body: some View {
+        let line = store.publicKey
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Add this line to ~/.ssh/authorized_keys on that computer:").foregroundStyle(.secondary)
+            Text(line).font(.caption.monospaced()).textSelection(.enabled)
+            HStack {
+                Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = line }
+                ShareLink(item: line)
+            }
+            .buttonStyle(.bordered)
+        }
+    }
+}
+
+private struct Editor: View {
+    @State var machine: Machine
+    let saved: (Machine.ID) -> Void
+    @Environment(Store.self) private var store
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                TextField("Name", text: $machine.name)
+                TextField("Address, such as mini.local", text: $machine.host).keyboardType(.URL)
+                TextField("User name there", text: $machine.user)
+                TextField("Port", value: $machine.port, format: .number.grouping(.never)).keyboardType(.numberPad)
+                Toggle("It runs Windows", isOn: $machine.windows)
+                Section("Key of this iPad") { KeyCard() }
+            }
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .navigationTitle("Computer")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save", action: save).disabled(machine.host.isEmpty || machine.user.isEmpty)
+                }
+            }
+        }
+    }
+    private func save() {
+        if machine.name.isEmpty { machine.name = machine.host }
+        if let index = store.machines.firstIndex(where: { $0.id == machine.id }) {
+            if store.machines[index].host != machine.host { machine.known = nil }
+            store.machines[index] = machine
+        } else {
+            store.machines.append(machine)
+        }
+        saved(machine.id)
+        dismiss()
+    }
+}
