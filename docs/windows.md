@@ -164,7 +164,7 @@ Set-Service sshd -StartupType Disabled
 ## Tested so far
 
 Everything here was tried on Windows 11 Pro for ARM (build 26300), in a virtual machine
-without a graphics card and with Omarchy on the other side.
+without a graphics card.
 
 - **Omarchy's windows on Windows:** installing, connecting, apps, the whole desktop,
   typing Chinese, copy and paste, files, updates and removing it. The programs for x86-64
@@ -172,9 +172,13 @@ without a graphics card and with Omarchy on the other side.
 - **Windows' windows on Omarchy:** File Explorer, Notepad, Paint, Calculator, Settings and
   Edge with their menus and dialogs, the whole desktop, typing Chinese, copy and paste,
   files, and connecting again after a break.
+- **A Mac's windows on Windows:** setting up a new Mac, the launcher, Calculator and
+  Dictionary with keyboard and mouse, and Chinese text.
+- **Windows' windows on a Mac:** connecting, and the picture of Notepad, Paint and the
+  whole desktop. Nobody has typed or clicked in them from there yet.
 
-Nobody has tried an actual PC, its graphics driver or its sound yet, nor Windows together
-with a Mac.
+Between a Mac and Windows, copy and paste, files and UDP are still untested. Nobody has
+tried an actual PC, its graphics driver or its sound yet.
 
 ## Build it yourself
 
