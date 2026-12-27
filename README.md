@@ -124,6 +124,8 @@ computer and installs Omaportal there. On a Mac, it then opens a window. Allow *
 & System Audio Recording** and **Accessibility** in it. No developer account is
 required. [What it does in detail](docs/install.md#connect-another-computer).
 
+If Omaportal is useful to you, a star helps other people find it.
+
 ### Update or remove it
 
 A mirror says when one of the computers has an older Omaportal. This brings both to the
