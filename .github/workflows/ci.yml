@@ -22,8 +22,8 @@ jobs:
             installer: true
           - name: Debian 13 · viewer
             runner: ubuntu-24.04
-            # Official rust:1.99.1-trixie, linux/amd64.
-            image: rust@sha256:3ddd9771c00ed2c214d75ba497ad28691ebeaf2279476068dd191cf39b4be033
+            # Official rust:1.100.1-trixie, linux/amd64.
+            image: rust@sha256:8bece81029a52ffc1e021b36a8488a00df85aed23332054ac1040d83d6f23e16
     runs-on: ${{ matrix.runner }}
     container: ${{ matrix.image || '' }}
     timeout-minutes: 60
@@ -31,7 +31,7 @@ jobs:
       run:
         shell: bash
     env:
-      RUSTUP_TOOLCHAIN: 1.99.1
+      RUSTUP_TOOLCHAIN: 1.100.1
       CARGO_BUILD_JOBS: "2"
       PYTHONDONTWRITEBYTECODE: "1"
     steps:

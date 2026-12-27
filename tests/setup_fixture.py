@@ -45,7 +45,7 @@ case "$*" in
 esac
 """
 CARGO = """
-    if [ "$1" = --version ]; then echo 'cargo 1.99.1 (test)'; exit; fi
+    if [ "$1" = --version ]; then echo 'cargo 1.100.1 (test)'; exit; fi
     echo "$*" >> "$HOME/cargo"
     [ -e "$HOME/broken" ] && { echo 'error: could not compile' >&2; exit 101; }
     echo '   Compiling omaportal-host' >&2

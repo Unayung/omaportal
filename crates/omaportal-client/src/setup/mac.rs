@@ -13,7 +13,7 @@ use std::{
     process::Command,
 };
 
-const OLDEST_RUST: [u64; 2] = [1, 99];
+const OLDEST_RUST: [u64; 2] = [1, 100];
 
 /// What it lacks to build an app.
 fn missing(mac: &Computer) -> Vec<&'static str> {

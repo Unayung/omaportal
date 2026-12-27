@@ -18,7 +18,7 @@ fn get(linux: &Computer, found: &Facts, purpose: &str) -> Result<()> {
             )
         }
         Some(_) => bail!(
-            "{name} needs Rust 1.99 or newer to {purpose}. Get it from https://rustup.rs there, then repeat this."
+            "{name} needs Rust 1.100 or newer to {purpose}. Get it from https://rustup.rs there, then repeat this."
         ),
         None => {}
     }

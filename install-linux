@@ -76,7 +76,7 @@ HEADERS = {
     "xkbcommon-x11": dict(arch="libxkbcommon-x11", debian="libxkbcommon-x11-dev", fedora="libxkbcommon-x11-devel"),
 }
 CARGO = dict(arch="rust", fedora="cargo")
-MINIMUM_RUST = (1, 99)
+MINIMUM_RUST = (1, 100)
 GET = dict(arch="sudo pacman -S --needed", debian="sudo apt install", fedora="sudo dnf install")
 # The exit code if programs that were built elsewhere don't run here.
 UNFIT = 3
@@ -580,7 +580,7 @@ def main():
                 sys.exit("Building Omaportal takes more than this computer has. Get it, then repeat this:"
                          f"\n\n    {advise(lacking)}\n")
             if rust():
-                sys.exit("Building Omaportal takes Rust 1.99 or newer. "
+                sys.exit("Building Omaportal takes Rust 1.100 or newer. "
                          + ("Run rustup update." if rust() == "rustup" else "Get it from https://rustup.rs."))
             version = subprocess.run(["scripts/alpha-source", "identify"], check=True, stdout=subprocess.PIPE, text=True)
             programs = build(bool(output), ffmpeg)

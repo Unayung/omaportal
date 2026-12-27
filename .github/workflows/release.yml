@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 env:
-  RUSTUP_TOOLCHAIN: 1.99.1
+  RUSTUP_TOOLCHAIN: 1.100.1
   PYTHONDONTWRITEBYTECODE: "1"
 
 jobs:
@@ -60,8 +60,8 @@ jobs:
           - machine: aarch64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
-    # Official rust:1.99.1-trixie. Programs built there also run on newer systems.
-    container: rust@sha256:8a4e90c7946b74626488b1446f712c0fe0ed1a596cbd3d871684bc9c5433ae07
+    # Official rust:1.100.1-trixie. Programs built there also run on newer systems.
+    container: rust@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f
     timeout-minutes: 60
     defaults:
       run:

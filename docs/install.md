@@ -77,7 +77,7 @@ driver is there, else your [processor](decoder.md).
 ### From source
 
 Everything can be built on the computer that uses it, for example to change it.
-This takes Rust with Cargo 1.99 or newer ([rustup](https://rustup.rs/) if the
+This takes Rust with Cargo 1.100 or newer ([rustup](https://rustup.rs/) if the
 distribution has an older one), a C and C++ compiler and the libraries’ headers.
 
 **Debian 13 and Ubuntu 26.04**
@@ -436,7 +436,7 @@ trusted source on both computers.
 ### Build the Mac app
 
 Use macOS 15 or newer with a signed-in desktop, Xcode Command Line Tools,
-Rust and Cargo 1.99+, Python 3 and Opus. From the source root on the Mac, run
+Rust and Cargo 1.100+, Python 3 and Opus. From the source root on the Mac, run
 
 ```sh
 brew install opus
@@ -569,7 +569,7 @@ Copy the Mac's `.tar.gz` into the output directory, then
 
 ```sh
 podman run --rm -v "$PWD:/src:ro" -v "$PWD/dist:/dist" \
-    docker.io/library/rust:1.99.1-trixie /src/packaging/linux /dist
+    docker.io/library/rust:1.100.1-trixie /src/packaging/linux /dist
 ```
 
 This builds and tests the release in a container with Debian 13, for the

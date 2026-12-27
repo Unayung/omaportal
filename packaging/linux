@@ -3,7 +3,7 @@
 # throwaway container with an old enough system. From the source root:
 #
 #   podman run --rm -v "$PWD:/src:ro" -v "$PWD/dist:/dist" \
-#       docker.io/library/rust:1.99.1-trixie /src/packaging/linux /dist
+#       docker.io/library/rust:1.100.1-trixie /src/packaging/linux /dist
 #
 # Mac apps from packaging/macos that are in the output directory come along.
 set -euo pipefail
