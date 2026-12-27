@@ -11,7 +11,8 @@ use crate::{
 };
 use anyhow::{Context, Result, anyhow, bail};
 use std::{
-    os::fd::AsFd,
+    io,
+    os::fd::{AsFd, AsRawFd},
     ptr, slice,
     sync::{
         Arc, Condvar, Mutex,
@@ -21,7 +22,9 @@ use std::{
     time::{Duration, Instant},
 };
 use wayland_client::{
-    Connection, Dispatch, EventQueue, QueueHandle, WEnum, delegate_noop, event_created_child,
+    Connection, Dispatch, EventQueue, QueueHandle, WEnum,
+    backend::WaylandError,
+    delegate_noop, event_created_child,
     globals::{GlobalList, GlobalListContents, registry_queue_init},
     protocol::{
         wl_buffer::WlBuffer,
@@ -288,6 +291,36 @@ pub struct Camera {
     /// The last shape that the viewer got.
     shape: Vec<u8>,
 }
+/// Everyone who asks this computer for something waits for a picture. Others hang up
+/// after three seconds.
+const PATIENCE: Duration = Duration::from_secs(1);
+
+/// Like blocking_dispatch, but comes back by then, even if nothing has happened.
+fn dispatch_until<S>(queue: &mut EventQueue<S>, state: &mut S, until: Instant) -> Result<()> {
+    if queue.dispatch_pending(state)? > 0 {
+        return Ok(());
+    }
+    if let Some(news) = queue.prepare_read() {
+        let left = until.saturating_duration_since(Instant::now());
+        let mut poll = libc::pollfd {
+            fd: news.connection_fd().as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: It points to one entry, whose file stays open meanwhile.
+        if unsafe { libc::poll(&mut poll, 1, left.as_millis() as i32 + 1) } <= 0 {
+            return Ok(());
+        }
+        match news.read() {
+            // That was half a message, or nothing after all.
+            Err(WaylandError::Io(error)) if error.kind() == io::ErrorKind::WouldBlock => {}
+            read => _ = read?,
+        }
+    }
+    queue.dispatch_pending(state)?;
+    Ok(())
+}
+
 /// What a window looks like now.
 pub fn picture(id: u32) -> Result<(Vec<u8>, usize, usize)> {
     Camera::new(&Subject::Window(id), false)?.picture()
@@ -353,29 +386,33 @@ impl Camera {
         })
     }
 
-    fn step(&mut self) -> Result<Option<Arc<Memory>>> {
+    /// Waits for news from Hyprland, which may take forever, or until then.
+    fn step(&mut self, until: Option<Instant>) -> Result<Option<Arc<Memory>>> {
         let handle = self.queue.handle();
         self.scene.ask(&self.shm, &handle, &mut self.state.scene)?;
         if let Some(Tip { take, .. }) = &mut self.pointer {
             take.ask(&self.shm, &handle, &mut self.state.pointer)?;
         }
         self.connection.flush()?;
-        self.queue.blocking_dispatch(&mut self.state)?;
+        match until {
+            Some(until) => dispatch_until(&mut self.queue, &mut self.state, until)?,
+            None => _ = self.queue.blocking_dispatch(&mut self.state)?,
+        }
         if self.state.scene.over {
             bail!(GONE);
         }
         Ok(self.scene.finish(&mut self.state.scene))
     }
 
-    /// One picture, and nothing else.
+    /// One picture, and nothing else. There is none while the screen is off.
     pub fn picture(mut self) -> Result<(Vec<u8>, usize, usize)> {
-        let start = Instant::now();
+        let until = Instant::now() + PATIENCE;
         loop {
-            if let Some(memory) = self.step()? {
+            if let Some(memory) = self.step(Some(until))? {
                 let pixels = (*memory).as_ref().to_vec();
                 return Ok((pixels, memory.width as usize, memory.height as usize));
             }
-            if start.elapsed() > Duration::from_secs(3) {
+            if Instant::now() >= until {
                 return Err(anyhow!("The window shows nothing"));
             }
         }
@@ -396,7 +433,7 @@ impl Camera {
             if STOPPED.swap(false, Ordering::AcqRel) {
                 break Ok(());
             }
-            match self.step() {
+            match self.step(None) {
                 Err(error) => break Err(error),
                 Ok(None) => {}
                 Ok(Some(memory)) => {
@@ -668,3 +705,24 @@ delegate_noop!(State: Source);
 delegate_noop!(State: ScreenSources);
 delegate_noop!(State: WindowSources);
 delegate_noop!(State: Copies);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::net::UnixStream;
+
+    #[test]
+    fn a_silent_desktop_holds_nobody_up() -> Result<()> {
+        let (ours, theirs) = UnixStream::pair()?;
+        let connection = Connection::from_socket(ours)?;
+        let mut queue = connection.new_event_queue();
+        let begin = Instant::now();
+        let brief = Duration::from_millis(50);
+        dispatch_until(&mut queue, &mut (), begin + brief)?;
+        assert!((brief..PATIENCE).contains(&begin.elapsed()));
+        // One that has ended is an error, not silence.
+        drop(theirs);
+        assert!(dispatch_until(&mut queue, &mut (), Instant::now() + PATIENCE).is_err());
+        Ok(())
+    }
+}
