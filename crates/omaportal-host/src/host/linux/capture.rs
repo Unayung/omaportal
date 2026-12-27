@@ -360,12 +360,8 @@ impl Camera {
                 sources.create_source(&window.context(GONE)?.0, &handle, ())
             }
         };
-        let options = if apart {
-            Options::empty()
-        } else {
-            Options::PaintCursors
-        };
-        let film = copies.create_session(&source, options, &handle, Of::Scene);
+        // Until the pointer turns out to have a shape of its own.
+        let film = copies.create_session(&source, Options::PaintCursors, &handle, Of::Scene);
         let pointer = if apart {
             let seat: WlSeat = globals.bind(&handle, 1..=1, ())?;
             let pointer = seat.get_pointer(&handle, ());
@@ -387,7 +383,7 @@ impl Camera {
             copies,
             source,
             scene: Take::new(Of::Scene, film),
-            painted: !apart,
+            painted: true,
             pointer,
             shape: vec![],
         })
@@ -537,12 +533,13 @@ impl Camera {
         let (width, height) = (memory.width as usize, memory.height as usize);
         let screen = self.state.scene.size;
         let pixels = (**memory).as_ref();
-        // Hyprland 0.57 hands out nothing but holes, even for a pointer that is there.
-        // One that the graphics card draws would be nowhere then. Hyprland never
-        // paints one twice.
-        let painted = pixels.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 0);
+        // Hyprland 0.57 hands out nothing but holes, even for a pointer that is there,
+        // and a black box for one that was on another screen. One that the graphics
+        // card draws would be nowhere then. Hyprland never paints one twice.
+        let painted = blank(pixels);
+        let holes = vec![0; pixels.len()];
         let shape = pointer::shape(
-            pixels,
+            if painted { &holes } else { pixels },
             (width, height),
             self.state.hot,
             screen,
@@ -556,6 +553,12 @@ impl Camera {
             self.paint(painted);
         }
     }
+}
+
+/// Whether this has the same color everywhere, which no pointer has.
+fn blank(pixels: &[u8]) -> bool {
+    let pixels = pixels.as_chunks::<4>().0;
+    pixels.iter().all(|pixel| *pixel == pixels[0])
 }
 
 pub const GONE: &str = "Window no longer available. Reopen the picker.";
@@ -742,6 +745,13 @@ delegate_noop!(State: Copies);
 mod tests {
     use super::*;
     use std::os::unix::net::UnixStream;
+
+    #[test]
+    fn a_pointer_without_a_shape() {
+        assert!(blank(&[0; 16]));
+        assert!(blank(&[0, 0, 0, 255].repeat(4)));
+        assert!(!blank(&[0, 0, 0, 255, 0, 0, 0, 0]));
+    }
 
     #[test]
     fn a_silent_desktop_holds_nobody_up() -> Result<()> {
