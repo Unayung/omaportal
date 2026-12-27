@@ -31,3 +31,17 @@ targets:
         UIApplicationSupportsIndirectInputEvents: true
         NSLocalNetworkUsageDescription: Omaportal connects to your computers in this network.
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+  QuitTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [{path: Tests, excludes: [run]}]
+    dependencies: [{target: OmaportalPad}]
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  OmaportalPad:
+    build:
+      targets: {OmaportalPad: all, QuitTests: [test]}
+    test:
+      targets: [QuitTests]

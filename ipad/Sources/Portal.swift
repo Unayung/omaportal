@@ -29,6 +29,7 @@ struct Portal: View {
     @State private var attempt = 0
     @State private var keyboard = 0
     @State private var held = 0
+    @AppStorage("muted") private var muted = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -47,13 +48,15 @@ struct Portal: View {
                         .frame(width: 34, height: 30)
                         .background(held & flag != 0 ? Style.accent.opacity(0.35) : Style.card, in: .rect(cornerRadius: 7))
                 }
+                Button { muted.toggle() } label: { Image(systemName: muted ? "speaker.slash" : "speaker.wave.2").frame(width: 34, height: 34) }
+                    .accessibilityLabel(muted ? "Sound on" : "Sound off")
                 Button { keyboard += 1 } label: { Image(systemName: "keyboard").frame(width: 34, height: 34) }
                     .accessibilityLabel("Keyboard")
             }
             .padding(.horizontal, 12)
             .frame(height: 44)
             .background(Style.background)
-            Screen(json: store.json(target.machine), request: target.request, follows: target.follows, status: status, keyboard: keyboard, held: $held)
+            Screen(json: store.json(target.machine), request: target.request, follows: target.follows, status: status, keyboard: keyboard, muted: muted, held: $held)
                 .id(attempt)
                 .overlay { if let note = status.note { card(note) } }
         }
@@ -90,16 +93,19 @@ private struct Screen: UIViewRepresentable {
     let follows: Bool
     let status: Status
     let keyboard: Int
+    let muted: Bool
     @Binding var held: Int
 
     func makeUIView(context: Context) -> PortalView {
         let view = PortalView(status: status, follows: follows)
+        view.muted = muted
         view.open(json, request)
         view.shownKeyboard = keyboard
         return view
     }
     func updateUIView(_ view: PortalView, context: Context) {
         view.held = held
+        if view.muted != muted { view.muted = muted }
         view.release = { held = 0 }
         if view.shownKeyboard != keyboard {
             view.shownKeyboard = keyboard
@@ -114,11 +120,14 @@ final class PortalView: UIView, UIGestureRecognizerDelegate, UIPointerInteractio
     var held = 0
     var release: () -> Void = {}
     var shownKeyboard = 0
+    /// Then the host doesn't even send any.
+    var muted = false { didSet { if size != .zero { mute() } } }
 
     private let status: Status
     private let follows: Bool
     private let session = Session()
     private let decoder = Decoder()
+    private let sound = Sound()
     private let video = AVSampleBufferDisplayLayer()
     private let arrow = CALayer()
     private let typist = Typist()
@@ -167,6 +176,7 @@ final class PortalView: UIView, UIGestureRecognizerDelegate, UIPointerInteractio
             guard let picture = decoder.decode(data) else { return }
             DispatchQueue.main.async { self?.show(picture, geometry) }
         }
+        session.audio = { [sound] in sound.play($0) }
         session.cursor = { [weak self] data in DispatchQueue.main.async { self?.shape(data) } }
         session.pulse = { [weak self] time in DispatchQueue.main.async { self?.status.milliseconds = Double(time) / 1000 } }
         session.ended = { [weak self] why in
@@ -182,7 +192,9 @@ final class PortalView: UIView, UIGestureRecognizerDelegate, UIPointerInteractio
         resizing?.cancel()
         session.ended = { _ in }
         session.close()
+        sound.end()
     }
+    private func mute() { send("U \(muted ? 1 : 0)") }
 
     private func show(_ picture: CVPixelBuffer, _ geometry: UInt64) {
         var format: CMVideoFormatDescription?
@@ -206,6 +218,7 @@ final class PortalView: UIView, UIGestureRecognizerDelegate, UIPointerInteractio
             // The keyboard on the screen would cover the picture.
             if GCKeyboard.coalesced != nil { typist.becomeFirstResponder() }
             send("F")
+            if muted { mute() }
             fit()
         }
     }

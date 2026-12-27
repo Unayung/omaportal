@@ -58,16 +58,21 @@ private struct Contents: View {
     @State private var catalog: Catalog?
     @State private var problem: Problem?
     @State private var filter = ""
+    /// The row that has asked whether to quit its app, and what became of the last one.
+    @State private var quitting: String?
+    @State private var asked = Date.distantPast
+    @State private var note: String?
 
     var body: some View {
         List {
             if let problem { trouble(problem) }
+            if let note { Text(note).foregroundStyle(Style.warning) }
             if let catalog {
                 let windows = catalog.windows.filter { matches($0.title) || matches(catalog.apps[$0.bundle]?.name ?? "") }
                 if !windows.isEmpty {
                     Section("Open") {
                         ForEach(windows) { window in
-                            row(window.title, catalog.apps[window.bundle]?.name, catalog.apps[window.bundle]?.icon) {
+                            row(window.title, catalog.apps[window.bundle]?.name, catalog.apps[window.bundle]?.icon, quits: window.bundle, id: "window \(window.id)") {
                                 open(Target(machine: machine, request: "window \(window.id) \(window.pid) \(Self.rate)", title: window.title))
                             }
                         }
@@ -75,19 +80,19 @@ private struct Contents: View {
                 }
                 Section {
                     // Windows has no other screen than its own.
-                    if catalog.host?.split(separator: " ").contains("windows") != true {
+                    if !catalog.has("windows") {
                         row("Desktop in the size of this iPad", "One more screen", nil) {
-                            open(Target(machine: machine, request: "virtual \(Self.size) \(Self.rate) cursor2", title: "Desktop"))
+                            open(Target(machine: machine, request: "virtual \(Self.size) \(Self.rate) cursor2 audio", title: "Desktop"))
                         }
                     }
                     row("Desktop as it is there", nil, nil) {
-                        open(Target(machine: machine, request: "main \(Self.size) \(Self.rate) cursor2", title: "Desktop", follows: false))
+                        open(Target(machine: machine, request: "main \(Self.size) \(Self.rate) cursor2 audio", title: "Desktop", follows: false))
                     }
                 }
                 let apps = catalog.apps.filter { matches($0.value.name) }.sorted { $0.value.name.localizedStandardCompare($1.value.name) == .orderedAscending }
                 Section("Apps") {
                     ForEach(apps, id: \.key) { id, app in
-                        row(app.name, nil, app.icon) {
+                        row(app.name, nil, app.icon, quits: id, id: "app \(id)") {
                             open(Target(machine: machine, request: "mirror \(id) \(Self.rate)", title: app.name))
                         }
                     }
@@ -129,18 +134,64 @@ private struct Contents: View {
         }
     }
 
-    private func row(_ title: String, _ detail: String?, _ icon: String?, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                Icon(data: icon).frame(width: 28, height: 28)
-                Text(title).lineLimit(1).foregroundStyle(.primary)
-                if let detail { Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
-                Spacer()
+    private func row(_ title: String, _ detail: String?, _ icon: String?, quits app: String? = nil, id: String = "", action: @escaping () -> Void) -> some View {
+        HStack(spacing: 12) {
+            Button {
+                (quitting, note) = (nil, nil)
+                action()
+            } label: {
+                HStack(spacing: 12) {
+                    Icon(data: icon).frame(width: 28, height: 28)
+                    Text(title).lineLimit(1).foregroundStyle(.primary)
+                    if let detail { Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                    Spacer()
+                }
+                .contentShape(.rect)
             }
-            .contentShape(.rect)
+            .hoverEffect()
+            if let app, catalog?.canQuit(app) == true {
+                Button { quit(app, id) } label: {
+                    Group {
+                        if quitting == id {
+                            Text("Quit?").font(.callout.weight(.medium)).foregroundStyle(Style.warning)
+                        } else {
+                            Image(systemName: "xmark").font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(minWidth: 44, minHeight: 32)
+                    .contentShape(.rect)
+                }
+                .accessibilityLabel(quitting == id ? "Really quit" : "Quit")
+                .hoverEffect()
+            }
         }
         .buttonStyle(.plain)
-        .hoverEffect()
+    }
+
+    /// The first time only asks, because a game or a terminal may end without a question.
+    private func quit(_ app: String, _ id: String) {
+        let name = catalog?.apps[app]?.name ?? app
+        guard quitting == id else {
+            (quitting, asked) = (id, .now)
+            let count = catalog?.windows.count { $0.bundle == app } ?? 0
+            note = count > 1 ? "This closes all \(count) windows of \(name)." : nil
+            return
+        }
+        // Nobody has asked twice with a double tap.
+        guard asked.timeIntervalSinceNow < -0.5 else { return }
+        quitting = nil
+        note = "Asking \(name) to quit…"
+        Task {
+            do {
+                _ = try await Core.ask(store.json(machine), "quit \(app)")
+                // It needs a moment, or asks somebody about unsaved work.
+                try? await Task.sleep(for: .seconds(0.8))
+                await load()
+                note = catalog?.canQuit(app) == true ? "\(name) is still open. It may be asking about unsaved work." : nil
+            } catch {
+                note = error.localizedDescription
+            }
+        }
     }
 
     @ViewBuilder private func trouble(_ problem: Problem) -> some View {

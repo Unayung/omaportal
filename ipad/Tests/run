@@ -1,0 +1,38 @@
+#!/bin/sh
+# On a Mac: ipad/Tests/run SIMULATOR. Tries the app against a made-up host on this Mac, which
+# only this computer and only a new key can reach.
+cd "$(dirname "$0")/.." && T=$(mktemp -d) && trap 'kill $(cat $T/pid); rm -rf $T' EXIT
+for k in host key; do ssh-keygen -q -t ed25519 -N '' -f $T/$k; done
+cat > $T/answer <<END
+#!/bin/sh
+case "\$SSH_ORIGINAL_COMMAND" in
+  *" catalog") ;;
+  *" quit "*) echo "quit \${SSH_ORIGINAL_COMMAND##* quit }" >> $T/log; echo OK; exit ;;
+  *) exit 1 ;;
+esac
+G='{"id":1,"pid":1,"bundle":"game","title":"My game"},{"id":2,"pid":1,"bundle":"game","title":"Its settings"},'
+[ -s $T/log ] && G=
+echo '{"host":"'"\$(cat $T/version)"'","apps":{"game":{"name":"Game"},"notes":{"name":"Notes"},"closed":{"name":"Closed"}},"windows":['"\$G"'{"id":3,"pid":2,"bundle":"notes","title":"My notes"}]}'
+END
+chmod +x $T/answer
+cat > $T/conf <<END
+Port 2223
+ListenAddress 127.0.0.1
+HostKey $T/host
+AuthorizedKeysFile $T/key.pub
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+UsePAM no
+StrictModes no
+ForceCommand $T/answer
+PidFile $T/pid
+END
+/usr/sbin/sshd -f $T/conf -E $T/sshd.log
+export TEST_RUNNER_LOG=$T/log TEST_RUNNER_KEY="$(tr '\n' '|' < $T/key)"
+export TEST_RUNNER_MACHINE='{"host":"127.0.0.1","port":2223,"user":"'$USER'","known":"'$(ssh-keygen -lf $T/host.pub | cut -d' ' -f2)'"}'
+for t in "testAsksTwice 0.4.4 offer linux quit" "testOlderHost 0.4.3 offer linux"; do
+  echo "${t#* }" > $T/version; : > $T/log
+  xcodebuild test -scheme OmaportalPad -destination "id=$1" -derivedDataPath build -only-testing:QuitTests/QuitTests/${t%% *} \
+    -resultBundlePath $T/${t%% *}.xcresult 2>&1 | grep -E "error:|Test Case.*(passed|failed)|TEST (SUCC|FAIL)"
+done
+[ -n "$2" ] && xcrun xcresulttool export attachments --path $T/testAsksTwice.xcresult --output-path "$2" > /dev/null

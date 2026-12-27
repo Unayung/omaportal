@@ -44,6 +44,14 @@ struct Catalog: Decodable {
     var host: String?
     var apps: [String: App]
     var windows: [Window]
+
+    /// Whether the host knows this word. Older ones know fewer.
+    func has(_ ability: String) -> Bool { host?.split(separator: " ").contains(Substring(ability)) == true }
+    /// A Mac quits what runs, even without a window. The others close windows.
+    func canQuit(_ app: String) -> Bool {
+        has("quit") && app != "com.apple.finder"
+            && (windows.contains { $0.bundle == app } || !has("linux") && apps[app]?.running == true)
+    }
 }
 
 /// One stream. It calls back on a thread of its own, except for `ended`.
@@ -51,6 +59,7 @@ final class Session {
     var connected: (_ size: CGSize, _ allowed: Bool, _ way: String) -> Void = { _, _, _ in }
     var format: (Data) -> Void = { _ in }
     var frame: (_ data: Data, _ geometry: UInt64) -> Void = { _, _ in }
+    var audio: (Data) -> Void = { _ in }
     var cursor: (Data) -> Void = { _ in }
     var pulse: (_ microseconds: UInt64) -> Void = { _ in }
     var ended: (_ why: String) -> Void = { _ in }
@@ -83,6 +92,7 @@ final class Session {
             let spent = (DispatchTime.now().uptimeNanoseconds - start) / 1000
             // The other thread may still be about to store it.
             DispatchQueue.main.async { if let raw = self.raw { omaportal_ack(raw, id, spent) } }
+        case OMAPORTAL_AUDIO: audio(data)
         case OMAPORTAL_CURSOR: cursor(data)
         case OMAPORTAL_PULSE: pulse(time)
         case OMAPORTAL_ENDED:
