@@ -299,6 +299,7 @@ scripts/dev/windows-icon
 scripts/release-preflight
 tests/audio.m
 tests/awake.m
+tests/catalog.m
 tests/check-bridge
 tests/check-bridge.md
 tests/clipboard.m

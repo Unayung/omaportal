@@ -728,8 +728,8 @@ mod tests {
         format!(
             r#"{{"apps":{{"com.apple.mail":{{"name":"信箱","running":true,"icon":""}},
             "com.apple.Notes":{{"name":"Notes","running":true,"icon":"","system":true}},
-            "com.apple.Music":{{"name":"Music","running":false,"icon":"","system":true}},
-            "us.zoom.xos":{{"name":"zoom.us","running":false,"icon":""}}}},
+            "com.apple.Music":{{"name":"Music","running":false,"icon":"","system":1}},
+            "us.zoom.xos":{{"name":"zoom.us","running":false,"icon":"","system":0}}}},
             "windows":[{}]}}"#,
             windows.join(",")
         )

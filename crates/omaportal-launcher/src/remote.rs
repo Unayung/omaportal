@@ -22,6 +22,12 @@ fn icon<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Arc<Image>>, D:
         .map(|bytes| Arc::new(Image::from_bytes(ImageFormat::Png, bytes))))
 }
 
+/// A Mac with 0.4.1 says 1 or 0 instead of true or false.
+fn flag<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    let said = serde_json::Value::deserialize(d)?;
+    Ok(said.as_bool().unwrap_or(said == 1))
+}
+
 #[derive(Deserialize)]
 pub struct ApplicationInfo {
     pub name: String,
@@ -29,7 +35,7 @@ pub struct ApplicationInfo {
     pub icon: Option<Arc<Image>>,
     pub running: bool,
     /// It came with the system over there. Older hosts leave this out.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "flag")]
     pub system: bool,
     #[serde(skip)]
     pub windows: Vec<usize>,

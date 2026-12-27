@@ -227,8 +227,9 @@ static NSData *queryError(NSString *reason) {
 }
 
 // Whether it came with macOS. Only a link to Safari is in /Applications.
+// JSON would have 1 for @(a || b), and launchers of 0.4.1 only take true or false.
 static NSNumber *included(NSString *bid, NSURL *app) {
-    return @([app.path hasPrefix:@"/System/"] || [bid isEqualToString:@"com.apple.Safari"]);
+    return [app.path hasPrefix:@"/System/"] || [bid isEqualToString:@"com.apple.Safari"] ? @YES : @NO;
 }
 
 static NSData *catalog(SCShareableContent *content) {
