@@ -1,7 +1,7 @@
 //! The windows on the desktop, and what Windows tells about them.
 use ::windows::{
     Win32::{
-        Foundation::{HWND, LPARAM, POINT, RECT},
+        Foundation::{HWND, LPARAM, POINT, RECT, WPARAM},
         Graphics::Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute},
         UI::{
             Accessibility::{HWINEVENTHOOK, SetWinEventHook},
@@ -11,9 +11,9 @@ use ::windows::{
                 EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MOVESIZESTART,
                 EnumWindows, GA_ROOT, GW_OWNER, GWL_EXSTYLE, GWL_STYLE, GetAncestor, GetClassNameW,
                 GetMessageW, GetWindow, GetWindowLongPtrW, GetWindowPlacement, GetWindowTextW,
-                GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, MSG,
-                WINDOW_EX_STYLE, WINDOW_STYLE, WINDOWPLACEMENT, WINEVENT_OUTOFCONTEXT, WS_CAPTION,
-                WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+                GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, MSG, PostMessageW,
+                WINDOW_EX_STYLE, WINDOW_STYLE, WINDOWPLACEMENT, WINEVENT_OUTOFCONTEXT, WM_CLOSE,
+                WS_CAPTION, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
                 WS_THICKFRAME, WindowFromPoint,
             },
         },
@@ -124,6 +124,13 @@ impl Window {
 
     pub fn handle(&self) -> HWND {
         handle(self.id)
+    }
+
+    /// The app may ask about unsaved work first.
+    pub fn close(&self) -> Result<()> {
+        // SAFETY: It only leaves a message.
+        unsafe { PostMessageW(Some(self.handle()), WM_CLOSE, WPARAM(0), LPARAM(0)) }?;
+        Ok(())
     }
 
     /// What is too small is a helper that nobody wants to see.

@@ -2,10 +2,10 @@
 use crate::{
     Machines, State,
     preferences::{self, Value},
-    remote::RemoteWindow,
+    remote::{Catalog, RemoteWindow},
     settings::{Machine, System},
 };
-use omaportal_session::recent::Recent;
+use omaportal_session::{recent::Recent, versions::Abilities};
 use std::collections::HashMap;
 
 /// Machines go by their ID here, since others may be removed.
@@ -112,6 +112,21 @@ impl Row {
             self.action,
             Action::App { .. } | Action::Window | Action::Desktop { .. }
         )
+    }
+
+    /// Whether this app can be asked to quit. A Mac also has those without a window.
+    pub fn can_quit(&self, catalog: &Catalog) -> bool {
+        let host = Abilities::parse(&catalog.host);
+        let open = match self.action {
+            Action::Window => true,
+            Action::App { windows } => {
+                let app = catalog.apps.get(&self.bundle);
+                windows > 0 || !host.has(Abilities::LINUX) && app.is_some_and(|app| app.running)
+            }
+            _ => false,
+        };
+        // The Finder always stays.
+        open && host.has(Abilities::QUIT) && self.bundle != "com.apple.finder"
     }
 
     /// Whether it is the same thing in an updated list.
@@ -733,6 +748,35 @@ mod tests {
             "windows":[{}]}}"#,
             windows.join(",")
         )
+    }
+
+    #[test]
+    fn only_what_runs_can_quit() {
+        let catalog = |host: &str| {
+            let list = format!("{{\"host\":\"{host}\",{}", &catalog(1)[1..]);
+            crate::remote::parse_catalog(list.as_bytes()).unwrap()
+        };
+        let quits = |host: &str, bundle: &str, action: Action| {
+            let mut row = Row::new(Some(0), action, "", "");
+            row.bundle = bundle.into();
+            row.can_quit(&catalog(host))
+        };
+        let app = |windows| Action::App { windows };
+        for (host, bundle, action, expected) in [
+            ("1.0.0 quit", "com.apple.Notes", Action::Window, true),
+            ("1.0.0 quit", "com.apple.Notes", app(1), true),
+            // It may have no window on a Mac. Elsewhere, there is nothing to close.
+            ("1.0.0 quit", "com.apple.mail", app(0), true),
+            ("1.0.0 linux quit", "com.apple.mail", app(0), false),
+            ("1.0.0 quit", "com.apple.Music", app(0), false),
+            ("1.0.0 quit", "com.apple.finder", Action::Window, false),
+            // Older ones don't know how.
+            ("0.4.3 text", "com.apple.Notes", Action::Window, false),
+            ("1.0.0 quit", "", Action::Back, false),
+        ] {
+            let name = format!("{host} {bundle} {action:?}");
+            assert_eq!(quits(host, bundle, action), expected, "{name}");
+        }
     }
 
     #[test]

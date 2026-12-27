@@ -29,6 +29,8 @@ void omaportalRunQueries(void);
 // must never dereference, retain, free or send this Rust-owned token to a block.
 uint32_t omaportalStatus(void);
 bool testInput(void);
+// Asks every instance of an app to quit. False if none was there to ask.
+bool omaportalQuit(const char *bundle);
 void omaportalQuery(const char *kind, uint32_t window, int32_t pid, void *out);
 int32_t omaportalUnlockConsole(void);
 int32_t omaportalUnlockFinish(uint64_t sessionID);

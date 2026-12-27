@@ -64,6 +64,9 @@ type PreviewKey = (String, u32, i32);
 /// Nobody reacts to a list within this time.
 const QUICK: Duration = Duration::from_millis(600);
 
+/// How long an app usually takes to quit.
+const LEAVING: Duration = Duration::from_millis(800);
+
 pub struct Message {
     pub text: String,
     pub bad: bool,
@@ -94,6 +97,8 @@ pub struct Palette {
     preview: Option<(PreviewKey, Option<Arc<RenderImage>>)>,
     /// An app that opens as soon as its computer answers.
     wanted: Option<(String, String)>,
+    /// An app that quits if somebody asks for it once more.
+    quitting: Option<Row>,
     /// A computer that is being tested.
     tested: Option<String>,
     active: bool,
@@ -155,6 +160,7 @@ impl Palette {
             hosts: vec![],
             preview: None,
             wanted,
+            quitting: None,
             tested: None,
             active: true,
             look,
@@ -541,6 +547,7 @@ impl Palette {
         let before = std::mem::replace(&mut self.selection, i.min(rows.len().saturating_sub(1)));
         self.chosen = true;
         self.message = None;
+        self.quitting = None;
         self.reveal(self.selection >= before);
         self.preview_row(rows.get(self.selection), cx);
         cx.notify()
@@ -616,6 +623,7 @@ impl Palette {
         }
         self.query = query;
         self.wanted = None;
+        self.quitting = None;
         self.chosen = false;
         self.message = None;
         self.list.set_offset(point(px(0.), px(0.)));
@@ -850,6 +858,59 @@ impl Palette {
         cx.notify()
     }
 
+    pub fn can_quit(&self, row: &Row) -> bool {
+        row.machine
+            .is_some_and(|i| row.can_quit(&self.state(i).catalog))
+    }
+
+    /// Whether the next time counts.
+    pub fn is_quitting(&self, row: &Row) -> bool {
+        self.quitting.as_ref().is_some_and(|of| of.same(row))
+    }
+
+    /// Asks the selected app to quit, after somebody has asked for it twice. A game
+    /// or a terminal may lose something without a question.
+    pub fn quit(&mut self, cx: &mut Context<Self>) {
+        let Some((row, i)) = self
+            .selected()
+            .filter(|row| self.can_quit(row))
+            .and_then(|row| Some((row.clone(), row.machine?)))
+        else {
+            return;
+        };
+        cx.notify();
+        if !self.is_quitting(&row) {
+            self.chosen = true;
+            self.quitting = Some(row);
+            return;
+        }
+        self.quitting = None;
+        let machine = self.saved.machines[i].clone();
+        let app = self.state(i).catalog.apps.get(&row.bundle);
+        let name = app.map_or(row.name.clone(), |app| app.name.clone());
+        self.say(format!("Asking {name} to quit…"));
+        cx.spawn(async move |this, cx| {
+            let id = machine.id.clone();
+            let ask = async move { remote::quit(&machine, &row.bundle) };
+            let asked = cx.background_executor().spawn(ask).await;
+            if asked.is_ok() {
+                // Most are gone by then.
+                cx.background_executor().timer(LEAVING).await;
+            }
+            let _ = this.update(cx, |s, cx| {
+                match asked {
+                    Ok(()) => s.message = None,
+                    Err(e) => s.note(Err(e)),
+                }
+                if let Some(i) = s.saved.machines.iter().position(|m| m.id == id) {
+                    s.fetch(i, cx)
+                }
+                cx.notify()
+            });
+        })
+        .detach();
+    }
+
     pub fn favorite(&mut self, cx: &mut Context<Self>) {
         let Some((row, i)) = self
             .selected()
@@ -967,6 +1028,7 @@ impl Palette {
             "r" => self.refresh(cx),
             "d" => self.favorite(cx),
             "p" => self.pin(cx),
+            "k" => self.quit(cx),
             "," | "i" => {
                 let id = self.selected().and_then(|row| row.machine);
                 let id = id.map(|i| self.saved.machines[i].id.clone());
@@ -1047,6 +1109,7 @@ impl Palette {
             return;
         } else {
             match k.key.as_str() {
+                "escape" if self.quitting.is_some() => self.quitting = None,
                 "escape" if empty || matches!(self.place, Place::Address(_)) => self.back(cx),
                 "escape" => {
                     self.field = Field::default();

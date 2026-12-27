@@ -56,6 +56,7 @@ unsafe extern "C" {
     fn requestResize(width: i32, height: i32, scale: i32);
     fn omaportalExit(code: i32) -> !;
     fn omaportalRunQueries();
+    fn omaportalQuit(bundle: *const c_char) -> bool;
     fn omaportalQuery(kind: *const c_char, wid: u32, pid: i32, out: *mut c_void);
     fn openedByMirror(pid: i32) -> bool;
     fn linksComeHere() -> bool;
@@ -215,6 +216,15 @@ pub fn query(kind: &str, window: u32, pid: i32) -> Result<Vec<u8>> {
         )
     };
     Ok(reply)
+}
+
+/// Asks an app to quit. It may ask about unsaved work first, or stay.
+pub fn quit(bundle: &str) -> Result<()> {
+    let name = CString::new(bundle)?;
+    // SAFETY: It only reads the name.
+    let asked = unsafe { omaportalQuit(name.as_ptr()) };
+    anyhow::ensure!(asked, "This app can't be asked to quit");
+    Ok(())
 }
 
 pub fn focused() -> bool {

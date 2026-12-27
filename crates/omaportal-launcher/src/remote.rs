@@ -84,6 +84,12 @@ pub fn preview(m: &Machine, w: &RemoteWindow) -> Result<Vec<u8>> {
     Ok(data)
 }
 
+/// Asks an app to quit. It may still be there afterwards, with a question.
+pub fn quit(m: &Machine, app: &str) -> Result<()> {
+    ensure!(valid(app), "Invalid app");
+    m.ask(&format!("quit {app}")).map(|_| ())
+}
+
 /// How quickly it answers, and what its system lets Omaportal do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Status {

@@ -8,7 +8,7 @@ use super::{
         windows::{self, Window},
     },
 };
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use serde_json::{Map, Value, json};
 
 /// Every window that the viewer may see, and its app.
@@ -65,6 +65,16 @@ fn preview(id: u32, pid: i32) -> Result<Vec<u8>> {
     window.context("Window closed")?;
     let (pixels, width, height) = capture::picture(id)?;
     still::preview(pixels, width, height)
+}
+
+/// Asks an app to end, as if somebody closed all of its windows. It may ask about
+/// unsaved work first, or stay.
+pub fn quit(app: &str) -> Result<()> {
+    desktop::check()?;
+    let mut windows = windows(&Apps::installed())?;
+    windows.retain(|(id, _)| id == app);
+    ensure!(!windows.is_empty(), "This app has no open window");
+    windows.iter().try_for_each(|(_, window)| window.close())
 }
 
 pub fn answer(kind: &str, id: u32, pid: i32) -> Result<Vec<u8>> {

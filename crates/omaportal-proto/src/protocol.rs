@@ -84,14 +84,17 @@ pub fn web_link(link: &str) -> bool {
 /// What a Mac can do beyond PORTAL2 itself. Older hosts don't say.
 pub const MAC: &str = concat!(
     env!("CARGO_PKG_VERSION"),
-    " offer text hevc menu links drags notifications phases"
+    " offer text hevc menu links drags notifications phases quit"
 );
 /// The same for a computer that runs Linux.
-pub const LINUX: &str = concat!(env!("CARGO_PKG_VERSION"), " offer files text phases linux");
+pub const LINUX: &str = concat!(
+    env!("CARGO_PKG_VERSION"),
+    " offer files text phases linux quit"
+);
 /// The same for one with Windows. Its shortcuts are those of Linux.
 pub const WINDOWS: &str = concat!(
     env!("CARGO_PKG_VERSION"),
-    " offer files text phases linux windows"
+    " offer files text phases linux windows quit"
 );
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -116,6 +119,8 @@ impl Abilities {
     pub const DRAGS: &str = "drags";
     /// A Phase in Command::Wheel. Older hosts take every number for points.
     pub const PHASES: &str = "phases";
+    /// The query that asks an app to quit.
+    pub const QUIT: &str = "quit";
     /// The host isn't a Mac but runs Linux, so shortcuts are on Ctrl there.
     pub const LINUX: &str = "linux";
     pub const WINDOWS: &str = "windows";

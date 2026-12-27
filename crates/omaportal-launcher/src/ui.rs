@@ -277,7 +277,7 @@ fn glyph(action: &Action) -> &'static str {
     }
 }
 
-const KEYS: [(&str, &str); 14] = [
+const KEYS: [(&str, &str); 15] = [
     ("Enter", "Open or change what is selected"),
     ("Shift Enter", "Open a desktop on a virtual display"),
     ("Tab", "Next computer or group, or other apps"),
@@ -285,6 +285,7 @@ const KEYS: [(&str, &str); 14] = [
     ("Esc", "Clear, go back or close"),
     ("Ctrl P", "Pin to your app menu"),
     ("Ctrl D", "Keep as a favorite"),
+    ("Ctrl K", "Quit the app, when pressed twice"),
     ("Ctrl R", "Ask all computers again"),
     ("Ctrl ,", "Settings"),
     ("Ctrl I", "Computers"),
@@ -583,6 +584,34 @@ impl Palette {
         }
     }
 
+    /// Quits the app of the selected row.
+    fn quits(&self, row: &Row, cx: &mut Context<Self>) -> impl IntoElement {
+        let pen = self.pen();
+        let hover = ink(self.look.hot.fill);
+        let sign = if self.is_quitting(row) {
+            pen.label("Quit?", 12., self.look.warning)
+                .into_any_element()
+        } else {
+            pen.symbol(CLOSE, 12., pen.text.fade(0.5), false)
+                .into_any_element()
+        };
+        line()
+            .id("quits")
+            .flex_none()
+            .h(pen.px(24.))
+            .min_w(pen.px(24.))
+            .px(pen.px(6.))
+            .justify_center()
+            .rounded(px(self.look.corner(6.)))
+            .hover(move |s| s.bg(hover))
+            .child(sign)
+            .on_click(cx.listener(|s, _, _, cx| {
+                // The row below would open it.
+                cx.stop_propagation();
+                s.quit(cx)
+            }))
+    }
+
     fn app(&self, row: &Row) -> Option<&ApplicationInfo> {
         self.state(row.machine?).catalog.apps.get(&row.bundle)
     }
@@ -667,7 +696,10 @@ impl Palette {
                 )
             })
             .child(div().flex_1())
-            .child(self.tail(row, active));
+            .child(self.tail(row, active))
+            .when(active && self.can_quit(row), |d| {
+                d.child(self.quits(row, cx))
+            });
         column()
             .flex_none()
             .when(row.line, |d| {
@@ -932,6 +964,17 @@ impl Palette {
                 d.child(
                     self.button("favorite", label, "^D", false)
                         .on_click(cx.listener(|s, _, _, cx| s.favorite(cx))),
+                )
+            })
+            .when(self.can_quit(row), |d| {
+                let label = if self.is_quitting(row) {
+                    "Quit?"
+                } else {
+                    "Quit"
+                };
+                d.child(
+                    self.button("quit", label, "^K", false)
+                        .on_click(cx.listener(|s, _, _, cx| s.quit(cx))),
                 )
             })
     }

@@ -29,7 +29,7 @@ static DEADLINE: AtomicU64 = AtomicU64::new(IDLE);
 pub(super) fn handles(args: &[String]) -> bool {
     matches!(
         args.first().map(String::as_str),
-        Some("status" | "test" | "catalog" | "targets" | "preview")
+        Some("status" | "test" | "catalog" | "targets" | "preview" | "quit")
     )
 }
 
@@ -217,6 +217,10 @@ fn query(request: &str) -> Result<Vec<u8>> {
         }
         ["targets" | "catalog"] => (0, 0),
         ["preview", id, pid] => window_ids(id, pid)?,
+        ["quit", app] => {
+            system::quit(app)?;
+            return Ok(b"OK\n".to_vec());
+        }
         _ => bail!("Invalid omaportal query"),
     };
     let mut reply = system::query(args[0], wid, pid)?;
@@ -387,15 +391,15 @@ mod tests {
     #[test]
     fn resident_rejects_everything_outside_its_allowlist() -> Result<()> {
         let mut out = Vec::new();
-        let input = b"\npreview 1 1\ntest\nretire\nopen-app id\nwire2 control main\nping\r\nping\0\n\xff\nstatus extra\nping\n";
+        let input = b"\npreview 1 1\nquit app\ntest\nretire\nopen-app id\nwire2 control main\nping\r\nping\0\n\xff\nstatus extra\nping\n";
         resident_loop(&input[..], &mut out, |request| {
             assert_eq!(request, "ping");
             query(request)
         })?;
         let frames = replies(&out);
-        assert_eq!(frames.len(), 11);
-        assert!(frames[..10].iter().all(|data| data.starts_with(b"ERROR ")));
-        assert_eq!(frames[10], b"PONG\n");
+        assert_eq!(frames.len(), 12);
+        assert!(frames[..11].iter().all(|data| data.starts_with(b"ERROR ")));
+        assert_eq!(frames[11], b"PONG\n");
         Ok(())
     }
 
@@ -487,6 +491,8 @@ mod tests {
             "preview 0 2",
             "preview 5 -1",
             "preview 2 3 more",
+            "quit",
+            "quit one two",
             "open-app ../bad",
             "open-app -a",
             "catalog more",

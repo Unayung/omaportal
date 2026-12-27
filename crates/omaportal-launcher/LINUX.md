@@ -57,6 +57,7 @@ apps you opened last stays on this computer, in
 | **Left**, **Right** | Change a value, go in or back, or move in the text. Among apps, the next or previous one |
 | **Esc** | Clears the text, then goes back, then closes |
 | **Ctrl+P**, **Ctrl+D** | Pin an app to your app menu, keep it as a favorite |
+| **Ctrl+K** twice | Ask the app to quit. It may ask about unsaved work first |
 | **Ctrl+R** | Ask all computers again |
 | **Ctrl+,**, **Ctrl+I** | Settings of the selected computer, all computers |
 | **Ctrl+U**, **Ctrl+W** | Clear the text, or its last word |

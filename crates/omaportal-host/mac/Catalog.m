@@ -531,6 +531,20 @@ static void request(NSString *kind, CGWindowID wid, int pid, Reply reply) {
     });
 }
 
+bool omaportalQuit(const char *bundle) {
+    @autoreleasepool {
+        NSString *bid = [NSString stringWithUTF8String:bundle];
+        // The desktop belongs to the Finder, and nobody would start it again.
+        if ([bid isEqual:@"com.apple.finder"])
+            return false;
+        bool asked = false;
+        for (NSRunningApplication *app in
+             [NSRunningApplication runningApplicationsWithBundleIdentifier:bid])
+            asked |= [app terminate];
+        return asked;
+    }
+}
+
 void omaportalRunQueries(void) {
     runApplication(^{
         [NSTimer

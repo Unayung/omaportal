@@ -30,7 +30,7 @@ use std::{
     time::Duration,
 };
 
-pub use super::catalog::answer as query;
+pub use super::catalog::{answer as query, quit};
 pub use desktop::{BLIND, launch};
 pub use mirror::{mirror, window};
 pub use whole::show as desktop;

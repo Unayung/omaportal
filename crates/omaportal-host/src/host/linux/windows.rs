@@ -83,6 +83,11 @@ impl Window {
             &self.title
         }
     }
+
+    /// The app may ask about unsaved work first.
+    pub fn close(&self) -> Result<()> {
+        run(&action("window.close", &self.address, ""))
+    }
 }
 
 fn parse(list: &Value) -> Vec<Window> {
