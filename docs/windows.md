@@ -172,8 +172,9 @@ without a graphics card.
 - **Windows' windows on Omarchy:** File Explorer, Notepad, Paint, Calculator, Settings and
   Edge with their menus and dialogs, the whole desktop, typing Chinese, copy and paste,
   files, and connecting again after a break.
-- **A Mac's windows on Windows:** setting up a new Mac, the launcher, Calculator and
-  Dictionary with keyboard and mouse, and Chinese text.
+- **A Mac's windows on Windows:** installing Omaportal on a Mac that already knew the key
+  of this Windows, the launcher, Calculator and Dictionary with keyboard and mouse, and
+  Chinese text. Nobody has given a Mac's password or its permissions from there yet.
 - **Windows' windows on a Mac:** connecting, and the picture of Notepad, Paint and the
   whole desktop. Nobody has typed or clicked in them from there yet.
 
