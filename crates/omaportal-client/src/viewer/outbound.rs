@@ -926,12 +926,6 @@ mod tests {
                     tx.pong(2);
                     release.send(())?;
                 }
-                "PING 3" => {
-                    assert!(count > 0 && count < n);
-                    ping_during = true;
-                    tx.pong(3);
-                    eprintln!("ping 3 after {count} bytes at {:?}", start.elapsed());
-                }
                 "A 2 56" => {
                     assert!(count > 0 && count < n);
                     transfer_ack = true;
@@ -947,6 +941,12 @@ mod tests {
                     line(&mut reader, &mut text)?;
                     assert_eq!(text, "I 7 K 1 0 0 0");
                     break;
+                }
+                // One, or more on a slow computer.
+                ping if ping.starts_with("PING ") => {
+                    ping_during |= count > 0 && count < n;
+                    tx.pong(ping[5..].parse()?);
+                    eprintln!("{ping} after {count} bytes at {:?}", start.elapsed());
                 }
                 _ => {
                     assert_eq!(text, format!("X 1 {n} {count} {CHUNK}"));
