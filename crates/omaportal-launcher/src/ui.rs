@@ -52,6 +52,58 @@ pub fn stay_out_of_the_dock() {
     }
 }
 
+/// Covers the whole screen, bars too, and gets every key, as Omarchy's own menus do.
+/// The launcher draws its panel in the middle of that.
+#[cfg(target_os = "linux")]
+pub fn overlay(cx: &App) -> WindowOptions {
+    use gpui::layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions};
+    // Without a size, it gets that of the screen.
+    let everything = Bounds::new(Point::default(), Size::default());
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(everything)),
+        app_id: Some("omaportal-launcher".into()),
+        titlebar: None,
+        display_id: visible_screen(cx),
+        kind: WindowKind::LayerShell(LayerShellOptions {
+            namespace: "omaportal-launcher".into(),
+            layer: Layer::Overlay,
+            anchor: Anchor::all(),
+            exclusive_zone: Some(px(-1.)),
+            keyboard_interactivity: KeyboardInteractivity::Exclusive,
+            ..Default::default()
+        }),
+        window_background: WindowBackgroundAppearance::Transparent,
+        ..Default::default()
+    }
+}
+
+/// None leaves the choice to the desktop. Whoever uses this computer from another one
+/// may have the focus of Hyprland on a screen that nobody sees here.
+#[cfg(target_os = "linux")]
+fn visible_screen(cx: &App) -> Option<DisplayId> {
+    let name = instead(&omaportal_session::hyprland::ask("j/monitors")?)?;
+    let id = uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_DNS, name.as_bytes());
+    let screens = cx.displays();
+    let screen = screens.iter().find(|s| s.uuid().is_ok_and(|u| u == id));
+    screen.map(|screen| screen.id())
+}
+
+/// Another screen, if the one with the focus is hidden.
+#[cfg(target_os = "linux")]
+fn instead(screens: &serde_json::Value) -> Option<String> {
+    let hidden = |s: &&serde_json::Value| {
+        let name = s["name"].as_str();
+        name.is_some_and(|name| name.starts_with("omaportal-"))
+    };
+    let screens = screens.as_array()?;
+    screens
+        .iter()
+        .find(|s| s["focused"] == true)
+        .filter(hidden)?;
+    let visible = screens.iter().find(|s| !hidden(s))?;
+    visible["name"].as_str().map(str::to_owned)
+}
+
 /// Themes may let the desktop shine through.
 pub fn backdrop(look: &Look) -> WindowBackgroundAppearance {
     if look.menu.background.alpha < 1. {
@@ -1156,6 +1208,7 @@ impl Palette {
             .inset_0()
             .occlude()
             .bg(ink(self.look.menu.background))
+            .when(self.layered, |d| d.rounded(px(self.look.radius)))
             .items_center()
             .justify_center()
             .on_click(cx.listener(|s, _, _, cx| {
@@ -1179,13 +1232,14 @@ impl Palette {
 }
 
 impl Render for Palette {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pen = self.pen();
         let rows = self.rows();
         let selected = rows.get(self.selection);
         let tiled = self.tiled();
-        let border = self.look.menu.border.colors[0];
-        div()
+        let border = &self.look.menu.border;
+        let color = ink(border.colors[0]);
+        let panel = div()
             .flex()
             .relative()
             .size_full()
@@ -1194,7 +1248,19 @@ impl Render for Palette {
             .text_color(ink(pen.text))
             .font_family(self.look.font.clone())
             .line_height(relative(1.4))
-            .when(!self.has_border, |d| d.border_1().border_color(ink(border)))
+            .when(!self.has_border, |d| d.border_1().border_color(color))
+            .when(self.layered, |d| {
+                let screen = window.viewport_size();
+                let room = gpui::size(screen.width - px(64.), screen.height - px(64.));
+                let size = size(&self.look, cx).min(&room);
+                d.w(size.width)
+                    .h(size.height)
+                    .flex_none()
+                    .border(px(border.width))
+                    .border_color(color)
+                    .rounded(px(self.look.radius))
+                    .on_mouse_down_out(cx.listener(|s, _, _, cx| s.leave(cx)))
+            })
             .px(pen.px(EDGE))
             .pt(pen.px(EDGE))
             .gap(pen.px(24.))
@@ -1212,6 +1278,34 @@ impl Render for Palette {
                 d.child(self.pane(selected, cx).pb(pen.px(EDGE)))
             })
             .when(self.help, |d| d.child(self.help(cx)))
-            .when(!framed(), |d| d.child(self.close()))
+            .when(!framed(), |d| d.child(self.close()));
+        div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(panel)
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::instead;
+    use serde_json::json;
+
+    #[test]
+    fn opens_where_somebody_sees_it() {
+        let screens = |hidden: bool| {
+            json!([
+                {"name": "omaportal-1", "focused": hidden},
+                {"name": "DP-2", "focused": !hidden},
+            ])
+        };
+        assert_eq!(instead(&screens(true)).as_deref(), Some("DP-2"));
+        assert_eq!(instead(&screens(false)), None);
+        assert_eq!(
+            instead(&json!([{"name": "omaportal-1", "focused": true}])),
+            None
+        );
     }
 }

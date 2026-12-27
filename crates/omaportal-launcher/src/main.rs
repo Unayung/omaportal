@@ -21,8 +21,10 @@ use gpui::{prelude::*, *};
 use palette::{Palette, State};
 use settings::{Machines, System};
 use std::{
+    cell::Cell,
     env, panic,
     process::Command,
+    rc::Rc,
     sync::atomic::{AtomicBool, Ordering},
 };
 
@@ -85,45 +87,37 @@ impl LaunchArgs {
 // GPUI panics on some Wayland/Vulkan initialization failures. Only the
 // first window creation may fall back. Queue no queries or launches until
 // the first draw succeeds, then restore ordinary panic reporting.
-fn run_palette(saved: Machines, args: LaunchArgs) -> bool {
+fn run_palette(
+    saved: Machines,
+    args: LaunchArgs,
+    #[cfg(target_os = "linux")] calls: Option<single::Calls>,
+) -> bool {
     static READY: AtomicBool = AtomicBool::new(false);
     // Whoever wonders why it looks different can read the reason.
     panic::set_hook(Box::new(|reason| eprintln!("GPUI failed: {reason}")));
     let result = panic::catch_unwind(move || {
         let look = Look::load();
         gpui_platform::application().run(move |cx| {
-            let size = ui::size(&look, cx);
-            let floating = Some((size.width.into(), size.height.into()));
-            hyprland::float("omaportal-palette", ui::CLASS, floating);
-            let bounds = Bounds::centered(None, size, cx);
             cx.on_window_closed(|cx, _| cx.quit()).detach();
             ui::stay_out_of_the_dock();
-            let window = cx.open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    app_id: Some("omaportal-launcher".into()),
-                    titlebar: None,
-                    is_resizable: false,
-                    kind: ui::KIND,
-                    window_background: ui::backdrop(&look),
-                    ..Default::default()
-                },
-                |window, cx| {
-                    cx.new(|cx| {
-                        let view = Palette::new(saved, args, look, window, cx);
-                        window.focus(&view.focus, cx);
-                        view
-                    })
-                },
-            );
             cx.spawn(async move |cx| {
-                let window = window.await.expect("GPUI could not open a window");
+                let (window, layered) = open(saved, args, look, cx).await;
                 READY.store(true, Ordering::Release);
                 drop(panic::take_hook());
                 window
                     .update(cx, |view, _, cx| view.refresh(cx))
                     .expect("launcher closed");
                 cx.update(|cx| cx.activate(true));
+                #[cfg(target_os = "linux")]
+                if let Some(calls) = calls {
+                    while let Ok(call) = calls.recv().await {
+                        if layered && single::agree(call) {
+                            cx.update(|cx| cx.quit());
+                        }
+                    }
+                }
+                #[cfg(not(target_os = "linux"))]
+                let _ = layered;
             })
             .detach();
         });
@@ -136,6 +130,112 @@ fn run_palette(saved: Machines, args: LaunchArgs) -> bool {
         panic::resume_unwind(panic);
     }
     true
+}
+
+/// Opens the launcher above everything where the desktop has layers for that, and
+/// otherwise as a window. Also says which of the two it is.
+async fn open(
+    saved: Machines,
+    args: LaunchArgs,
+    look: Look,
+    cx: &mut AsyncApp,
+) -> (WindowHandle<Palette>, bool) {
+    // GPUI only builds what is in a window once that is there.
+    let parts = Rc::new(Cell::new(Some((saved, args, look.clone()))));
+    let content = |layered| {
+        let parts = parts.clone();
+        move |window: &mut Window, cx: &mut App| {
+            let (saved, args, look) = parts.take().expect("the launcher opened twice");
+            cx.new(|cx| {
+                let view = Palette::new(saved, args, look, layered, window, cx);
+                window.focus(&view.focus, cx);
+                view
+            })
+        }
+    };
+    #[cfg(target_os = "linux")]
+    {
+        let overlay = cx.update(|cx| cx.open_window(ui::overlay(cx), content(true)));
+        match overlay.await {
+            Ok(window) => return (window, true),
+            Err(error) => eprintln!("The launcher opens as a window: {error}"),
+        }
+    }
+    let window = cx.update(|cx| {
+        let size = ui::size(&look, cx);
+        let floating = Some((size.width.into(), size.height.into()));
+        hyprland::float("omaportal-palette", ui::CLASS, floating);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size, cx))),
+            app_id: Some("omaportal-launcher".into()),
+            titlebar: None,
+            is_resizable: false,
+            kind: ui::KIND,
+            window_background: ui::backdrop(&look),
+            ..Default::default()
+        };
+        cx.open_window(options, content(false))
+    });
+    let window = window.await.expect("GPUI could not open a window");
+    (window, false)
+}
+
+/// The launcher covers everything, so that there is only one. The same shortcut
+/// closes it again.
+#[cfg(target_os = "linux")]
+mod single {
+    use std::{
+        fs,
+        io::{Read, Write},
+        os::unix::{
+            fs::DirBuilderExt,
+            net::{UnixListener, UnixStream},
+        },
+        path::Path,
+        thread,
+        time::Duration,
+    };
+
+    pub type Calls = async_channel::Receiver<UnixStream>;
+
+    /// It may still be starting itself.
+    const PATIENCE: Duration = Duration::from_secs(2);
+
+    /// Asks the launcher that is open to close. Says whether it does.
+    pub fn close(path: &Path) -> bool {
+        let Ok(mut line) = UnixStream::connect(path) else {
+            return false;
+        };
+        let _ = line.set_read_timeout(Some(PATIENCE));
+        let agreed = line.read_exact(&mut [0]).is_ok();
+        // Then it hangs up as it ends.
+        agreed && line.read(&mut [0]).is_ok()
+    }
+
+    /// Hears from launchers that are started later.
+    pub fn listen(path: &Path) -> Option<Calls> {
+        let folder = path.parent()?;
+        let _ = fs::DirBuilder::new().mode(0o700).create(folder);
+        // Left behind by an earlier one.
+        let _ = fs::remove_file(path);
+        let listener = UnixListener::bind(path).ok()?;
+        let (tell, calls) = async_channel::unbounded();
+        thread::spawn(move || {
+            for call in listener.incoming().flatten() {
+                if tell.send_blocking(call).is_err() {
+                    break;
+                }
+            }
+        });
+        Some(calls)
+    }
+
+    /// Keeps the line until this program ends, for the other one to notice.
+    pub fn agree(mut call: UnixStream) -> bool {
+        let told = call.write_all(b"y").is_ok();
+        std::mem::forget(call);
+        told
+    }
 }
 
 const GPUI_NEEDS: &str = if cfg!(target_os = "macos") {
@@ -205,8 +305,24 @@ OMAPORTAL_LAUNCHER=auto|gpui|sdl selects this window or the simple SDL window pi
     }
     let named = has_display()?;
     let fallback = request.sdl_args(&saved);
-    if backend != "sdl" && named && run_palette(saved, request) {
-        return Ok(());
+    if backend != "sdl" && named {
+        #[cfg(target_os = "linux")]
+        let calls = {
+            let path = settings::runtime().map(|dir| dir.join("omaportal/launcher"));
+            // Whoever asks for something else gets that instead.
+            let plain = request.start == Start::Home && !request.scoped;
+            if path.as_deref().is_some_and(single::close) && plain {
+                return Ok(());
+            }
+            path.as_deref().and_then(single::listen)
+        };
+        #[cfg(target_os = "linux")]
+        let opened = run_palette(saved, request, calls);
+        #[cfg(not(target_os = "linux"))]
+        let opened = run_palette(saved, request);
+        if opened {
+            return Ok(());
+        }
     }
     anyhow::ensure!(backend != "gpui", "GPUI could not start. {GPUI_NEEDS}");
     let args = fallback?;
@@ -220,4 +336,27 @@ OMAPORTAL_LAUNCHER=auto|gpui|sdl selects this window or the simple SDL window pi
     viewer.args(args);
     let error = go_on_as(viewer);
     anyhow::bail!("Could not start the Omaportal viewer: {error}")
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::single;
+
+    #[test]
+    fn a_second_launch_closes_the_first_one_only_if_that_agrees() -> anyhow::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let path = folder.path().join("omaportal/launcher");
+        assert!(!single::close(&path));
+        let calls = single::listen(&path).unwrap();
+        // A window may be behind others. It stays, and a second one opens.
+        let refuses = calls.clone();
+        std::thread::spawn(move || drop(refuses.recv_blocking()));
+        assert!(!single::close(&path));
+        std::thread::spawn(move || {
+            use std::io::Write;
+            calls.recv_blocking().unwrap().write_all(b"y").unwrap();
+        });
+        assert!(single::close(&path));
+        Ok(())
+    }
 }

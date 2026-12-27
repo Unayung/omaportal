@@ -63,8 +63,15 @@ apps you opened last stays on this computer, in
 | **F1** | Shows the keys |
 
 On Omarchy, launcher and mirrors follow the theme, the monospace font, the text
-size and Hyprland's corners, also while they are open. The launcher asks
-Hyprland to let its window float in the middle, for this session only.
+size and Hyprland's corners, also while they are open.
+
+The launcher covers the screen and has the keyboard until it closes. A click
+beside its panel closes it, and so does starting `omaportal launcher` again,
+for example with the same shortcut. Until then, other windows can't be used,
+such as one that asks for the passphrase of an SSH key. This takes
+`zwlr_layer_shell_v1`, which Hyprland, sway and KDE have. Elsewhere, such as in
+GNOME, the launcher is an ordinary window. On Hyprland, that one would float in
+the middle, for this session only.
 
 ## Launch handoffs
 

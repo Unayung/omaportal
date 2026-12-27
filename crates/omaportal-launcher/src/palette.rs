@@ -99,6 +99,8 @@ pub struct Palette {
     active: bool,
     pub look: Look,
     pub has_border: bool,
+    /// It covers the screen and draws its own panel. Otherwise, it is a window.
+    pub layered: bool,
     pub message: Option<Message>,
     pub help: bool,
     pointer: Option<Point<Pixels>>,
@@ -109,6 +111,7 @@ impl Palette {
         saved: Machines,
         args: LaunchArgs,
         look: Look,
+        layered: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -155,7 +158,8 @@ impl Palette {
             tested: None,
             active: true,
             look,
-            has_border: ui::has_border(window),
+            has_border: layered || ui::has_border(window),
+            layered,
             message: None,
             help: false,
             pointer: None,
@@ -173,6 +177,14 @@ impl Palette {
         })
         .detach();
         palette
+    }
+
+    /// Somebody clicked beside the panel. An address that is half typed stays.
+    pub fn leave(&mut self, cx: &mut Context<Self>) {
+        let typing = matches!(self.place, Place::Address(_)) && !self.field.is_empty();
+        if self.tested.is_none() && !typing {
+            cx.quit();
+        }
     }
 
     /// Whether it still has to do something, or the user has.
@@ -220,7 +232,7 @@ impl Palette {
 
     fn wear(&mut self, look: Look, window: &mut Window, cx: &mut Context<Self>) {
         let size = ui::size(&look, cx);
-        if size != ui::size(&self.look, cx) {
+        if !self.layered && size != ui::size(&self.look, cx) {
             window.resize(size);
             hyprland::resize(ui::CLASS, (size.width.into(), size.height.into()));
         }
