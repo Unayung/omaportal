@@ -146,8 +146,7 @@ impl Pen {
 
     fn symbol(self, path: &str, size: f32, color: Color, filled: bool) -> Img {
         let part = |value: f32| (value * 255.).round() as u32;
-        // GPUI 0.2 rasterizes SVGs in RGBA but the Linux atlas reads BGRA.
-        let hex = part(color.blue) << 16 | part(color.green) << 8 | part(color.red);
+        let hex = part(color.red) << 16 | part(color.green) << 8 | part(color.blue);
         let fill = if filled {
             format!("#{hex:06x}")
         } else {
@@ -178,7 +177,7 @@ fn enlarged(icon: Arc<Image>, size: Pixels) -> impl IntoElement {
             .inset(px(1. / scale));
         window.with_content_mask(Some(ContentMask { bounds: inside }), |window| {
             // Without it, there is still the name.
-            let _ = window.paint_image(bounds, Corners::default(), image, 0, false);
+            let _ = window.paint_image(bounds, bounds, Corners::default(), image, 0, false);
         });
     };
     canvas(|_, _, _| (), paint).size(size).flex_none()
@@ -336,7 +335,14 @@ impl Palette {
                     if to > from {
                         window.paint_quad(block(from, to - from, accent.opacity(0.35)));
                     }
-                    let _ = line.paint(point(origin.x + gap, origin.y), height, window, cx);
+                    let _ = line.paint(
+                        point(origin.x + gap, origin.y),
+                        height,
+                        TextAlign::Left,
+                        None,
+                        window,
+                        cx,
+                    );
                     if focus.is_focused(window) && window.is_window_active() {
                         window.paint_quad(block(head, px(2.), accent));
                     }
@@ -589,7 +595,7 @@ impl Palette {
             .child(
                 pen.label(row.name.clone(), 15., color)
                     .font_weight(FontWeight::MEDIUM)
-                    .flex_shrink()
+                    .flex_shrink_1()
                     .min_w_0(),
             )
             .when(beside && !row.note.is_empty(), |d| {
@@ -718,7 +724,7 @@ impl Palette {
                     let more = if up {
                         hidden
                     } else {
-                        list.max_offset().height - hidden
+                        list.max_offset().y - hidden
                     };
                     if more > px(1.) {
                         let ends = [Rgba { a: 0., ..solid }, solid];

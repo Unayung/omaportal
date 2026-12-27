@@ -82,7 +82,7 @@ impl LaunchArgs {
     }
 }
 
-// GPUI 0.2 panics on some Wayland/Vulkan initialization failures. Only the
+// GPUI panics on some Wayland/Vulkan initialization failures. Only the
 // first window creation may fall back. Queue no queries or launches until
 // the first draw succeeds, then restore ordinary panic reporting.
 fn run_palette(saved: Machines, args: LaunchArgs) -> bool {
@@ -91,39 +91,41 @@ fn run_palette(saved: Machines, args: LaunchArgs) -> bool {
     panic::set_hook(Box::new(|reason| eprintln!("GPUI failed: {reason}")));
     let result = panic::catch_unwind(move || {
         let look = Look::load();
-        Application::new().run(move |cx| {
+        gpui_platform::application().run(move |cx| {
             let size = ui::size(&look, cx);
             let floating = Some((size.width.into(), size.height.into()));
             hyprland::float("omaportal-palette", ui::CLASS, floating);
             let bounds = Bounds::centered(None, size, cx);
-            cx.on_window_closed(|cx| cx.quit()).detach();
+            cx.on_window_closed(|cx, _| cx.quit()).detach();
             ui::stay_out_of_the_dock();
-            let window = cx
-                .open_window(
-                    WindowOptions {
-                        window_bounds: Some(WindowBounds::Windowed(bounds)),
-                        app_id: Some("omaportal-launcher".into()),
-                        titlebar: None,
-                        is_resizable: false,
-                        kind: ui::KIND,
-                        window_background: ui::backdrop(&look),
-                        ..Default::default()
-                    },
-                    |window, cx| {
-                        cx.new(|cx| {
-                            let view = Palette::new(saved, args, look, window, cx);
-                            window.focus(&view.focus);
-                            view
-                        })
-                    },
-                )
-                .expect("GPUI could not open a window");
-            READY.store(true, Ordering::Release);
-            drop(panic::take_hook());
-            window
-                .update(cx, |view, _, cx| view.refresh(cx))
-                .expect("launcher closed");
-            cx.activate(true);
+            let window = cx.open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    app_id: Some("omaportal-launcher".into()),
+                    titlebar: None,
+                    is_resizable: false,
+                    kind: ui::KIND,
+                    window_background: ui::backdrop(&look),
+                    ..Default::default()
+                },
+                |window, cx| {
+                    cx.new(|cx| {
+                        let view = Palette::new(saved, args, look, window, cx);
+                        window.focus(&view.focus, cx);
+                        view
+                    })
+                },
+            );
+            cx.spawn(async move |cx| {
+                let window = window.await.expect("GPUI could not open a window");
+                READY.store(true, Ordering::Release);
+                drop(panic::take_hook());
+                window
+                    .update(cx, |view, _, cx| view.refresh(cx))
+                    .expect("launcher closed");
+                cx.update(|cx| cx.activate(true));
+            })
+            .detach();
         });
     });
     if !READY.load(Ordering::Acquire) {

@@ -185,7 +185,9 @@ impl Palette {
     fn keep_up(&self, window: &Window, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
-                Timer::after(Duration::from_millis(1200)).await;
+                cx.background_executor()
+                    .timer(Duration::from_millis(1200))
+                    .await;
                 let step = this.update(cx, |s, cx| {
                     if !s.active {
                         return;
@@ -1020,12 +1022,12 @@ impl Palette {
         let empty = self.field.is_empty();
         if self.help {
             self.help = false;
-            if matches!(k.key.as_str(), "escape" | "f1" | "enter") || k.modifiers.secondary() {
+            if matches!(k.key.as_str(), "escape" | "f1" | "enter") || k.modifiers.secondary(cx) {
                 cx.stop_propagation();
                 return cx.notify();
             }
         }
-        let handled = if k.modifiers.secondary() {
+        let handled = if k.modifiers.secondary(cx) {
             self.shortcut(k, cx)
         } else if k.modifiers.alt && cfg!(target_os = "macos") {
             self.travel(Step::Word, k, cx)
