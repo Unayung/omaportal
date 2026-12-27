@@ -8,6 +8,8 @@ struct Target: Identifiable, Hashable {
     let machine: Machine
     let request: String
     let title: String
+    /// Whether it takes the size that it has here. The screen of somebody else doesn't.
+    var follows = true
 }
 
 /// How a stream is doing, for the bar above it.
@@ -51,7 +53,7 @@ struct Portal: View {
             .padding(.horizontal, 12)
             .frame(height: 44)
             .background(Style.background)
-            Screen(json: store.json(target.machine), request: target.request, status: status, keyboard: keyboard, held: $held)
+            Screen(json: store.json(target.machine), request: target.request, follows: target.follows, status: status, keyboard: keyboard, held: $held)
                 .id(attempt)
                 .overlay { if let note = status.note { card(note) } }
         }
@@ -85,12 +87,13 @@ struct Portal: View {
 private struct Screen: UIViewRepresentable {
     let json: String
     let request: String
+    let follows: Bool
     let status: Status
     let keyboard: Int
     @Binding var held: Int
 
     func makeUIView(context: Context) -> PortalView {
-        let view = PortalView(status: status)
+        let view = PortalView(status: status, follows: follows)
         view.open(json, request)
         view.shownKeyboard = keyboard
         return view
@@ -113,6 +116,7 @@ final class PortalView: UIView, UIGestureRecognizerDelegate, UIPointerInteractio
     var shownKeyboard = 0
 
     private let status: Status
+    private let follows: Bool
     private let session = Session()
     private let decoder = Decoder()
     private let video = AVSampleBufferDisplayLayer()
@@ -122,13 +126,18 @@ final class PortalView: UIView, UIGestureRecognizerDelegate, UIPointerInteractio
     private var size = CGSize.zero
     private var geometry: UInt64 = 0
     private var hot = CGPoint.zero
+    private var allowed = false
+    /// The last size that the host was asked for, and the next one.
+    private var asked = ""
+    private var resizing: DispatchWorkItem?
     /// The button of a pointer that is down.
     private var button: Int?
     private var remainder = CGPoint.zero
     private var clicks = (count: 0, time: 0.0, place: CGPoint.zero)
 
-    init(status: Status) {
+    init(status: Status, follows: Bool) {
         self.status = status
+        self.follows = follows
         super.init(frame: .zero)
         backgroundColor = .black
         clipsToBounds = true
@@ -148,6 +157,7 @@ final class PortalView: UIView, UIGestureRecognizerDelegate, UIPointerInteractio
     func open(_ json: String, _ request: String) {
         session.connected = { [weak self] _, allowed, way in
             DispatchQueue.main.async {
+                self?.allowed = allowed
                 self?.status.way = way == "quic" ? "QUIC" : "SSH"
                 if !allowed { self?.status.note = "This computer doesn't let others control it." }
             }
@@ -169,6 +179,7 @@ final class PortalView: UIView, UIGestureRecognizerDelegate, UIPointerInteractio
     }
     func close() {
         _ = typist.resignFirstResponder()
+        resizing?.cancel()
         session.ended = { _ in }
         session.close()
     }
@@ -195,6 +206,7 @@ final class PortalView: UIView, UIGestureRecognizerDelegate, UIPointerInteractio
             // The keyboard on the screen would cover the picture.
             if GCKeyboard.coalesced != nil { typist.becomeFirstResponder() }
             send("F")
+            fit()
         }
     }
 
@@ -204,6 +216,33 @@ final class PortalView: UIView, UIGestureRecognizerDelegate, UIPointerInteractio
         CATransaction.setDisableActions(true)
         video.frame = bounds
         CATransaction.commit()
+        fit()
+    }
+
+    /// Asks for a picture as large as this view, once that stays the same for a moment.
+    /// It has as many pixels for a point, so text is as large as in other apps here.
+    private func fit() {
+        guard follows, allowed, size != .zero, bounds.width > 0, bounds.height > 0 else { return }
+        resizing?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, let command = Self.resize(bounds.size, scale: traitCollection.displayScale), command != asked else { return }
+            asked = command
+            send(command)
+        }
+        resizing = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work)
+    }
+    /// Within what the protocol allows, as Size::fit does it.
+    static func pixels(_ size: CGSize, scale: CGFloat) -> (width: Int, height: Int, scale: Int)? {
+        let (w, h) = (size.width * scale, size.height * scale)
+        guard w > 0, h > 0 else { return nil }
+        let factor = min(max(1, 640 / w, 400 / h), 4096 / max(w, h))
+        let even = { (v: CGFloat) in Int((v * factor).rounded()) & ~1 }
+        guard even(w) >= 640, even(h) >= 400 else { return nil }
+        return (even(w), even(h), Int((120 * scale * factor).rounded()))
+    }
+    static func resize(_ size: CGSize, scale: CGFloat) -> String? {
+        pixels(size, scale: scale).map { "S \($0.width) \($0.height) \($0.scale)" }
     }
 
     private func send(_ command: String) { session.send(command, at: geometry) }

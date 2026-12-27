@@ -74,8 +74,14 @@ private struct Contents: View {
                     }
                 }
                 Section {
-                    row("Desktop", nil, nil) {
-                        open(Target(machine: machine, request: "main 2360 1640 \(Self.rate) cursor2", title: "Desktop"))
+                    // Windows has no other screen than its own.
+                    if catalog.host?.split(separator: " ").contains("windows") != true {
+                        row("Desktop in the size of this iPad", "One more screen", nil) {
+                            open(Target(machine: machine, request: "virtual \(Self.size) \(Self.rate) cursor2", title: "Desktop"))
+                        }
+                    }
+                    row("Desktop as it is there", nil, nil) {
+                        open(Target(machine: machine, request: "main \(Self.size) \(Self.rate) cursor2", title: "Desktop", follows: false))
                     }
                 }
                 let apps = catalog.apps.filter { matches($0.value.name) }.sorted { $0.value.name.localizedStandardCompare($1.value.name) == .orderedAscending }
@@ -100,6 +106,12 @@ private struct Contents: View {
                 try? await Task.sleep(for: .seconds(problem == nil ? 5 : 15))
             }
         }
+    }
+    /// To begin with. The view asks for its own as soon as it is there.
+    private static var size: String {
+        let screen = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let size = screen.flatMap { PortalView.pixels($0.coordinateSpace.bounds.size, scale: $0.screen.scale) }
+        return size.map { "\($0.width) \($0.height)" } ?? "2360 1640"
     }
     /// Megabits per second.
     private static let rate = 30
