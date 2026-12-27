@@ -166,7 +166,7 @@ async fn open(
         let floating = Some((size.width.into(), size.height.into()));
         hyprland::float("omaportal-palette", ui::CLASS, floating);
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size, cx))),
+            window_bounds: Some(WindowBounds::Windowed(ui::middle(size, cx))),
             app_id: Some("omaportal-launcher".into()),
             titlebar: None,
             is_resizable: false,

@@ -36,6 +36,14 @@ pub fn size(look: &Look, cx: &App) -> Size<Pixels> {
     })
 }
 
+/// In the middle of the screen. GPUI's own way leaves out the menu bar and the Dock.
+pub fn middle(size: Size<Pixels>, cx: &App) -> Bounds<Pixels> {
+    cx.primary_display().map_or_else(
+        || Bounds::new(Point::default(), size),
+        |screen| Bounds::centered_at(screen.bounds().center(), size),
+    )
+}
+
 /// Above everything, like Spotlight. Hyprland knows it by its name.
 pub const KIND: WindowKind = if cfg!(target_os = "linux") {
     WindowKind::Normal
