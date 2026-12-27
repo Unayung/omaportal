@@ -5,6 +5,7 @@ use anyhow::{Context, Result, bail, ensure};
 use std::{
     fs,
     io::{self, Read, Write},
+    net::{SocketAddr, ToSocketAddrs},
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
     sync::mpsc,
@@ -28,6 +29,17 @@ pub fn destination(s: &str) -> bool {
         && host
             .split('.')
             .all(|label| valid(label) && label.len() <= 63 && !label.ends_with('-'))
+}
+
+/// What ssh connects to with this configuration. If it goes through another
+/// computer, UDP can't follow.
+fn address(config: &str) -> Option<&str> {
+    let named = |word: &str| {
+        let mut values = config.lines().filter_map(|line| line.split_once(' '));
+        values.find(|(w, _)| *w == word).map(|(_, value)| value)
+    };
+    let direct = |word| named(word).is_none_or(|value| value == "none");
+    (direct("proxyjump") && direct("proxycommand")).then(|| named("hostname"))?
 }
 
 // Both the resident and independent workers must authenticate their own
@@ -203,6 +215,21 @@ impl Machine {
 
     pub fn try_udp(&self) -> bool {
         !silent(&self.silence())
+    }
+
+    /// Where ssh finds this computer. That takes a moment, so it comes later.
+    pub fn places(&self) -> mpsc::Receiver<Vec<SocketAddr>> {
+        let (tx, rx) = mpsc::channel();
+        let host = self.host.clone();
+        thread::spawn(move || {
+            let mut ssh = Command::new("ssh");
+            ssh.args(["-G", "--", &host]).stdin(Stdio::null());
+            system::unseen(&mut ssh);
+            let config = ssh.output().ok()?.stdout;
+            let name = (address(std::str::from_utf8(&config).ok()?)?, 0);
+            tx.send(name.to_socket_addrs().ok()?.collect()).ok()
+        });
+        rx
     }
 
     pub fn note_udp(&self, works: bool) {
@@ -404,6 +431,17 @@ mod tests {
         ] {
             assert!(!destination(s));
         }
+    }
+
+    #[test]
+    fn where_ssh_goes() {
+        let config = "host studio\nuser sam\nhostname 192.0.2.7\nport 22\n";
+        assert_eq!(address(config), Some("192.0.2.7"));
+        assert_eq!(address(&format!("{config}proxycommand none\n")), Some("192.0.2.7"));
+        for through in ["proxyjump gate", "proxycommand nc %h %p"] {
+            assert_eq!(address(&format!("{config}{through}\n")), None);
+        }
+        assert_eq!(address(""), None);
     }
 
     #[test]

@@ -15,6 +15,9 @@
 // So a viewer on a Mac names no port yet. It sends something itself, says from which
 // port over SSH, and only then the host does its part.
 //
+// Behind a NAT, the host has another address for the viewer than for itself. So the
+// viewer also tries the one that ssh went to.
+//
 // Audio uses unreliable QUIC datagrams; video, control/input, ACKs and bulk
 // clipboard transfers use separate prioritized QUIC streams. Streams can
 // overtake each other, which nobody has to expect who reads the other end, so
@@ -39,7 +42,7 @@ use sha2::{Digest, Sha256};
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket},
-    sync::Arc,
+    sync::{Arc, mpsc::Receiver},
     time::Duration,
 };
 use tokio::{
@@ -667,6 +670,7 @@ pub struct Caller {
     rt: tokio::runtime::Runtime,
     /// There is none yet if the viewer has to send something first.
     endpoint: Option<Endpoint>,
+    known: Option<Receiver<Vec<SocketAddr>>>,
 }
 impl Caller {
     pub fn new() -> Result<Self> {
@@ -684,7 +688,17 @@ impl Caller {
             true => None,
             false => Some(rt.block_on(open())?),
         };
-        Ok(Self { rt, endpoint })
+        Ok(Self {
+            rt,
+            endpoint,
+            known: None,
+        })
+    }
+
+    /// Takes the addresses that ssh finds the host at, whenever they come.
+    pub fn knowing(mut self, places: Receiver<Vec<SocketAddr>>) -> Self {
+        self.known = Some(places);
+        self
     }
 
     fn port(&self) -> io::Result<u16> {
@@ -700,18 +714,44 @@ impl Caller {
 
 /// Opens the viewer's port by sending something, and waits until the host has done so,
 /// too. If that gets lost, QUIC may still get through.
-fn speak_first(host: SocketAddr, mut ssh: &Stream) -> io::Result<UdpSocket> {
+fn speak_first(
+    host: SocketAddr,
+    other: Option<SocketAddr>,
+    mut ssh: &Stream,
+) -> io::Result<UdpSocket> {
     let any: IpAddr = match host {
         SocketAddr::V4(_) => Ipv4Addr::UNSPECIFIED.into(),
         SocketAddr::V6(_) => Ipv6Addr::UNSPECIFIED.into(),
     };
     let udp = UdpSocket::bind((any, 0))?;
-    udp.send_to(&[0], host)?;
+    let sent = udp.send_to(&[0], host);
+    match other {
+        Some(other) => udp.send_to(&[0], other).or(sent),
+        None => sent,
+    }?;
     ssh.write_all(format!("PORT {}\n", udp.local_addr()?.port()).as_bytes())?;
     udp.set_read_timeout(Some(CONNECT_TIMEOUT / 2))?;
     let _ = udp.recv_from(&mut [0]);
     udp.set_read_timeout(None)?;
     Ok(udp)
+}
+
+/// The first one that gets through. If none does, the reason is that of `a`.
+async fn either<T>(
+    a: impl Future<Output = Result<T>>,
+    b: impl Future<Output = Result<T>>,
+) -> Result<T> {
+    tokio::pin!(a, b);
+    tokio::select! {
+        done = &mut a => match done {
+            Err(e) => b.await.map_err(|_| e),
+            done => done,
+        },
+        done = &mut b => match done {
+            Err(_) => a.await,
+            done => done,
+        },
+    }
 }
 
 /// Viewer side: read the `QUIC2` bootstrap line from `ssh_sock`, connect
@@ -730,17 +770,32 @@ pub fn connect(caller: Caller, mut ssh_sock: Stream) -> Result<ConnectOutcome> {
         return Ok(ConnectOutcome::NonQuic(line, ssh_sock));
     };
 
-    let Caller { rt, endpoint } = caller;
+    let Caller {
+        rt,
+        endpoint,
+        known,
+    } = caller;
+    // ssh has been there meanwhile, so this is only late if something is wrong.
+    let known = known.and_then(|known| known.recv_timeout(Duration::from_millis(100)).ok());
+    let mut places = known.into_iter().flatten();
+    let mut other = places
+        .find(|place| place.is_ipv4() == addr.is_ipv4())
+        .filter(|place| place.ip() != addr.ip());
+    if let Some(other) = &mut other {
+        other.set_port(addr.port());
+    }
     let dialled = async {
         let endpoint = match endpoint {
             Some(endpoint) => endpoint,
             None => {
-                let udp = speak_first(addr, &ssh_sock)?;
+                let udp = speak_first(addr, other, &ssh_sock)?;
                 let (config, runtime) = (EndpointConfig::default(), Arc::new(TokioRuntime));
                 Endpoint::new(config, None, udp, runtime)?
             }
         };
-        let conn = tokio::time::timeout(CONNECT_TIMEOUT, dial(&endpoint, addr, fingerprint));
+        let there = dial(&endpoint, addr, fingerprint.clone());
+        let instead = async { dial(&endpoint, other.context("None")?, fingerprint).await };
+        let conn = tokio::time::timeout(CONNECT_TIMEOUT, either(there, instead));
         anyhow::Ok(conn.await.map(|conn| conn.map(|conn| (endpoint, conn))))
     };
     let (endpoint, conn) = match rt.block_on(dialled).unwrap_or_else(|e| Ok(Err(e))) {
@@ -1227,6 +1282,29 @@ mod tests {
         assert!(matches!(outcome, ConnectOutcome::Quic(_)));
         drop((outcome, worker));
         assert!(matches!(server.join().unwrap()?, ServeOutcome::Done));
+        Ok(())
+    }
+
+    #[test]
+    fn the_host_may_not_know_its_address() -> Result<()> {
+        for speaks_first in [false, true] {
+            let (worker, mut far, server) = host_for((Ipv4Addr::LOCALHOST, 0).into())?;
+            let line = read_line_unbuffered(&mut far)?;
+            let wrong = line.replace("127.0.0.1", "127.0.0.9");
+            assert_ne!(line, wrong);
+            let (mut near, ssh) = relay(&wrong)?;
+            let mut answers = far.try_clone()?;
+            std::thread::spawn(move || io::copy(&mut near, &mut answers));
+            let (tell, known) = std::sync::mpsc::channel();
+            tell.send(vec![
+                (Ipv6Addr::LOCALHOST, 0).into(),
+                (Ipv4Addr::LOCALHOST, 0).into(),
+            ])?;
+            let outcome = connect(Caller::open(speaks_first)?.knowing(known), ssh)?;
+            assert!(matches!(outcome, ConnectOutcome::Quic(_)), "{speaks_first}");
+            drop((outcome, worker));
+            assert!(matches!(server.join().unwrap()?, ServeOutcome::Done));
+        }
         Ok(())
     }
 

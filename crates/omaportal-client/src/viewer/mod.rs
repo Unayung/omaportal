@@ -327,6 +327,7 @@ fn connect_stream(request: &str, o: &Options, reconnect: bool, line: &Line) -> R
     let Ok(caller) = crate::quic::Caller::new() else {
         return ssh_direct();
     };
+    let caller = caller.knowing(o.machine.places());
     let ssh_sock = ssh(format!("{} wire2 {access} {request}", caller.prefix()?))?;
     match crate::quic::connect(caller, ssh_sock)? {
         crate::quic::ConnectOutcome::Quic(s) => {
