@@ -78,4 +78,11 @@ final class ClipboardTests: XCTestCase {
         hears("V 8")
         press("x")
     }
+    /// The bar follows what the window is called there.
+    func testTitle() {
+        XCTAssertTrue(app.staticTexts["pattern 1280 720 20"].exists)
+        press("g", .control)
+        XCTAssertTrue(app.staticTexts["Holiday 假期.txt"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["pattern 1280 720 20"].exists)
+    }
 }

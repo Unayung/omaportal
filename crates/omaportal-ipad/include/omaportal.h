@@ -25,6 +25,7 @@ enum {
     OMAPORTAL_KEPT = 12,    // copied there but not coming, and one byte why
     OMAPORTAL_WANTED = 13,  // an app pastes what the command O has offered
     OMAPORTAL_REFUSED = 14, // the last paste didn't work
+    OMAPORTAL_TITLE = 15,   // what the window is called now
 };
 
 // Free what these return with omaportal_free. NULL means that it failed.

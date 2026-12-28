@@ -68,6 +68,7 @@ final class Session {
     var kept: (_ why: UInt8, _ change: UInt32) -> Void = { _, _ in }
     var wanted: (_ change: UInt32) -> Void = { _ in }
     var refused: () -> Void = {}
+    var titled: (_ title: String) -> Void = { _ in }
     var pulse: (_ microseconds: UInt64) -> Void = { _ in }
     var ended: (_ why: String) -> Void = { _ in }
 
@@ -107,6 +108,7 @@ final class Session {
         case OMAPORTAL_KEPT: if let why = data.first { kept(why, UInt32(truncatingIfNeeded: time)) }
         case OMAPORTAL_WANTED: wanted(UInt32(truncatingIfNeeded: time))
         case OMAPORTAL_REFUSED: refused()
+        case OMAPORTAL_TITLE: titled(String(decoding: data, as: UTF8.self))
         case OMAPORTAL_ENDED:
             let why = String(decoding: data, as: UTF8.self)
             DispatchQueue.main.async { self.ended(why) }

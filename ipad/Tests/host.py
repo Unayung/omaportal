@@ -92,6 +92,8 @@ while line := sys.stdin.buffer.readline():
         record(b"CLP2", 100, "T從那邊來的".encode())
     elif words[2:] == ["K", "7", "1", "0", "8"]:
         record(b"CLP2", 101, b"I" + picture())
+    elif words[2:] == ["K", "5", "1", "0", "2"]:
+        record(b"ttl2", 0, "Holiday 假期.txt".encode())
     elif words[2:] == ["K", "6", "1", "0", "8"]:
         record(b"kpt2", 0, b"\0" + struct.pack(">I", 102))
 host.kill()

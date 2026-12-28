@@ -46,6 +46,8 @@ pub enum Kind {
     Wanted = 13,
     /// The last paste didn't work.
     Refused = 14,
+    /// What the window is called now.
+    Title = 15,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Event<'a> {
@@ -342,6 +344,7 @@ impl Session {
                         CARET => Kind::Caret,
                         BLOCKED => Kind::Blocked,
                         CHILD_WINDOW => Kind::Child,
+                        TITLE => Kind::Title,
                         _ => continue,
                     };
                     tell(event(&h, known, &data));

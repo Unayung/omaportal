@@ -19,6 +19,8 @@ final class Status {
     var failed = false
     var way = ""
     var milliseconds: Double?
+    /// What the window is called now, if the host has said so.
+    var title: String?
     /// Something that the user should know for a moment.
     private(set) var news: String?
     func tell(_ text: String) {
@@ -49,7 +51,7 @@ struct Portal: View {
             HStack(spacing: narrow ? 6 : 14) {
                 Button { dismiss() } label: { Image(systemName: "chevron.left").frame(width: 34, height: 34) }
                     .accessibilityLabel("Close")
-                if !narrow || status.news == nil { Text(target.title).font(.subheadline.weight(.medium)).lineLimit(1) }
+                if !narrow || status.news == nil { Text(status.title ?? target.title).font(.subheadline.weight(.medium)).lineLimit(1) }
                 if !narrow { Text(target.machine.name).font(.caption).foregroundStyle(.secondary) }
                 Spacer()
                 if let news = status.news { Text(news).font(.caption).foregroundStyle(Style.warning).lineLimit(narrow ? 2 : 1) }
@@ -96,7 +98,9 @@ struct Portal: View {
         .background(Style.card, in: .rect(cornerRadius: 16))
     }
     private func retry() {
+        let title = status.title
         status = Status()
+        status.title = title
         attempt += 1
     }
 }
@@ -215,6 +219,12 @@ final class PortalView: UIView, UIGestureRecognizerDelegate, UIPointerInteractio
         session.kept = { [weak self] why, change in DispatchQueue.main.async { self?.kept(why, change) } }
         session.wanted = { [weak self] change in DispatchQueue.main.async { self?.give(change) } }
         session.refused = { [weak self] in DispatchQueue.main.async { self?.status.tell("It couldn't be pasted there") } }
+        session.titled = { [weak self] title in
+            DispatchQueue.main.async {
+                guard let self, !self.whole, !title.isEmpty else { return }
+                self.status.title = title
+            }
+        }
         session.pulse = { [weak self] time in DispatchQueue.main.async { self?.status.milliseconds = Double(time) / 1000 } }
         session.ended = { [weak self] why in
             guard let self else { return }
