@@ -234,6 +234,11 @@ static AXError setValue(AXUIElementRef element, CFStringRef key, CFTypeRef value
     return kAXErrorSuccess;
 }
 
+static AXError canSet(AXUIElementRef element, CFStringRef key __unused, Boolean *settable) {
+    *settable = true;
+    return answers(patience(element));
+}
+
 static AXError allowTime(AXUIElementRef element, float seconds) {
     pid_t pid = whose(element);
     if (pid)
@@ -257,6 +262,7 @@ static AXError allowTime(AXUIElementRef element, float seconds) {
 #define CGWindowListCopyWindowInfo windowList
 #define AXUIElementCopyAttributeValue copyValue
 #define AXUIElementSetAttributeValue setValue
+#define AXUIElementIsAttributeSettable canSet
 #define AXUIElementSetMessagingTimeout allowTime
 #define dispatch_async hand
 #include "../crates/omaportal-host/mac/Windows.m"
@@ -516,6 +522,19 @@ int main(void) {
         assert(CGRectEqualToRect(place.home, wide));
         place.stage = OTHER_STAGE;
         assert(home(wide));
+
+        // The one before may even take it home after that. Then it is back on the
+        // stage with the next size, for which the main display has no room.
+        begin(small, OWN_STAGE);
+        frame = small;
+        fitMirror(CGSizeMake(700, 1200));
+        assert(CGSizeEqualToSize(frame.size, CGSizeMake(700, 1200)));
+        assert(CGRectContainsRect(displays[OWN_STAGE], frame) && home(small));
+        // The one of another viewer leaves it to that.
+        begin(small, OWN_STAGE);
+        frame.origin = CGPointMake(4020, 20);
+        fitMirror(CGSizeMake(700, 1200));
+        assert(frame.origin.x == 4020 && frame.size.height == 1200);
 
         // Its app gives no answer. The next session knows it by the size it
         // was left with, and nobody has given it another one.

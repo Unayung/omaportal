@@ -68,9 +68,10 @@ pixels. So the text of an app from the other computer is as large as that of the
 apps around it, on a laptop's display as well as on an external one with another
 scale. It adapts when you move the mirror from one to the other.
 
-Only the window here decides on the size. Dragging the edges of a Mac's window inside of
-the mirror does nothing, and one that got another size, such as from a double click on
-its title, goes back to that of the mirror. With `--no-resize`, it keeps its own.
+Only the window here decides on the size, whatever the other computer runs. Dragging the
+edges of the app inside of the mirror does nothing, and one that got another size, such as
+from a double click on its title, goes back to that of the mirror. An app that insists on
+its own size can have it. With `--no-resize`, all of them keep theirs.
 
 A Mac draws everything with two pixels for each point and sends only as many as
 your screen has. A computer with Hyprland gives its hidden screen the same scale

@@ -601,7 +601,10 @@ static void resizeMirror(CGSize requested) {
     CGRect server;
     if (!serverFrame(&server) || CGRectIsEmpty(server))
         return;
-    CGRect area = accessibilityArea(windowArea(server), server, current);
+    // It may not have got to the stage, or a session before this one ended late and
+    // took it home from there. Another display limits its size.
+    CGRect stage = place.stage && !onStage(server) ? CGDisplayBounds(place.stage) : CGRectZero;
+    CGRect area = accessibilityArea(windowArea(CGRectIsEmpty(stage) ? server : stage), server, current);
     if (CGRectIsEmpty(area))
         return;
     CGSize wanted = fitWindow(requested, area);
