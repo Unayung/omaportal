@@ -7,8 +7,10 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     CODE_SIGN_STYLE: Automatic
-    MARKETING_VERSION: "0.1"
-    CURRENT_PROJECT_VERSION: "1"
+    # bin/build sets these.
+    MARKETING_VERSION: "0"
+    CURRENT_PROJECT_VERSION: "0"
+    COMMIT: unknown
     TARGETED_DEVICE_FAMILY: "1,2"
     ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
 targets:
@@ -27,6 +29,9 @@ targets:
       path: Info.plist
       properties:
         CFBundleDisplayName: Omaportal
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        OmaportalCommit: $(COMMIT)
         UILaunchScreen: {}
         UIApplicationSupportsIndirectInputEvents: true
         NSLocalNetworkUsageDescription: Omaportal connects to your computers in this network.

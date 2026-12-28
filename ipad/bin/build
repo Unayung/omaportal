@@ -3,6 +3,8 @@
 set -e
 cd "$(dirname "$0")/../.."
 . ipad/bin/config
+# A + says that it has changes since that commit.
+VERSION="MARKETING_VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1) CURRENT_PROJECT_VERSION=$(git rev-list --count HEAD) COMMIT=$(git rev-parse --short HEAD)$([ -z "$(git status --porcelain)" ] || echo +)"
 rsync -a --delete --exclude /target --exclude .git --exclude /ipad/build --exclude '*.xcodeproj' --exclude /ipad/Info.plist --exclude /ipad/bin/config ./ "$MAC:$DIR/"
 case "${1:-sim}" in
   sim) RUST=aarch64-apple-ios-sim DESTINATION='generic/platform=iOS Simulator' MORE= ;;
@@ -15,7 +17,7 @@ cd $DIR
 cargo build --release --locked -q -p omaportal-ipad --lib --target $RUST
 unset IPHONEOS_DEPLOYMENT_TARGET
 cd ipad && xcodegen -q
-xcodebuild -scheme OmaportalPad -destination '$DESTINATION' -derivedDataPath build $MORE -quiet build
+xcodebuild -scheme OmaportalPad -destination '$DESTINATION' -derivedDataPath build $VERSION $MORE -quiet build
 END
 scp -q /tmp/omaportal-ipad-build.$$ "$MAC:$DIR/ipad/build.sh"
 rm /tmp/omaportal-ipad-build.$$

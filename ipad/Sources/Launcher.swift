@@ -7,6 +7,12 @@ struct Launcher: View {
     @State private var editing: Machine?
     @State private var target: Target?
 
+    /// See bin/build.
+    private static let version: String = {
+        let said = { Bundle.main.object(forInfoDictionaryKey: $0) as? String ?? "" }
+        return "Version \(said("CFBundleShortVersionString")) · build \(said("CFBundleVersion")) (\(said("OmaportalCommit")))"
+    }()
+
     var body: some View {
         NavigationSplitView {
             List(selection: $chosen) {
@@ -17,6 +23,9 @@ struct Launcher: View {
                             Button("Remove", systemImage: "trash", role: .destructive) { store.machines.removeAll { $0.id == machine.id } }
                         }
                 }
+            }
+            .safeAreaInset(edge: .bottom) {
+                Text(Self.version).font(.caption).foregroundStyle(.secondary).textSelection(.enabled).padding(8)
             }
             .navigationTitle("Omaportal")
             .toolbar { Button("Add a computer", systemImage: "plus") { editing = Machine() } }
