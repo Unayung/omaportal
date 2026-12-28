@@ -47,4 +47,7 @@ for t in testAsksBeforeAnAppThereGetsIt testRefusing testBothWays testKept testT
 done
 try ClipboardTests/testShortcuts "0.4.4 offer files text linux"
 try ClipboardTests/testShortcutsOfAMac "0.4.4 offer files text"
+try ClipboardTests/testClosingOnAMac "0.4.4 offer files text"
+try ClipboardTests/testClosingOnOmarchy "0.4.4 offer files text linux"
+try ClipboardTests/testClosingOnWindows "0.4.4 offer files text linux windows"
 [ -n "$2" ] && xcrun xcresulttool export attachments --path $T/testAsksTwice.xcresult --output-path "$2" > /dev/null

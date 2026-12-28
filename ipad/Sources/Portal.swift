@@ -21,6 +21,9 @@ final class Status {
     var milliseconds: Double?
     /// What the window is called now, if the host has said so.
     var title: String?
+    /// The shortcuts that close things there, once there is something to close.
+    var closing: [Keys.Shortcut] = []
+    @ObservationIgnored var press: (Keys.Shortcut) -> Void = { _ in }
     /// Something that the user should know for a moment.
     private(set) var news: String?
     func tell(_ text: String) {
@@ -58,12 +61,7 @@ struct Portal: View {
                 if !narrow, let time = status.milliseconds {
                     Text("\(status.way) · \(time, specifier: "%.0f") ms").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
-                // The keys that the keyboard on the screen lacks. These apply to the next one.
-                ForEach([("⌃", Keys.control), ("⌥", Keys.option), ("⌘", Keys.command)], id: \.1) { name, flag in
-                    Button(name) { held ^= flag }
-                        .frame(width: 34, height: 30)
-                        .background(held & flag != 0 ? Style.accent.opacity(0.35) : Style.card, in: .rect(cornerRadius: 7))
-                }
+                if !narrow { keys }
                 Button { muted.toggle() } label: { Image(systemName: muted ? "speaker.slash" : "speaker.wave.2").frame(width: 34, height: 34) }
                     .accessibilityLabel(muted ? "Sound on" : "Sound off")
                 Button { keyboard += 1 } label: { Image(systemName: "keyboard").frame(width: 34, height: 34) }
@@ -72,6 +70,13 @@ struct Portal: View {
             .padding(.horizontal, 12)
             .frame(height: 44)
             .background(Style.background)
+            if narrow {
+                HStack(spacing: 6) { keys }
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 7)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .background(Style.background)
+            }
             Screen(json: store.json(target.machine), target: target, status: status, keyboard: keyboard, muted: muted, held: $held) { dismiss() }
                 .id(attempt)
                 .overlay { if let note = status.note { card(note) } }
@@ -80,6 +85,23 @@ struct Portal: View {
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
         .onChange(of: store.returns) { retry() }
+    }
+
+    @ViewBuilder private var keys: some View {
+        // The keys that the keyboard on the screen lacks. These apply to the next one.
+        ForEach([("⌃", Keys.control), ("⌥", Keys.option), ("⌘", Keys.command)], id: \.1) { name, flag in
+            Button(name) { held ^= flag }
+                .frame(width: 34, height: 30)
+                .background(held & flag != 0 ? Style.accent.opacity(0.35) : Style.card, in: .rect(cornerRadius: 7))
+        }
+        ForEach(status.closing) { shortcut in
+            Button(shortcut.name) { status.press(shortcut) }
+                .font(.subheadline)
+                .fixedSize()
+                .padding(.horizontal, 8)
+                .frame(height: 30)
+                .background(Style.card, in: .rect(cornerRadius: 7))
+        }
     }
 
     private func card(_ note: String) -> some View {
@@ -191,6 +213,7 @@ final class PortalView: UIView, UIGestureRecognizerDelegate, UIPointerInteractio
         layer.addSublayer(arrow)
         addSubview(typist)
         typist.send = { [weak self] in self?.type($0) }
+        status.press = { [weak self] in self?.press($0) }
         gestures()
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -233,6 +256,7 @@ final class PortalView: UIView, UIGestureRecognizerDelegate, UIPointerInteractio
         session.ended = { [weak self] why in
             guard let self else { return }
             status.failed = true
+            status.closing = []
             status.milliseconds = nil
             status.note = why.isEmpty ? "It was closed there." : why
         }
@@ -266,6 +290,7 @@ final class PortalView: UIView, UIGestureRecognizerDelegate, UIPointerInteractio
         self.geometry = geometry
         if first {
             status.note = nil
+            if allowed { status.closing = Keys.closing(able) }
             // The keyboard on the screen would cover the picture.
             if GCKeyboard.coalesced != nil { typist.becomeFirstResponder() }
             send("F")
@@ -542,6 +567,11 @@ final class PortalView: UIView, UIGestureRecognizerDelegate, UIPointerInteractio
         }
         return !able.contains("linux") && !able.contains("windows")
             && [Keys.h, Keys.m, Keys.grave, Keys.tab, Keys.space].contains(code)
+    }
+    /// Unlike the same keys on a keyboard, see `keeps`, this always gets there.
+    private func press(_ shortcut: Keys.Shortcut) {
+        Keys.press(shortcut.code, shortcut.flags).forEach(send)
+        letGo()
     }
     private func type(_ stroke: Typist.Stroke) {
         switch stroke {

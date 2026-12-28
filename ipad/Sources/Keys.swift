@@ -3,7 +3,7 @@ import UIKit
 /// The protocol has the numbers of a Mac's keys.
 enum Keys {
     static let shift = 1, control = 2, option = 4, command = 8
-    static let h = 4, q = 12, m = 46, grave = 50
+    static let h = 4, q = 12, w = 13, m = 46, grave = 50, f4 = 118
     static let v = 9, returns = 36, tab = 48, space = 49, delete = 51, escape = 53
     static let left = 123, right = 124, down = 125, up = 126
 
@@ -21,7 +21,7 @@ enum Keys {
         .keyboardReturnOrEnter: returns, .keyboardTab: tab, .keyboardDeleteOrBackspace: delete, .keyboardEscape: escape,
         .keyboardLeftArrow: left, .keyboardRightArrow: right, .keyboardDownArrow: down, .keyboardUpArrow: up,
         .keyboardHome: 115, .keyboardPageUp: 116, .keyboardDeleteForward: 117, .keyboardEnd: 119, .keyboardPageDown: 121,
-        .keyboardF1: 122, .keyboardF2: 120, .keyboardF3: 99, .keyboardF4: 118, .keyboardF5: 96, .keyboardF6: 97,
+        .keyboardF1: 122, .keyboardF2: 120, .keyboardF3: 99, .keyboardF4: f4, .keyboardF5: 96, .keyboardF6: 97,
         .keyboardF7: 98, .keyboardF8: 100, .keyboardF9: 101, .keyboardF10: 109, .keyboardF11: 103, .keyboardF12: 111,
         .keypadEnter: 76,
     ]
@@ -83,5 +83,20 @@ enum Keys {
     }
     static func press(_ code: Int, _ flags: Int = 0) -> [String] {
         ["K \(code) 1 0 \(flags)", "K \(code) 0 0 \(flags)"]
+    }
+
+    /// A shortcut with a button of its own.
+    struct Shortcut: Identifiable {
+        let name: String, code: Int, flags: Int
+        var id: String { name }
+    }
+    /// What closes a window and what quits its app, as people say it on that computer.
+    /// On Omarchy, both close the window.
+    static func closing(_ able: Set<Substring>) -> [Shortcut] {
+        if able.contains("windows") {
+            return [Shortcut(name: "Ctrl W", code: w, flags: control), Shortcut(name: "Alt F4", code: f4, flags: option)]
+        }
+        let held = able.contains("linux") ? "Super " : "⌘"
+        return [Shortcut(name: held + "W", code: w, flags: command), Shortcut(name: held + "Q", code: q, flags: command)]
     }
 }

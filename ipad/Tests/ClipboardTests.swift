@@ -108,4 +108,27 @@ final class ClipboardTests: XCTestCase {
         XCTAssertTrue(app.buttons["Keyboard"].waitForNonExistence(timeout: 3))
         hears()
     }
+    /// The buttons that close things are called what they are there. They always get there,
+    /// even the one that only leaves if a keyboard sends it.
+    private func close(_ window: String, _ app: String) {
+        for name in [window, app] {
+            self.app.buttons[name].tap()
+            usleep(400_000)
+        }
+    }
+    func testClosingOnAMac() {
+        close("⌘W", "⌘Q")
+        hears("C", "K 13 8", "K 12 8")
+        XCTAssertTrue(app.buttons["Keyboard"].exists)
+    }
+    func testClosingOnOmarchy() {
+        close("Super W", "Super Q")
+        hears("C", "K 13 8", "K 12 8")
+    }
+    func testClosingOnWindows() {
+        // What the bar holds isn't for these.
+        app.buttons["⌘"].tap()
+        close("Ctrl W", "Alt F4")
+        hears("C", "K 13 2", "K 118 4")
+    }
 }
