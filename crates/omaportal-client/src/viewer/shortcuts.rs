@@ -36,7 +36,8 @@ struct Bind {
     repeat: bool,
     // The compositor acts on it and still sends it to the window.
     passes: bool,
-    input_method: bool,
+    // Only the desktop can do it, whatever letter it is on.
+    ours: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -199,8 +200,6 @@ impl Shortcuts {
                 _ => Owner::App,
             };
         }
-        // Without its own input method switch there would be no way to start
-        // typing Chinese, whatever letter it is on.
         if self.linux {
             // No app takes any of these, but every app copies and pastes.
             return match k.key {
@@ -208,7 +207,7 @@ impl Shortcuts {
                 _ => Owner::Desktop,
             };
         }
-        if window_key(k.key) || bind.is_some_and(|b| b.input_method) {
+        if window_key(k.key) || bind.is_some_and(|b| b.ours) {
             Owner::Desktop
         } else if app_key(k.key) {
             Owner::App
@@ -334,18 +333,23 @@ fn parse_binds(list: &serde_json::Value) -> Vec<Bind> {
                 0,
                 |held, (bit, m)| if mask & bit != 0 { held | m } else { held },
             );
-        let about = format!("{} {}", text("description"), text("arg")).to_ascii_lowercase();
+        let about = ["description", "dispatcher", "arg"].map(text).join(" ");
+        let about = about.to_ascii_lowercase();
         Some(Bind {
             trigger,
             held,
             repeat: flag("repeat"),
             passes: flag("non_consuming"),
-            input_method: [
+            ours: [
+                // Without it there would be no way to start typing Chinese.
                 "input language",
                 "input method",
                 "keyboard layout",
                 "fcitx5-remote",
                 "switchxkblayout",
+                // Two windows side by side or one above the other.
+                "window split",
+                "togglesplit",
             ]
             .iter()
             .any(|name| about.contains(name)),
@@ -370,6 +374,8 @@ mod tests {
             {"modmask": 64, "key": "RIGHT", "keycode": 0},
             {"modmask": 64, "key": "C", "keycode": 0, "description": "Universal copy"},
             {"modmask": 64, "key": "I", "keycode": 0, "description": "Switch input language"},
+            {"modmask": 64, "key": "J", "keycode": 0, "dispatcher": "HL.Dispatcher(layout)",
+             "arg": "126", "description": "Toggle window split"},
             {"modmask": 65, "key": "T", "keycode": 0},
             {"modmask": 65, "key": "P", "keycode": 0, "non_consuming": true},
             {"modmask": 64, "key": "F5", "keycode": 0, "repeat": true},
@@ -466,7 +472,9 @@ mod tests {
     #[test]
     fn listed_desktop_shortcuts_stay_on_linux() {
         let mut s = shortcuts(Some(hyprland_binds()));
-        for key in [SDLK_2, SDLK_RIGHT, SDLK_I, SDLK_TAB, SDLK_SPACE, SDLK_H] {
+        for key in [
+            SDLK_2, SDLK_RIGHT, SDLK_I, SDLK_J, SDLK_TAB, SDLK_SPACE, SDLK_H,
+        ] {
             assert_eq!(
                 press(&mut s, key, COMMAND, false),
                 (vec![Consumed; 3], 1),
@@ -500,6 +508,19 @@ mod tests {
         }
         assert!(s.uses(Trigger::Button(1), COMMAND) && s.uses(Trigger::Wheel, COMMAND));
         assert!(!s.uses(Trigger::Button(3), COMMAND) && !s.uses(Trigger::Button(1), 0));
+    }
+
+    #[test]
+    fn knows_the_split_without_a_description() {
+        let binds = parse_binds(&serde_json::json!([
+            {"modmask": 64, "key": "J", "dispatcher": "layoutmsg", "arg": "togglesplit"},
+            {"modmask": 64, "key": "J", "dispatcher": "togglesplit", "arg": ""},
+            {"modmask": 64, "key": "J", "dispatcher": "layoutmsg", "arg": "cyclenext"},
+        ]));
+        assert_eq!(
+            binds.iter().map(|b| b.ours).collect::<Vec<_>>(),
+            [true, true, false]
+        );
     }
 
     #[test]
@@ -550,12 +571,14 @@ mod tests {
     fn owners_override_the_defaults() {
         let mut s = shortcuts(Some(hyprland_binds()));
         for (text, owner) in [
-            ("Super+J", ShortcutOwner::Desktop),
+            ("Super+K", ShortcutOwner::Desktop),
+            ("super+j", ShortcutOwner::App),
             ("cmd + right", ShortcutOwner::App),
         ] {
             s.owners.insert(chord(text).unwrap(), owner);
         }
-        assert_eq!(press(&mut s, SDLK_J, COMMAND, false).1, 1);
+        assert_eq!(press(&mut s, SDLK_K, COMMAND, false).1, 1);
+        assert_eq!(press(&mut s, SDLK_J, COMMAND, false).1, 0);
         assert_eq!(press(&mut s, SDLK_RIGHT, COMMAND, false).1, 0);
         // The desktop doesn't see any of those with the same modifiers, so it
         // gets back what it uses.
