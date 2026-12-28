@@ -248,10 +248,33 @@ impl<'a> View<'a> {
             Place::Remove(id) => return self.remove(id),
         };
         if query.is_empty() {
-            rows
-        } else {
-            self.found(rows, &query)
+            return rows;
         }
+        let found = self.found(rows, &query);
+        if found.is_empty() {
+            self.silent()
+        } else {
+            found
+        }
+    }
+
+    /// The computers that haven't said what they have. It may be there.
+    fn silent(&self) -> Vec<Row> {
+        let asked = |id: &str| match self.place {
+            Place::Home => true,
+            Place::Apps { machine, .. } => machine == id,
+            Place::Windows { machine, .. } => machine.as_deref().is_none_or(|only| only == id),
+            _ => false,
+        };
+        let mut machines: Vec<_> = self
+            .machines()
+            .filter(|(_, m, state)| state.catalog.apps.is_empty() && asked(&m.id))
+            .collect();
+        machines.sort_by_key(|(_, _, state)| state.trouble.is_some());
+        let rows = machines
+            .into_iter()
+            .map(|(i, m, state)| self.pending(i, m, state));
+        rows.collect()
     }
 
     fn heading(&self, machine: &Machine, state: &State) -> Heading {
@@ -928,6 +951,40 @@ mod tests {
         ] {
             assert_eq!(desk.rows(place, "")[0].action, Action::Trouble);
         }
+    }
+
+    #[test]
+    fn a_search_says_who_has_not_answered() {
+        let empty = r#"{"apps":{},"windows":[]}"#;
+        let mut desk = Desk::new(&[
+            (FIRST, "studio", empty),
+            (SECOND, "book", &catalog(1)),
+            ("aaaabbbbccccdddd", "attic", empty),
+        ]);
+        for state in desk
+            .states
+            .values_mut()
+            .filter(|s| s.catalog.apps.is_empty())
+        {
+            state.status = None;
+        }
+        assert_eq!(desk.names(Place::Home, "zoom"), ["zoom.us"]);
+        let waits = ["Connecting to studio…", "Connecting to attic…"];
+        assert_eq!(desk.names(Place::Home, "paint"), waits);
+        // Those that may still have it come first.
+        let first = desk.states.get_mut(FIRST).unwrap();
+        first.trouble = Some(Trouble::new(Kind::Missing, "studio", ""));
+        let missing = "Omaportal isn’t installed on studio";
+        assert_eq!(desk.names(Place::Home, "paint"), [waits[1], missing]);
+        // Each place only asks the computers that it is about.
+        assert_eq!(desk.names(apps(FIRST, false), "paint"), [missing]);
+        assert!(desk.names(apps(SECOND, false), "paint").is_empty());
+        assert!(desk.names(Place::Computers, "paint").is_empty());
+        let windows = Place::Windows {
+            machine: None,
+            bundle: None,
+        };
+        assert_eq!(desk.names(windows, "paint"), [waits[1], missing]);
     }
 
     #[test]

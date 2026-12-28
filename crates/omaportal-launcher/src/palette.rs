@@ -67,9 +67,12 @@ const QUICK: Duration = Duration::from_millis(600);
 /// How long an app usually takes to quit.
 const LEAVING: Duration = Duration::from_millis(800);
 
+#[derive(Default)]
 pub struct Message {
     pub text: String,
     pub bad: bool,
+    /// What the search finds opens as soon as it is there, while this is shown.
+    pub promise: bool,
 }
 
 pub struct Palette {
@@ -441,9 +444,23 @@ impl Palette {
                     }
                 }
                 s.settle(before, cx);
+                s.keep_promise(cx);
             });
         })
         .detach();
+    }
+
+    /// Enter came before the answer.
+    fn keep_promise(&mut self, cx: &mut Context<Self>) {
+        if !self.message.as_ref().is_some_and(|message| message.promise) {
+            return;
+        }
+        match self.selected() {
+            Some(row) if row.opens() => self.activate(cx),
+            // Another computer may have it.
+            Some(row) if row.action == Action::Wait => {}
+            _ => self.message = None,
+        }
     }
 
     /// Keeps the selection on the same thing while the list changes around it.
@@ -639,7 +656,7 @@ impl Palette {
     pub fn say(&mut self, text: impl Into<String>) {
         self.message = Some(Message {
             text: text.into(),
-            bad: false,
+            ..Message::default()
         });
     }
 
@@ -647,6 +664,7 @@ impl Palette {
         self.message = result.err().map(|e| Message {
             text: e.to_string(),
             bad: true,
+            ..Message::default()
         });
     }
 
@@ -726,7 +744,14 @@ impl Palette {
             }
             Action::Go(place) => self.go(place, cx),
             Action::Preference(_) | Action::NextComputer => self.change(false, cx),
-            Action::Wait => {}
+            Action::Wait if self.query.trim().is_empty() => {}
+            Action::Wait => {
+                self.message = Some(Message {
+                    text: format!("“{}” opens as soon as it is found.", self.query.trim()),
+                    promise: true,
+                    ..Message::default()
+                })
+            }
             Action::Trouble => self.fix(i, cx),
             Action::Test => {
                 self.tested = Some(self.saved.machines[i].id.clone());
