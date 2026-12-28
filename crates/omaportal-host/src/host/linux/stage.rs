@@ -688,6 +688,15 @@ impl Stage {
         windows::run(&action("window.fullscreen_state", &self.window, WHOLE))
     }
 
+    /// Hyprland makes it smaller when somebody drags it by a title bar of its own.
+    pub fn refill(&self) -> Result<()> {
+        let less = |w: &Window| self.filled_by(w) && w.fullscreen.0 != 2;
+        if windows::all()?.iter().any(less) {
+            self.fill()?;
+        }
+        Ok(())
+    }
+
     /// Every screen gets a bar, but often a moment after its window. Then it stays in
     /// front, until the window fills the screen once more.
     pub fn cover(&mut self) -> Result<()> {

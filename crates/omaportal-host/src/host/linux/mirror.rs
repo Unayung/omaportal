@@ -192,6 +192,7 @@ impl Session {
                 "closewindow" => self.closed(&address),
                 "movewindowv2" => self.moved(&address),
                 "openlayer" => self.cover(),
+                "fullscreen" | "changefloatingmode" => self.refill(),
                 "configreloaded" => self.again(),
                 // Something turned it off, and it may have a reason.
                 "monitorremoved" if of == self.stage().name => start_over(),
@@ -300,6 +301,11 @@ impl Session {
         if window.is_some_and(|w| self.stage().lost(w)) {
             over()
         }
+    }
+
+    /// The size of the window is up to the viewer's desktop.
+    fn refill(&self) {
+        let _ = self.stage().refill();
     }
 
     /// Only the window is for the viewer, and not the bar of this computer.
