@@ -46,6 +46,9 @@ bool postInput(CGDirectDisplayID screen, uint8_t kind, int a, int b, int c, int 
             CGRect bounds = inputBounds(screen);
             point = CGPointMake(bounds.origin.x + a * (bounds.size.width - 1) / 65535.,
                                 bounds.origin.y + b * (bounds.size.height - 1) / 65535.);
+            // What has begun may go to the edge, such as selecting text.
+            if (drag < 0)
+                point = keepOffEdges(point);
             e = CGEventCreateMouseEvent(NULL, drag < 0 ? kCGEventMouseMoved : move[drag], point,
                                         MAX(0, drag));
         } else if (kind == 'B' && a >= 0 && a < 3) {

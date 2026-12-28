@@ -36,6 +36,19 @@ static inline CGPoint windowOrigin(CGPoint origin, CGSize size, CGRect area) {
                        fmax(CGRectGetMinY(area), fmin(origin.y, CGRectGetMaxY(area) - size.height)));
 }
 
+// Where a pointer at the edge goes, so that a press there doesn't resize the window.
+// macOS takes up to three points inside of a side for that, and about ten at a corner.
+static inline CGPoint insideWindow(CGPoint point, CGRect window) {
+    CGFloat left = point.x - CGRectGetMinX(window), right = CGRectGetMaxX(window) - 1 - point.x;
+    CGFloat top = point.y - CGRectGetMinY(window), bottom = CGRectGetMaxY(window) - 1 - point.y;
+    CGFloat margin = fmin(left, right) < 14 && fmin(top, bottom) < 14 ? 14 : 4;
+    if (fmin(window.size.width, window.size.height) <= 2 * margin)
+        return point;
+    CGRect inner = CGRectInset(window, margin, margin);
+    return CGPointMake(fmax(CGRectGetMinX(inner), fmin(point.x, CGRectGetMaxX(inner) - 1)),
+                       fmax(CGRectGetMinY(inner), fmin(point.y, CGRectGetMaxY(inner) - 1)));
+}
+
 // If the app clamps just one dimension, match the other once. Never fight
 // a fixed-size window or enlarge beyond the available desktop.
 static inline CGSize constrainedWindow(CGSize wanted, CGSize actual, CGRect area) {

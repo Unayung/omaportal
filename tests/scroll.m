@@ -18,6 +18,7 @@ static bool refused;
 InputAction mainInputAction(uint8_t kind __unused, int down __unused) { return PostInput; }
 
 CGRect inputBounds(CGDirectDisplayID display __unused) { return CGRectMake(0, 0, 65536, 65536); }
+CGPoint keepOffEdges(CGPoint point) { return point; }
 
 static double now(void) { return (double)clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / NSEC_PER_SEC; }
 

@@ -25,6 +25,9 @@ typedef struct {
 // Accessed across the main queue and serial input thread under @synchronized(owner).
 typedef struct {
     CGRect bounds;
+    // The size of the viewer's window, once it has asked for that. Then only that
+    // resizes the window here.
+    CGSize wanted;
     uint8_t blockedState;
     bool blockedByHitTest;
     double blockedUntil;
@@ -40,6 +43,8 @@ static struct {
     NSLock *lock;
     CGDirectDisplayID stage;
     CGRect home, placed;
+    // What the app made of the last size that it was given.
+    CGSize settled;
 } place;
 static NSRunningApplication *owner;
 static NSSet<NSNumber *> *secondary;
@@ -620,9 +625,46 @@ static void fitMirror(CGSize requested) {
     CGRect before, after;
     bool known = windowFrame(&before);
     resizeMirror(requested);
-    if (known && windowFrame(&after) && !CGRectEqualToRect(before, after))
-        place.placed = after;
+    if (known && windowFrame(&after)) {
+        place.settled = after.size;
+        if (!CGRectEqualToRect(before, after))
+            place.placed = after;
+    }
     [place.lock unlock];
+}
+
+static CGSize wantedSize(void) {
+    @synchronized(owner) {
+        return shared.wanted;
+    }
+}
+
+CGPoint keepOffEdges(CGPoint point) {
+    if (!mirror.selected)
+        return point;
+    @synchronized(owner) {
+        // With a menu or a dialog, these are the bounds of all of them.
+        if (CGSizeEqualToSize(shared.wanted, CGSizeZero) || secondary.count)
+            return point;
+        return insideWindow(point, shared.bounds);
+    }
+}
+
+// A double click on the title and some buttons resize a window, too. Give it back
+// the size that it has on the viewer's side, once macOS has animated the change.
+static void keepSize(CGSize before) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 500 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        CGSize wanted = wantedSize();
+        CGRect current;
+        if (CGSizeEqualToSize(wanted, CGSizeZero) || !mirror.window || isQuiet() ||
+            CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState, kCGMouseButtonLeft) ||
+            !windowFrame(&current) || CGSizeEqualToSize(current.size, place.settled))
+            return;
+        if (CGSizeEqualToSize(current.size, before))
+            fitMirror(wanted);
+        else
+            keepSize(current.size);
+    });
 }
 
 // Pixels of a point on the viewer's screen. Only for the main thread.
@@ -639,8 +681,13 @@ bool resizeWindow(int w, int h, double density) {
             CGSize size = pixels(inputBounds(0));
             resizeCapture(size.width, size.height);
         }
-        if (mirror.window)
-            fitMirror(CGSizeMake(w / density, h / density));
+        if (mirror.window) {
+            CGSize wanted = CGSizeMake(w / density, h / density);
+            @synchronized(owner) {
+                shared.wanted = wanted;
+            }
+            fitMirror(wanted);
+        }
     });
     return true;
 }
@@ -785,6 +832,8 @@ bool deliverInput(CGEventRef event, uint8_t kind, bool down) {
         CGEventPostToPid(owner.processIdentifier, event);
     else
         CGEventPost(kCGHIDEventTap, event);
+    if (kind == 'B' && release)
+        keepSize(CGSizeZero);
     return true;
 }
 

@@ -25,6 +25,14 @@ int main(void) {
     assert(CGPointEqualToPoint(windowOrigin(moved, size, area), moved));
     size = fitWindow(CGSizeMake(1920, 1080), area);
     assert(size.width == 1440 && size.height == 810);
+    CGRect edges = CGRectMake(100, 50, 400, 300);
+    assert(CGPointEqualToPoint(insideWindow(CGPointMake(300, 200), edges), CGPointMake(300, 200)));
+    assert(CGPointEqualToPoint(insideWindow(CGPointMake(499, 200), edges), CGPointMake(495, 200)));
+    assert(CGPointEqualToPoint(insideWindow(CGPointMake(300, 50), edges), CGPointMake(300, 54)));
+    assert(CGPointEqualToPoint(insideWindow(CGPointMake(494, 344), edges), CGPointMake(485, 335)));
+    assert(CGPointEqualToPoint(insideWindow(CGPointMake(100, 50), edges), CGPointMake(114, 64)));
+    CGRect sliver = CGRectMake(0, 0, 400, 20);
+    assert(CGPointEqualToPoint(insideWindow(CGPointMake(0, 0), sliver), CGPointZero));
     CGRect above = windowCoordinates(CGRectMake(-1200, 932, 1200, 800), 932);
     moved = windowOrigin(CGPointMake(-300, -400), CGSizeMake(1000, 600), above);
     assert(moved.x == -1000 && moved.y == -600);

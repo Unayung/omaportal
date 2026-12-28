@@ -36,6 +36,7 @@ void trackWindow(void);
 void restoreWindow(void);
 bool resizeWindow(int w, int h, double density);
 CGRect inputBounds(CGDirectDisplayID display);
+CGPoint keepOffEdges(CGPoint point);
 // The kind w stands for more of a scroll that was delivered as W before.
 bool deliverInput(CGEventRef event, uint8_t kind, bool down);
 // The phase is one of CGScrollPhase, or 0 for a wheel. At the end of a gesture,

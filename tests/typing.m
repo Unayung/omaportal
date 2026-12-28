@@ -10,6 +10,7 @@ static int events;
 InputAction mainInputAction(uint8_t kind __unused, int down __unused) { return PostInput; }
 
 CGRect inputBounds(CGDirectDisplayID display __unused) { return CGRectMake(0, 0, 100, 100); }
+CGPoint keepOffEdges(CGPoint point) { return point; }
 
 bool deliverInput(CGEventRef event, uint8_t kind, bool down) {
     NSEvent *key = [NSEvent eventWithCGEvent:event];
