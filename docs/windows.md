@@ -89,7 +89,7 @@ internet**.
 
 | What you open | What Windows does |
 | --- | --- |
-| An app or a window | The window goes to the lower right corner of the screen and gets the size of your window |
+| An app or a window | The window goes to the lower right corner of the screen and keeps the size of your window |
 | `omaportal desktop` | You see the main screen, as it is |
 
 - Menus and dialogs come along, also where they are larger than the window. Other

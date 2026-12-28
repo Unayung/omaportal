@@ -108,6 +108,8 @@ const FOCUSING: Duration = Duration::from_millis(150);
 const WARNING: Duration = Duration::from_secs(3);
 /// Nobody presses the button that fills the screen again so soon, only an app does.
 const INSISTS: Duration = Duration::from_secs(1);
+/// A window that hasn't moved for this long has the size that it was meant to get.
+const CHANGING: Duration = Duration::from_millis(200);
 
 pub fn window(id: u32, pid: i32, rate: i32, allowed: bool) -> Result<()> {
     desktop::check()?;
@@ -215,6 +217,14 @@ struct Place {
     wanted: Option<(f64, f64)>,
     /// Where it went for that.
     now: Option<RECT>,
+    /// It has yet to do that.
+    going: bool,
+    /// The size that it took then, with the edge that nobody sees.
+    took: (i32, i32),
+    /// When it last moved or changed its size, or was told to.
+    changed: Instant,
+    /// When it last got its own size back.
+    kept: Option<Instant>,
     /// It has yet to go there, as soon as it doesn't fill the screen anymore.
     due: bool,
     /// When it was last told not to.
@@ -338,6 +348,10 @@ impl Place {
             area: whole(of)?,
             wanted: None,
             now: None,
+            going: false,
+            took: (0, 0),
+            changed: Instant::now(),
+            kept: None,
             due: false,
             shrunk: None,
             ours,
@@ -423,17 +437,20 @@ impl Place {
         // SAFETY: It tells the window something without waiting for it.
         unsafe { SetWindowPos(window, None, place.left, place.top, across, down, how) }?;
         self.now = Some(place);
+        self.changed = Instant::now();
+        (self.going, self.took) = (*all != place, (across, down));
         Ok(())
     }
 
     /// How large it is is up to the viewer's desktop, unless it fills the whole screen with a
     /// film. Some windows don't become as small as they should, and the mouse can't get to
-    /// what is outside of the screen.
-    fn settle(&mut self) {
+    /// what is outside of the screen. Says whether to look again once this is over.
+    fn settle(&mut self) -> bool {
         let window = self.handle();
         let (Ok(all), Some(seen)) = (whole(window), frame(window)) else {
-            return;
+            return false;
         };
+        self.changed = Instant::now();
         let (screen, room) = screen(window);
         let outside = seen.right > room.right || seen.bottom > room.bottom;
         // SAFETY: It only asks.
@@ -441,6 +458,32 @@ impl Place {
             let _ = self.arrange();
         } else if self.now.is_some() && outside && seen != screen {
             let _ = self.put(window, &all, &seen, size(&seen));
+        }
+        self.now.is_some() && (self.going || size(&all) != self.took)
+    }
+
+    /// A double click at the upper edge changes the size as well, and so do buttons of some
+    /// apps. Then it gets its own back. What it makes of that is up to the app.
+    fn keep(&mut self, touched: Option<Instant>) {
+        let window = self.handle();
+        let (Ok(all), Some(seen)) = (whole(window), frame(window)) else {
+            return;
+        };
+        // SAFETY: These only ask.
+        let away = unsafe { IsIconic(window).as_bool() || IsZoomed(window).as_bool() };
+        let full = self.due || seen == screen(window).0;
+        if away || full || self.changed.elapsed() < CHANGING {
+            return;
+        }
+        // If it changes again so soon, and nobody pressed anything, then the app insists on that.
+        let insists =
+            |last: Instant| last.elapsed() < INSISTS && touched.is_none_or(|at| at < last);
+        if self.going || self.kept.is_some_and(insists) {
+            (self.going, self.took) = (false, size(&all));
+        } else if size(&all) != self.took {
+            self.kept = Some(Instant::now());
+            self.now = None;
+            let _ = self.arrange();
         }
     }
 
@@ -537,7 +580,13 @@ impl Session {
                 // Its place is up to the viewer's desktop.
                 EVENT_SYSTEM_MOVESIZESTART if ours => leave_it(handle(window)),
                 EVENT_OBJECT_LOCATIONCHANGE if ours => {
-                    self.place().settle();
+                    if self.place().settle() {
+                        thread::spawn(|| {
+                            thread::sleep(CHANGING);
+                            let touched = *self.touched.lock().unwrap();
+                            self.place().keep(touched);
+                        });
+                    }
                     self.company().for_each(|window| self.gather(window));
                     self.look();
                 }
