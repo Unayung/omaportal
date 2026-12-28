@@ -176,8 +176,10 @@ without a graphics card.
 - **A Mac's windows on Windows:** installing Omaportal on a Mac that already knew the key
   of this Windows, the launcher, Calculator and Dictionary with keyboard and mouse, and
   Chinese text. Nobody has given a Mac's password or its permissions from there yet.
-- **Windows' windows on a Mac:** connecting, and the picture of Notepad, Paint and the
-  whole desktop. Nobody has typed or clicked in them from there yet.
+- **Windows' windows on a Mac:** connecting, the picture of Notepad and of the whole
+  desktop, and Paint: opening it from the launcher, drawing, menus, shortcuts, typing
+  English, saving, and changing the size of its window. Nobody has used another app or
+  typed Chinese from there yet.
 
 Between a Mac and Windows, copy and paste, files and UDP are still untested. Nobody has
 tried an actual PC, its graphics driver or its sound yet.
