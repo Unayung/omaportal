@@ -5,7 +5,11 @@ use crate::{
     remote::{Catalog, RemoteWindow},
     settings::{Machine, System},
 };
-use omaportal_session::{recent::Recent, versions::Abilities};
+use omaportal_session::{
+    recent::Recent,
+    shortcuts::{self, Bind, List},
+    versions::Abilities,
+};
 use std::collections::HashMap;
 
 /// Machines go by their ID here, since others may be removed.
@@ -26,6 +30,8 @@ pub enum Place {
         bundle: Option<String>,
     },
     Settings(String),
+    /// Who gets what this desktop uses Super for, in apps of this computer.
+    Shortcuts(String),
     Computers,
     Computer(String),
     /// Where a computer is. None adds another one.
@@ -44,6 +50,8 @@ pub enum Action {
     },
     Go(Place),
     Preference(usize),
+    /// One of this desktop, by its place in the list.
+    Shortcut(usize),
     /// Settings are for one computer at a time.
     NextComputer,
     /// Nothing can be done until it answers.
@@ -111,6 +119,14 @@ impl Row {
         matches!(
             self.action,
             Action::App { .. } | Action::Window | Action::Desktop { .. }
+        )
+    }
+
+    /// Something that is set for one computer.
+    fn sets(&self) -> bool {
+        matches!(
+            self.action,
+            Action::Preference(_) | Action::Go(Place::Shortcuts(_))
         )
     }
 
@@ -210,6 +226,8 @@ pub struct View<'a> {
     pub query: &'a str,
     /// The names in the user's SSH configuration.
     pub hosts: &'a [String],
+    /// None if this desktop doesn't say what it has.
+    pub shortcuts: Option<&'a List>,
     /// Whether others can open windows of this computer, too.
     pub shares: bool,
 }
@@ -241,6 +259,7 @@ impl<'a> View<'a> {
                 self.windows(machine.as_deref(), bundle.as_deref())
             }
             Place::Settings(id) => self.settings(id),
+            Place::Shortcuts(id) => self.shortcuts(id),
             Place::Computers => self.computers(),
             Place::Computer(id) => self.computer(id),
             // Here, what is typed is the address.
@@ -451,11 +470,7 @@ impl<'a> View<'a> {
             )
         }));
         let main = self.scope.unwrap_or(&self.saved.default);
-        rows.extend(
-            self.settings(main)
-                .into_iter()
-                .filter(|row| matches!(row.action, Action::Preference(_))),
-        );
+        rows.extend(self.settings(main).into_iter().filter(Row::sets));
         rows
     }
 
@@ -481,7 +496,7 @@ impl<'a> View<'a> {
                 if alone && rank > 3 && *self.place == Place::Home {
                     return None;
                 }
-                if several && (row.opens() || matches!(row.action, Action::Preference(_))) {
+                if several && (row.opens() || row.sets()) {
                     let note = [row.note.as_str(), host].join(" · ");
                     row.note = note.trim_start_matches(" · ").into();
                 }
@@ -575,8 +590,49 @@ impl<'a> View<'a> {
                 });
             }
             rows.push(row);
+            if preference.name == "Share Super with apps" {
+                rows.extend(self.shared(i));
+            }
         }
         rows
+    }
+
+    /// The way to the shortcuts that both this desktop and a Mac's apps could use.
+    fn shared(&self, i: usize) -> Option<Row> {
+        let machine = &self.saved.machines[i];
+        let settings = &machine.settings;
+        // Everywhere else, apps leave Super to the desktop.
+        let host = Abilities::parse(&self.states[&machine.id].catalog.host);
+        let mac = machine.system != System::Windows && !host.has(Abilities::LINUX);
+        let shares = settings.smart_shortcuts && !settings.capture_shortcuts;
+        self.shortcuts.filter(|_| mac && shares)?;
+        let note = match settings.shortcut_owners.len() {
+            0 => String::new(),
+            count => format!("{count} changed"),
+        };
+        let place = Place::Shortcuts(machine.id.clone());
+        let action = Action::Go(place);
+        Some(Row::new(Some(i), action, "Shortcuts with Super", &note))
+    }
+
+    fn shortcuts(&self, id: &str) -> Vec<Row> {
+        let (Some(i), Some(list)) = (self.index(id), self.shortcuts) else {
+            return vec![];
+        };
+        let mut held = 0;
+        let row = |(index, bind): (usize, &Bind)| {
+            let action = Action::Shortcut(index);
+            let mut row = Row::new(Some(i), action, &bind.label(), &bind.about);
+            if std::mem::replace(&mut held, bind.held) != bind.held {
+                row.heading = Some(Heading {
+                    name: shortcuts::modifiers(bind.held),
+                    note: String::new(),
+                    bad: false,
+                });
+            }
+            row
+        };
+        list.binds.iter().enumerate().map(row).collect()
     }
 
     fn computers(&self) -> Vec<Row> {
@@ -692,6 +748,7 @@ mod tests {
     use super::*;
     use crate::{
         remote::{Status, parse_catalog},
+        settings::ShortcutOwner,
         trouble::{Kind, Trouble},
     };
 
@@ -702,6 +759,7 @@ mod tests {
         saved: Machines,
         states: HashMap<String, State>,
         recent: Recent,
+        shortcuts: Option<List>,
     }
     impl Desk {
         fn new(machines: &[(&str, &str, &str)]) -> Self {
@@ -712,6 +770,7 @@ mod tests {
                 },
                 states: HashMap::new(),
                 recent: Recent::new(),
+                shortcuts: None,
             };
             for (id, host, catalog) in machines {
                 desk.saved.machines.push(Machine {
@@ -737,6 +796,7 @@ mod tests {
                 place: &place,
                 query,
                 hosts: &["desk".into(), "studio".into()],
+                shortcuts: self.shortcuts.as_ref(),
                 shares: true,
             };
             view.rows()
@@ -1110,6 +1170,53 @@ mod tests {
             ["Cursor size"]
         );
         assert!(desk.rows(Place::Settings("gone".into()), "").is_empty());
+    }
+
+    #[test]
+    fn a_mac_has_the_shortcuts_of_this_desktop() {
+        let linux = catalog(0).replacen('{', r#"{"host":"9.9.9 linux","#, 1);
+        let mut desk = Desk::new(&[(FIRST, "studio", &catalog(0)), (SECOND, "box", &linux)]);
+        let notes = |desk: &Desk, place, query| -> Vec<_> {
+            let rows = desk.rows(place, query).into_iter();
+            let rows = rows.filter(|row| row.name == "Shortcuts with Super");
+            rows.map(|row| row.note).collect()
+        };
+        let settings = |id: &str| Place::Settings(id.into());
+        assert!(notes(&desk, settings(FIRST), "").is_empty());
+        let list = serde_json::json!([
+            {"modmask": 68, "key": "V", "description": "Clipboard manager"},
+            {"modmask": 64, "key": "J", "description": "Toggle window split"},
+            {"modmask": 64, "key": "T", "description": "Toggle window floating"},
+        ]);
+        desk.shortcuts = Some(List::of(shortcuts::parse(&list)));
+        // Whether to share at all is only a question on Linux.
+        if cfg!(target_os = "linux") {
+            let names = desk.names(settings(FIRST), "");
+            let switch = names.iter().position(|n| n == "Share Super with apps");
+            assert_eq!(names[switch.unwrap() + 1], "Shortcuts with Super");
+            assert_eq!(notes(&desk, settings(FIRST), ""), [""]);
+            let owners = &mut desk.saved.machines[0].settings.shortcut_owners;
+            owners.insert("super+j".into(), ShortcutOwner::App);
+            assert_eq!(notes(&desk, settings(FIRST), ""), ["1 changed"]);
+            assert_eq!(notes(&desk, Place::Home, "shortc"), ["1 changed · studio"]);
+            desk.saved.machines[0].settings.capture_shortcuts = true;
+            assert!(notes(&desk, settings(FIRST), "").is_empty());
+        }
+        assert!(notes(&desk, settings(SECOND), "").is_empty());
+        let there = || Place::Shortcuts(FIRST.into());
+        let rows = desk.rows(there(), "");
+        let heading = |row: &Row| row.heading.as_ref().map(|h| h.name.clone());
+        assert_eq!(
+            rows.iter().map(heading).collect::<Vec<_>>(),
+            [Some("Super".into()), None, Some("Super+Ctrl".into())]
+        );
+        assert_eq!(
+            desk.names(there(), ""),
+            ["Super+J", "Super+T", "Super+Ctrl+V"]
+        );
+        assert_eq!(rows[0].note, "Toggle window split");
+        assert_eq!(desk.names(there(), "split"), ["Super+J"]);
+        assert_eq!(desk.names(there(), "super+c"), ["Super+Ctrl+V"]);
     }
 
     #[test]

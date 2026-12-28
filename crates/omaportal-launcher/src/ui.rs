@@ -5,12 +5,13 @@ use crate::{
     preferences::{self, Value},
     remote::ApplicationInfo,
     rows::{Action, Heading, Place, Row},
-    settings::Machine,
+    settings::{Machine, ShortcutOwner},
 };
 use gpui::{prelude::*, *};
 use omaportal_session::{
     look::{Color, Look},
     pins::MENU,
+    shortcuts::Rules,
 };
 use std::sync::Arc;
 
@@ -259,13 +260,13 @@ fn glyph(action: &Action) -> &'static str {
         Action::Go(place) => match place {
             Place::Apps { .. } => GRID,
             Place::Windows { .. } => WINDOW,
-            Place::Settings(_) => SLIDERS,
+            Place::Settings(_) | Place::Shortcuts(_) => SLIDERS,
             Place::Address(None) => ADD,
             Place::Address(_) => PENCIL,
             Place::Remove(_) => TRASH,
             Place::Home | Place::Computers | Place::Computer(_) => LAPTOP,
         },
-        Action::Preference(_) | Action::NextComputer => SLIDERS,
+        Action::Preference(_) | Action::Shortcut(_) | Action::NextComputer => SLIDERS,
         Action::Wait => SIGNAL,
         Action::Trouble => WARNING,
         Action::Test => REFRESH,
@@ -326,6 +327,7 @@ impl Palette {
                 }
             }
             Place::Settings(id) => format!("Settings for {}…", name(id)),
+            Place::Shortcuts(id) => format!("Shortcuts for {}…", name(id)),
             Place::Computers => "Computers…".into(),
             Place::Computer(id) => format!("{}…", name(id)),
             Place::Address(None) => "Name of the computer, or user@name…".into(),
@@ -564,6 +566,13 @@ impl Palette {
                     None => end,
                 }
             }
+            Action::Shortcut(index) => {
+                let owner = match self.decided(row, *index) {
+                    Some((ShortcutOwner::App, _)) => "The app",
+                    _ => "This desktop",
+                };
+                end.child(value(owner.into()))
+            }
             Action::NextComputer => end.child(value(row.note.clone())),
             Action::Go(_) => end
                 .child(pen.label(row.note.clone(), 11., dim))
@@ -662,7 +671,13 @@ impl Palette {
         let slot = match (icon, &row.action) {
             (Some(icon), _) => Some(img(icon).size(pen.px(26.)).flex_none().into_any_element()),
             // Their names say it all.
-            (None, Action::Preference(_) | Action::NextComputer) => None,
+            (
+                None,
+                Action::Preference(_)
+                | Action::Shortcut(_)
+                | Action::NextComputer
+                | Action::Go(Place::Shortcuts(_)),
+            ) => None,
             (None, action) => {
                 let color = match action {
                     Action::Trouble => self.look.warning,
@@ -682,6 +697,8 @@ impl Palette {
                 | Action::NextComputer
                 | Action::Trouble
         );
+        // What it does is beside the list as well.
+        let whole = matches!(row.action, Action::Shortcut(_));
         let entry = line()
             .h(pen.px(46.))
             .rounded(px(pen.radius.min(23.)))
@@ -692,15 +709,22 @@ impl Palette {
             .child(
                 pen.label(row.name.clone(), 15., color)
                     .font_weight(FontWeight::MEDIUM)
-                    .flex_shrink_1()
+                    .map(|name| {
+                        if whole {
+                            name.flex_none()
+                        } else {
+                            name.flex_shrink_1()
+                        }
+                    })
                     .min_w_0(),
             )
             .when(beside && !row.note.is_empty(), |d| {
-                d.child(
-                    pen.label(row.note.clone(), 11., pen.text.fade(0.5))
-                        .flex_none()
-                        .max_w(relative(0.45)),
-                )
+                d.child(pen.label(row.note.clone(), 11., pen.text.fade(0.5)).map(
+                    |note| match whole {
+                        true => note.flex_shrink_1().min_w_0(),
+                        false => note.flex_none().max_w(relative(0.45)),
+                    },
+                ))
             })
             .child(div().flex_1())
             .child(self.tail(row, active))
@@ -1012,6 +1036,30 @@ impl Palette {
         }
     }
 
+    /// Who gets a shortcut of this desktop in apps of that computer, and what that
+    /// means.
+    fn decided(&self, row: &Row, index: usize) -> Option<(ShortcutOwner, String)> {
+        let list = self.shortcuts()?;
+        let owners = &self.saved.machines[row.machine?].settings.shortcut_owners;
+        let rules = Rules {
+            list: &list,
+            owners,
+        };
+        let bind = &list.binds[index];
+        let owner = rules.owner(bind);
+        let text = match (owner, rules.sent_with_ctrl(bind)) {
+            (ShortcutOwner::App, _) => {
+                format!("The app gets {} instead.", bind.on_a_mac(rules.sent(bind)))
+            }
+            (ShortcutOwner::Desktop, Some(held)) => {
+                let app = bind.on_a_mac(held);
+                format!("This desktop does it. With Ctrl as well, the app gets {app}.")
+            }
+            (ShortcutOwner::Desktop, None) => "This desktop does it.".into(),
+        };
+        Some((owner, format!("{}\n{text}", bind.about)))
+    }
+
     /// What there is to know about the selected row.
     fn about(&self, row: &Row) -> (String, String) {
         let machine = row.machine.map(|i| &self.saved.machines[i]);
@@ -1047,6 +1095,10 @@ impl Palette {
                     let name = self.saved.by_id(id).map_or("", Machine::name);
                     format!("Picture, keyboard and what is shared with {name}")
                 }
+                Place::Shortcuts(_) => {
+                    "Choose who gets each one. With Ctrl as well, the app gets what this desktop keeps."
+                        .into()
+                }
                 Place::Computers => {
                     "Add, test or remove the computers that you use from here".into()
                 }
@@ -1065,6 +1117,10 @@ impl Palette {
                     Some(machine) => format!("{help}\nFor {}", machine.name()),
                     None => help.into(),
                 }
+            }
+            Action::Shortcut(index) => {
+                let decided = self.decided(row, *index);
+                decided.map_or(String::new(), |(_, text)| text)
             }
             Action::NextComputer => "Every computer has settings of its own.".into(),
             Action::Wait => "It may have to wake up first.".into(),

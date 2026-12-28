@@ -10,13 +10,32 @@ Super with apps** turns this off.
 | Super + a number, arrow, Return, Escape or function key | Linux if your desktop uses it, otherwise the Mac app |
 | Super + Tab, Space, `` ` ``, H or M | Linux. On the Mac they would switch away from the app, hide it or minimize it |
 | Super with Shift, Ctrl or Alt as well | Linux if your desktop uses it, otherwise the Mac app |
-| The shortcut that switches your input method | Linux |
+| **Ctrl** + Super + a key that Linux keeps | The Mac app, [without Ctrl](#what-linux-keeps): Ctrl+Super+1 arrives as ⌘1 |
+| The shortcuts that switch your input method, or put two windows one above the other | Linux |
 | Super + click | The Mac app |
 | Super + drag, Super + scroll | Linux if your desktop uses it, otherwise the Mac app |
 | Media keys, hold-to-talk and everything without Super | As in any other window |
 
 **Super+Q** disconnects and leaves the app open. So does Super+W while the other
 computer doesn't answer. **Shift+Insert** pastes and **Ctrl+Insert** copies.
+
+### What Linux keeps
+
+Hold **Ctrl** as well, and the app gets it. On Omarchy, Super+J puts two windows
+one above the other and Super+1 goes to the first workspace. Ctrl+Super+J is ⌘J in
+the app, Ctrl+Super+1 is ⌘1 and Ctrl+Super+Return is ⌘Return. Ctrl+Super+Q is ⌘Q,
+which quits the app instead of only closing the mirror. Super with Tab, Space,
+`` ` ``, H or M stays with Linux either way.
+
+On Hyprland, this comes before what your desktop does with Ctrl and Super. In a
+mirror, the app gets Omarchy's own Ctrl+Super+1 to 9, ←, →, Return and I. The
+launcher [gives them back](#give-a-shortcut-to-the-other-side). There are two
+exceptions:
+
+- With Shift or Alt as well, your desktop comes first. Ctrl+Super+Shift+T is ⇧⌘T in
+  the app, because nothing else uses it.
+- If one of your shortcuts with Ctrl and Super works with the mouse or for as long
+  as you hold it, your desktop keeps all that it has with both.
 
 ### If the other computer runs Linux
 
@@ -78,7 +97,8 @@ Escape leaves. What you used last is at the top.
 
 Next to a command is its shortcut, written as on the Mac: ⌃ is Ctrl, ⌥ is
 Option (Alt), ⇧ is Shift and ⌘ is Command (Super). In app mirrors,
-Super+Shift+/ opens the search as well, as it does in many Mac apps.
+Super+Shift+/ opens the search as well, as it does in many Mac apps. Omarchy opens
+your passwords with it, so hold Ctrl as well there.
 
 The search covers the mirrored app, or the one in front in desktop mode. It
 needs Accessibility on the Mac and Omaportal 0.3 or newer there. With an older
@@ -86,23 +106,27 @@ version, Ctrl+Shift+P goes to the Mac.
 
 ## Give a shortcut to the other side
 
-Add `shortcut_owners` to a computer's `settings` in
-`~/.config/omaportal/machines.json`. This keeps Super+J and Super+K for your
-desktop and sends Super+Return and Ctrl+Alt+T to the app:
+On Hyprland, the launcher lists what your desktop does with Super. Open
+**Settings → Shortcuts with Super**, search for a key or for what it does, and press
+**Return** to switch between **This desktop** and **The app**. The choice is for the
+apps of one Mac, and counts as soon as you are back in its window.
+
+For all other shortcuts, and on other desktops, add `shortcut_owners` to a
+computer's `settings` in `~/.config/omaportal/machines.json`. This keeps Super+K for
+your desktop and sends Super+Return and Ctrl+Alt+T to the app:
 
 ```json
 "shortcut_owners": {
-  "super+j": "desktop",
   "super+k": "desktop",
   "super+return": "app",
   "ctrl+alt+t": "app"
 }
 ```
 
-Close the launcher first and open the mirror again afterwards. A shortcut for
-the app needs Super, Ctrl or Alt. With `"super+q": "app"`, Super+Q quits the app
-as on a Mac, instead of only closing the mirror. If the other computer runs Linux,
-it closes the window there, and so does Super+W with `"super+w": "app"`.
+Close the launcher first. An open mirror reads the file when you come back to it. A
+shortcut for the app needs Super, Ctrl or Alt. With `"super+q": "app"`, Super+Q quits
+the app as on a Mac, instead of only closing the mirror. If the other computer runs
+Linux, it closes the window there, and so does Super+W with `"super+w": "app"`.
 
 ## What your desktop has to support
 
@@ -116,6 +140,7 @@ every shortcut it uses while the mirror is a window, and the Mac gets all of
 them while it is fullscreen. **Settings → Capture app shortcuts** always sends
 them to the Mac, and turns sharing off on any desktop.
 
-Omaportal holds back your desktop's shortcuts only while Super alone is down,
-or the other keys of a shortcut that you gave to the Mac. It needs a moment to
-do so. A letter typed within a few milliseconds of Super can still reach Linux.
+Omaportal holds back your desktop's shortcuts only while Super is down, alone or
+with Ctrl, or the other keys of a shortcut that you gave to the Mac. It needs a
+moment to do so. A letter typed within a few milliseconds of Super can still
+reach Linux.

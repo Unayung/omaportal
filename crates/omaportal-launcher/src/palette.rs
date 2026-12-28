@@ -18,10 +18,13 @@ use omaportal_session::{
     look::{self, Look},
     pins::{Changes, MENU, Pins},
     recent::{self, Recent},
+    shortcuts,
 };
 use std::{
+    cell::OnceCell,
     collections::HashMap,
     ops::Range,
+    rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -97,6 +100,7 @@ pub struct Palette {
     recent: Recent,
     scope: Option<String>,
     hosts: Vec<String>,
+    shortcuts: OnceCell<Option<Rc<shortcuts::List>>>,
     preview: Option<(PreviewKey, Option<Arc<RenderImage>>)>,
     /// An app that opens as soon as its computer answers.
     wanted: Option<(String, String)>,
@@ -161,6 +165,7 @@ impl Palette {
             list: ScrollHandle::new(),
             saved,
             hosts: vec![],
+            shortcuts: OnceCell::new(),
             preview: None,
             wanted,
             quitting: None,
@@ -249,7 +254,17 @@ impl Palette {
         cx.notify();
     }
 
+    /// What this desktop uses Super for. None if it doesn't say.
+    pub fn shortcuts(&self) -> Option<Rc<shortcuts::List>> {
+        let list = || shortcuts::listed().map(Rc::new);
+        self.shortcuts.get_or_init(list).clone()
+    }
+
     pub fn rows(&self) -> Vec<Row> {
+        // The first rows don't have to wait for this.
+        let settings = matches!(self.place, Place::Settings(_) | Place::Shortcuts(_));
+        let asked = settings || !self.query.is_empty();
+        let shortcuts = asked.then(|| self.shortcuts()).flatten();
         let view = View {
             saved: &self.saved,
             states: &self.states,
@@ -258,6 +273,7 @@ impl Palette {
             place: &self.place,
             query: &self.query,
             hosts: &self.hosts,
+            shortcuts: shortcuts.as_deref(),
             shares: settings::sharing().is_some(),
         };
         view.rows()
@@ -743,7 +759,9 @@ impl Palette {
                 self.mirror(i, LaunchTarget::Desktop { virtual_display }, cx)
             }
             Action::Go(place) => self.go(place, cx),
-            Action::Preference(_) | Action::NextComputer => self.change(false, cx),
+            Action::Preference(_) | Action::Shortcut(_) | Action::NextComputer => {
+                self.change(false, cx)
+            }
             Action::Wait if self.query.trim().is_empty() => {}
             Action::Wait => {
                 self.message = Some(Message {
@@ -819,7 +837,7 @@ impl Palette {
         cx.notify()
     }
 
-    /// Changes the selected preference, or whose preferences these are.
+    /// Changes the selected preference or shortcut, or whose preferences these are.
     pub fn change(&mut self, back: bool, cx: &mut Context<Self>) {
         let Some((row, i)) = self
             .selected()
@@ -838,6 +856,17 @@ impl Palette {
                 if !self.saved.machines[i].settings.previews {
                     self.clear_preview(cx)
                 }
+            }
+            Action::Shortcut(index) => {
+                let Some(list) = self.shortcuts() else {
+                    return;
+                };
+                let saved = self.edit(|next| {
+                    let owners = &mut next.machines[i].settings.shortcut_owners;
+                    shortcuts::swap(&list.binds[index], &list, owners);
+                    Ok(())
+                });
+                self.note(saved);
             }
             Action::NextComputer => {
                 let count = self.saved.machines.len();
@@ -1037,7 +1066,10 @@ impl Palette {
             Place::Home | Place::Computers => true,
             Place::Apps { machine, .. } => *machine != removed.id,
             Place::Windows { machine, .. } => machine.as_ref() != Some(&removed.id),
-            Place::Settings(id) | Place::Computer(id) | Place::Remove(id) => *id != removed.id,
+            Place::Settings(id)
+            | Place::Shortcuts(id)
+            | Place::Computer(id)
+            | Place::Remove(id) => *id != removed.id,
             Place::Address(id) => id.as_ref() != Some(&removed.id),
         });
         if self.saved.machines.is_empty() {
@@ -1188,7 +1220,9 @@ impl Palette {
     fn sideways(&mut self, back: bool, cx: &mut Context<Self>) {
         let row = self.selected();
         match row.map(|row| row.action) {
-            Some(Action::Preference(_) | Action::NextComputer) => self.change(back, cx),
+            Some(Action::Preference(_) | Action::Shortcut(_) | Action::NextComputer) => {
+                self.change(back, cx)
+            }
             Some(Action::Go(_) | Action::App { windows: 2.. }) if !back => self.activate(cx),
             _ if back && self.can_go_back() => self.back(cx),
             _ => {}

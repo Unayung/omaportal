@@ -164,9 +164,10 @@ the actual window. **Ctrl+Shift+Esc** disconnects and leaves the app open.
 
 In an app mirror, **Super** is the Mac's Command key: **Super+C**, **Super+T**
 or **Super+W** go to the app. Workspaces, launchers and media keys stay with
-Linux. [Shortcuts](docs/shortcuts.md) explains who gets what and how to
-change it. On Windows, [Ctrl takes that place](docs/windows.md#keys). Your Linux input
-method and keyboard layout [work too](docs/typing.md).
+Linux. With **Ctrl** as well, the app gets what Linux keeps: **Ctrl+Super+1** is ⌘1
+there. [Shortcuts](docs/shortcuts.md) explains who gets what, and the launcher
+changes it. On Windows, [Ctrl takes that place](docs/windows.md#keys). Your Linux
+input method and keyboard layout [work too](docs/typing.md).
 
 | To do this | Use |
 | --- | --- |
