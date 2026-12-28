@@ -642,7 +642,9 @@ struct Frames {
 // Wayland can leave the window at its creation size until the first buffer
 // is committed. Never resize a Mac app to that provisional geometry.
 struct Resize {
-    requested: (Size, Scale),
+    /// What the other side knows. A window gets its first size even if it has that already,
+    /// because only then nothing else changes it over there.
+    requested: Option<(Size, Scale)>,
     waiting_for_frame: bool,
     pending: Option<Instant>,
 }
@@ -650,7 +652,7 @@ struct Resize {
 impl Resize {
     fn new(size: Size, window: bool, now: Instant) -> Self {
         Self {
-            requested: (size, Scale::TWO),
+            requested: (!window).then_some((size, Scale::TWO)),
             waiting_for_frame: window,
             pending: (!window).then_some(now),
         }
@@ -680,10 +682,9 @@ impl Resize {
         let size = pixels.fit()?;
         // As many points as in any other window of this size, whatever the picture has.
         let wanted = (size, scale.resized(pixels.0, size.0));
-        if wanted == self.requested {
+        if self.requested.replace(wanted) == Some(wanted) {
             return None;
         }
-        self.requested = wanted;
         Some(wanted)
     }
 }
@@ -929,8 +930,12 @@ mod tests {
         assert_eq!(resize.poll(at(550), true, false, provisional), None);
         assert_eq!(resize.poll(at(630), true, true, provisional), None);
         assert_eq!(resize.poll(at(750), true, false, provisional), None);
+        // It has that size already, but doesn't know that it has to stay.
         let odd = || (Size(2851, 1779), Scale::TWO);
-        assert_eq!(resize.poll(at(810), true, false, odd), None);
+        assert_eq!(
+            resize.poll(at(810), true, false, odd),
+            Some((original, Scale::TWO))
+        );
 
         // A later drag still follows the final size exactly once.
         assert_eq!(resize.poll(at(900), true, true, provisional), None);
