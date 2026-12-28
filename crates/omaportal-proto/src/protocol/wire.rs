@@ -37,6 +37,8 @@ pub const WANTED: [u8; 4] = *b"ask2";
 pub const CARET: [u8; 4] = *b"car2";
 /// Whether the app keeps the Mac's display on, as one byte. It starts out as no.
 pub const AWAKE: [u8; 4] = *b"awk2";
+/// What the mirrored window is called now, in UTF-8.
+pub const TITLE: [u8; 4] = *b"ttl2";
 /// Rows of the app's menus, depth first: a byte that says whether the list
 /// begins or ends here, then a line for each row with its depth, state,
 /// modifiers, key and title between tabs. A key is a character or # and a

@@ -92,7 +92,10 @@ static bool windowInfo(CGWindowID wid, bool requireVisible, bool requireNonEmpty
 
 static NSString *cleanField(NSString *value) {
     NSString *s = cleanTextField(value);
-    return s.length > 160 ? [s substringToIndex:160] : s;
+    if (s.length <= 160)
+        return s;
+    // Half a character would leave nothing of the rest.
+    return [s substringToIndex:[s rangeOfComposedCharacterSequenceAtIndex:160].location];
 }
 
 static void spawnChildWindow(CGWindowID wid, BOOL floating, NSString *title) {
@@ -110,6 +113,13 @@ static void spawnChildWindow(CGWindowID wid, BOOL floating, NSString *title) {
     NSData *data = [payload dataUsingEncoding:NSUTF8StringEncoding];
     if (data.length > 0 && data.length <= 1024)
         omaportalRecord(RECORD_CHILD_WINDOW, data.bytes, data.length);
+}
+
+// What the window is called now. Only a new title goes out.
+static void tellTitle(NSString *title) {
+    NSData *data = [cleanField(title) dataUsingEncoding:NSUTF8StringEncoding];
+    if (data.length)
+        omaportalRecord(RECORD_TITLE, data.bytes, data.length);
 }
 
 static void publishBlocked(uint8_t state, CGWindowID candidate, bool byHitTest) {
@@ -1087,10 +1097,12 @@ static void trackGroup(CGRect parent) {
 
 void trackWindow(void) {
     CGRect rect;
-    if (!serverFrame(&rect)) {
+    NSString *title = nil;
+    if (!windowInfo(mirror.selected, mirror.layer > 0, false, &rect, NULL, &title)) {
         omaportalRecord(RECORD_END, NULL, 0);
         omaportalExit(0);
     }
+    tellTitle(title);
     if (CGRectIsEmpty(rect))
         return;
     trackGroup(rect);

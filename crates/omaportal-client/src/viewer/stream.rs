@@ -204,6 +204,8 @@ pub struct Update {
     pub children: Vec<ChildWindow>,
     pub caret: Option<Caret>,
     pub awake: Option<bool>,
+    /// What the window is called now.
+    pub title: Option<String>,
     pub menu: Vec<menu::Part>,
     pub links: Vec<String>,
     /// What the Mac app began to drag.
@@ -280,6 +282,7 @@ impl Stream {
             && pending.blocked.is_none()
             && pending.caret.is_none()
             && pending.awake.is_none()
+            && pending.title.is_none()
             && pending.menu.is_empty()
             && pending.links.is_empty()
             && pending.files.is_none()
@@ -450,6 +453,11 @@ impl Stream {
                     let on = read_inline(r, h, 1)? == [1];
                     self.publish(|p| p.awake = Some(on));
                 }
+                TITLE => {
+                    let data = read_inline(r, h, CHUNK)?;
+                    let title = legible(&String::from_utf8_lossy(&data));
+                    self.publish(|p| p.title = Some(title));
+                }
                 CURSOR => {
                     if cursor.push(h, r)? {
                         let bytes = cursor.finish(h.id)?;
@@ -576,6 +584,7 @@ mod tests {
             (*b"ext1", &[7u8][..]),
             (BLOCKED, &[1u8][..]),
             (AWAKE, &[1u8][..]),
+            (TITLE, b"Holiday\0"),
             (CHILD_WINDOW, &b"2580\t1315\tfloat\tMessages\tPhoto"[..]),
             (LINK, b"https://a.example/"),
             (ABLE, &b"9.0.0 hevc"[..]),
@@ -602,6 +611,7 @@ mod tests {
         assert_eq!(update.blocked, Some(Some(BannerKind::SameApp)));
         assert_eq!(update.links, ["https://a.example/"]);
         assert_eq!(update.awake, Some(true));
+        assert_eq!(update.title.as_deref(), Some("Holiday "));
         assert_eq!(
             update.children,
             vec![ChildWindow {

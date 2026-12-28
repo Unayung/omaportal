@@ -17,7 +17,7 @@ use crate::{
     host::names::clean,
     protocol::{
         COMMAND, Phase, Scale, Size,
-        wire::{BLOCKED, CHILD_WINDOW, END},
+        wire::{BLOCKED, CHILD_WINDOW, END, TITLE},
     },
 };
 use ::windows::Win32::{
@@ -547,6 +547,7 @@ impl Session {
             let Some(next) = self.next() else {
                 over();
             };
+            self.name();
             output::geometry_changed();
             camera = Camera::new(Subject::Window(next))?;
         }
@@ -555,6 +556,7 @@ impl Session {
     /// Everything that Windows says about its windows, until the end.
     fn follow(&'static self, events: Receiver<Event>) {
         self.point();
+        self.name();
         // SAFETY: It only asks.
         self.turn(number(unsafe { GetForegroundWindow() }));
         for Event { kind, window, part } in events {
@@ -596,6 +598,7 @@ impl Session {
                     }
                 }
                 EVENT_OBJECT_SHOW | EVENT_OBJECT_UNCLOAKED if !ours => self.opened(window),
+                EVENT_OBJECT_NAMECHANGE if ours => self.name(),
                 EVENT_SYSTEM_FOREGROUND => self.turn(window),
                 _ => {}
             }
@@ -710,6 +713,13 @@ impl Session {
         if let Some(screen) = frame(window).as_ref().map(size) {
             let points = |size: i32| (f64::from(size) / pixels(window)).round() as i32;
             pointer::tell(screen, (points(screen.0), points(screen.1)));
+        }
+    }
+
+    /// What the window is called now.
+    fn name(&self) {
+        if let Some(window) = Window::of(self.window()) {
+            record(TITLE, clean(window.title_or_class()).as_bytes());
         }
     }
 

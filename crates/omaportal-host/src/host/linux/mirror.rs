@@ -15,7 +15,7 @@ use super::{
 };
 use crate::protocol::{
     COMMAND, Scale, Size,
-    wire::{CHILD_WINDOW, END},
+    wire::{CHILD_WINDOW, END, TITLE},
 };
 use anyhow::{Context, Result, anyhow, bail};
 use omaportal_session::hyprland;
@@ -169,6 +169,10 @@ fn over() -> ! {
     exit(0)
 }
 
+fn name(window: &Window) {
+    record(TITLE, clean(window.title_or_class()).as_bytes());
+}
+
 impl Session {
     fn stage(&self) -> MutexGuard<'_, Stage> {
         self.stage.lock().unwrap()
@@ -179,6 +183,11 @@ impl Session {
 
     /// Everything that Hyprland does concerns the stage as well.
     fn follow(&self, events: UnixStream, tell: Sender<()>) -> ! {
+        // It may have another title since it was found.
+        let windows = windows::all().unwrap_or_default();
+        for window in windows {
+            self.renamed(&window.address, &window.title);
+        }
         for (event, of) in windows::events(events) {
             // Screens come and go, or workspaces do.
             if event.contains("mon") || event.contains("workspace") || event == "configreloaded" {
@@ -191,6 +200,10 @@ impl Session {
                 "openwindow" => self.opened(&address),
                 "closewindow" => self.closed(&address),
                 "movewindowv2" => self.moved(&address),
+                "windowtitlev2" => {
+                    let title = of.split_once(',').map_or("", |(_, title)| title);
+                    self.renamed(&address, title)
+                }
                 "openlayer" => self.cover(),
                 "fullscreen" | "changefloatingmode" => self.refill(),
                 "configreloaded" => self.again(),
@@ -285,10 +298,20 @@ impl Session {
             let _ = stage.less();
             audio::follow(next.pid);
             *window = next.clone();
+            name(next);
             return;
         }
         drop((window, stage));
         over()
+    }
+
+    /// The mirror is called like the window.
+    fn renamed(&self, address: &str, title: &str) {
+        let mut window = self.window();
+        if window.address == address {
+            window.title = title.to_owned();
+            name(&window);
+        }
     }
 
     /// The end, if another mirror takes the window, or whoever sits here does.

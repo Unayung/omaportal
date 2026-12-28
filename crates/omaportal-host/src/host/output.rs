@@ -57,6 +57,8 @@ struct Queue {
     audio: u64,
     frame: u64,
     in_flight: VecDeque<Flight>,
+    /// What the viewer knows, or soon does.
+    title: Vec<u8>,
 }
 impl Queue {
     fn next(&mut self) -> Option<Packet> {
@@ -80,6 +82,19 @@ impl Queue {
         Some(p)
     }
     fn push(&mut self, mut h: Header, data: Vec<u8>) -> bool {
+        if h.kind == TITLE {
+            if data.is_empty() || data == self.title {
+                return true;
+            }
+            self.title.clone_from(&data);
+            // Some apps change it all the time. Only the last one matters.
+            if let Some(p) = self.items.iter_mut().find(|p| p.h.kind == TITLE) {
+                self.bytes = self.bytes + data.len() - p.data.len();
+                p.h.total = data.len();
+                p.data = data;
+                return true;
+            }
+        }
         // Bulk has its own single-transfer budget and cannot evict media.
         let bulk = takes_turns(h.kind, &data);
         if bulk {
@@ -409,5 +424,24 @@ mod tests {
         }
         q.bytes = 2 * VIDEO_LIMIT;
         assert!(!q.push(packet(VIDEO), vec![1]));
+    }
+    #[test]
+    fn only_the_last_title_matters() {
+        let mut q = Queue::default();
+        let title = Header {
+            kind: TITLE,
+            ..Default::default()
+        };
+        for i in 0..1000 {
+            assert!(q.push(title, format!("Working {i}").into()));
+        }
+        assert!(q.push(title, vec![]));
+        assert_eq!((q.items.len(), q.bytes), (1, 11));
+        assert_eq!(q.next().unwrap().data, b"Working 999");
+        // The viewer knows that one.
+        assert!(q.push(title, b"Working 999".into()));
+        assert!(q.next().is_none());
+        assert!(q.push(title, b"Done".into()));
+        assert_eq!(q.next().unwrap().data, b"Done");
     }
 }

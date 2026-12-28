@@ -26,6 +26,7 @@ static float usual, limit[2000];
 enum { MIRRORED = 7, DIALOG };
 
 static CGWindowID focus, above;
+static NSString *title, *told;
 
 static uint64_t readClock(clockid_t kind __unused) { return (uint64_t)(clockNow * 1e9); }
 
@@ -153,14 +154,17 @@ static CFArrayRef windowList(CGWindowListOption option, CGWindowID wid) {
     NSMutableArray *rows = [NSMutableArray array];
     for (NSNumber *number in option &kCGWindowListOptionIncludingWindow ? @[ @(wid) ]
                                                                         : @[ @(above), @(MIRRORED) ])
-        if (!closed && number.intValue)
-            [rows addObject:@{
+        if (!closed && number.intValue) {
+            NSMutableDictionary *row = [NSMutableDictionary dictionaryWithDictionary:@{
                 (__bridge id)kCGWindowNumber : number,
                 (__bridge id)kCGWindowOwnerPID : @(getpid()),
                 (__bridge id)kCGWindowAlpha : @1,
                 (__bridge id)
                 kCGWindowBounds : CFBridgingRelease(CGRectCreateDictionaryRepresentation(frame))
             }];
+            row[(__bridge id)kCGWindowName] = title;
+            [rows addObject:row];
+        }
     return CFBridgingRetain(rows);
 }
 
@@ -283,9 +287,11 @@ void omaportalGeometryChanged(void) {}
 
 void omaportalReconnect(void) {}
 
-void omaportalRecord(uint32_t kind, const uint8_t *data, size_t len __unused) {
+void omaportalRecord(uint32_t kind, const uint8_t *data, size_t len) {
     if (kind == RECORD_BLOCKED)
         blocked = *data;
+    else if (kind == RECORD_TITLE)
+        told = [[NSString alloc] initWithBytes:data length:len encoding:NSUTF8StringEncoding];
 }
 
 NSString *cleanTextField(NSString *value) { return value; }
@@ -446,6 +452,22 @@ static void testAttach(void) {
     assert(mirror.window);
 }
 
+static void testTitle(void) {
+    // Not every window has one.
+    trackWindow();
+    assert(!told);
+    for (NSString *next in @[ @"Untitled", @"note.txt" ]) {
+        title = next;
+        trackWindow();
+        assert([told isEqualToString:next]);
+    }
+    // One that is too long ends before a character that doesn't fit.
+    NSString *start = [@"" stringByPaddingToLength:159 withString:@"a" startingAtIndex:0];
+    title = [start stringByAppendingString:@"😀"];
+    trackWindow();
+    assert([told isEqualToString:start]);
+}
+
 // AppKit waits for the reader to bring the Linux clipboard, and that for AppKit
 // to close the window. After that, the session is over.
 static void testClose(void) {
@@ -482,6 +504,7 @@ int main(void) {
         testAttach();
         testBusyApp((App *)owner);
         testDialogs();
+        testTitle();
         testClose();
 
         // Larger than the stage, and on another display than the main one.

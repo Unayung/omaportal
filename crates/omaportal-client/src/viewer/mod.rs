@@ -692,7 +692,7 @@ impl Resize {
 fn render(
     d: &mut Display,
     c: &mut Controls,
-    o: &Options,
+    o: &mut Options,
     stream: &Stream,
     tx: &Sender,
     frames: &mut Frames,
@@ -780,6 +780,13 @@ fn render(
         }
         if let Some(on) = update.awake {
             d.keep_awake(on);
+        }
+        // It keeps that name if the connection breaks.
+        if let Some(title) = update.title
+            && let Target::Window(window) = &mut o.target
+        {
+            window.title = title;
+            d.title(&window.label(), &o.machine.host, c.allowed)?;
         }
         if let Some(host) = update.host
             && o.keeps_company()

@@ -30,6 +30,7 @@ enum {
     RECORD_WANTED = PORTAL_TAG('a', 's', 'k', '2'),
     RECORD_CARET = PORTAL_TAG('c', 'a', 'r', '2'),
     RECORD_AWAKE = PORTAL_TAG('a', 'w', 'k', '2'),
+    RECORD_TITLE = PORTAL_TAG('t', 't', 'l', '2'),
     RECORD_MENU = PORTAL_TAG('m', 'n', 'u', '2'),
     RECORD_FILES = PORTAL_TAG('f', 'i', 'l', '2'),
 };
