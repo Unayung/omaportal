@@ -1,6 +1,6 @@
 """Stands between the app and the test pattern of a real host, and answers for the
 clipboard there: host.py LOG COMMAND."""
-import struct, subprocess, sys, threading, zlib
+import os, struct, subprocess, sys, threading, zlib
 
 log, command = sys.argv[1:]
 host = subprocess.Popen(["sh", "-c", command], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
@@ -58,7 +58,7 @@ def pictures():
                     tell(f"A {number} 1000\n".encode())
                 continue
         if head[:4] == b"cap2":
-            data = b"0.4.4 offer files text linux"
+            data = open(os.path.dirname(log) + "/version", "rb").read().strip()
             size = struct.pack(">I", len(data))
             head = head[:4] + size + head[8:32] + size + head[36:]
         with turn:
@@ -84,6 +84,8 @@ while line := sys.stdin.buffer.readline():
         note(" ".join(words[2:4]))
         if words[2] == "O":
             offered = int(words[4])
+    elif words[2] == "K" and words[4] == "1" and int(words[6]) & 8 and words[3] in ("14", "3", "5", "47", "15", "45", "46", "12"):
+        note(f"K {words[3]} {words[6]}")
     elif words[2:5] == ["K", "9", "1"]:
         note(f"V {words[6]}")
         if words[6] == "2" and offered:

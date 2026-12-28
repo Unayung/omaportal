@@ -42,7 +42,9 @@ try QuitTests/testAsksTwice "0.4.4 offer linux quit"
 try QuitTests/testOlderHost "0.4.3 offer linux"
 for t in testAsksBeforeAnAppThereGetsIt testRefusing testBothWays testKept testTitle; do
   printf 'héllo 注音' | xcrun simctl pbcopy $S
-  try ClipboardTests/$t "0.4.4 offer linux"
+  try ClipboardTests/$t "0.4.4 offer files text linux"
   echo "The iPad has: $(xcrun simctl pbpaste $S) $(xcrun simctl pbinfo $S 2>/dev/null | grep -o 'public.png' | head -1)"
 done
+try ClipboardTests/testShortcuts "0.4.4 offer files text linux"
+try ClipboardTests/testShortcutsOfAMac "0.4.4 offer files text"
 [ -n "$2" ] && xcrun xcresulttool export attachments --path $T/testAsksTwice.xcresult --output-path "$2" > /dev/null

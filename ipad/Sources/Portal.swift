@@ -72,7 +72,7 @@ struct Portal: View {
             .padding(.horizontal, 12)
             .frame(height: 44)
             .background(Style.background)
-            Screen(json: store.json(target.machine), target: target, status: status, keyboard: keyboard, muted: muted, held: $held)
+            Screen(json: store.json(target.machine), target: target, status: status, keyboard: keyboard, muted: muted, held: $held) { dismiss() }
                 .id(attempt)
                 .overlay { if let note = status.note { card(note) } }
         }
@@ -112,10 +112,12 @@ private struct Screen: UIViewRepresentable {
     let keyboard: Int
     let muted: Bool
     @Binding var held: Int
+    let leave: () -> Void
 
     func makeUIView(context: Context) -> PortalView {
         let view = PortalView(status: status, target: target)
         view.muted = muted
+        view.leave = leave
         view.open(json, target.request)
         view.shownKeyboard = keyboard
         return view
@@ -134,8 +136,10 @@ private struct Screen: UIViewRepresentable {
 
 /// The picture, and everything that fingers, a pointer and keys do to it.
 final class PortalView: UIView, UIGestureRecognizerDelegate, UIPointerInteractionDelegate {
-    var held = 0
+    var held = 0 { didSet { typist.held = held } }
     var release: () -> Void = {}
+    /// Ends this, but not what is open there.
+    var leave: () -> Void = {}
     var shownKeyboard = 0
     /// Then the host doesn't even send any.
     var muted = false { didSet { if size != .zero { mute() } } }
@@ -528,16 +532,38 @@ final class PortalView: UIView, UIGestureRecognizerDelegate, UIPointerInteractio
     }
     /// What may paste together with V.
     private var pastes: Int { Keys.command | (able.contains("linux") ? Keys.control : 0) }
+    /// As the other viewers do it, see docs/shortcuts.md: an app stays open with Command+Q,
+    /// and a Mac doesn't hide or leave the only window that is here.
+    private func keeps(_ code: Int, _ flags: Int, down: Bool) -> Bool {
+        guard !whole, flags & ~Keys.shift == Keys.command else { return false }
+        if code == Keys.q, flags == Keys.command {
+            if down { leave() }
+            return true
+        }
+        return !able.contains("linux") && !able.contains("windows")
+            && [Keys.h, Keys.m, Keys.grave, Keys.tab, Keys.space].contains(code)
+    }
     private func type(_ stroke: Typist.Stroke) {
         switch stroke {
         case .paste: paste()
         case .key(let code, let down, let again, let flags):
+            if keeps(code, flags | held, down: down) {
+                if !down { letGo() }
+                return
+            }
+            if code == Keys.v, flags == 0, held == Keys.command {
+                if down, !again { paste() }
+                if !down { letGo() }
+                return
+            }
             if down, !again, code == Keys.v, (flags | held) & pastes != 0 { offer() }
             send("K \(code) \(down ? 1 : 0) \(again ? 1 : 0) \(flags | held)")
             if !down { letGo() }
         case .text(let text):
             if held != 0, let key = text.lowercased().first.flatMap(Keys.key) {
-                if key.code == Keys.v, held == Keys.command {
+                if keeps(key.code, held, down: true) {
+                    // Not for the other computer.
+                } else if key.code == Keys.v, held == Keys.command {
                     paste()
                 } else {
                     if key.code == Keys.v, held & pastes != 0 { offer() }

@@ -9,6 +9,8 @@ final class Typist: UITextView, UITextViewDelegate {
         case reset
     }
     var send: (Stroke) -> Void = { _ in }
+    /// What the bar holds for the next key, which types nothing then.
+    var held = 0
     private var down: [UIKeyboardHIDUsage: Int] = [:]
     private var repeating: Timer?
 
@@ -52,14 +54,34 @@ final class Typist: UITextView, UITextViewDelegate {
     /// Everything but pasting is up to the other computer, so its shortcuts get there. It
     /// may also have something to paste itself.
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
-        action == #selector(paste(_:))
+        action == #selector(paste(_:)) || action == #selector(press(_:))
     }
-    private func tap(_ code: Int) {
-        send(.key(code, down: true, again: false, flags: 0))
-        send(.key(code, down: false, again: false, flags: 0))
+    private func tap(_ code: Int, _ flags: Int = 0) {
+        send(.key(code, down: true, again: false, flags: flags))
+        send(.key(code, down: false, again: false, flags: flags))
     }
 
     // MARK: A real keyboard
+
+    /// iPadOS would take these for itself, to find something in here or to close the
+    /// picture. It doesn't give up Command with Q, M and `, but the ⌘ in the bar has them.
+    private static let taken: [UIKeyCommand] = {
+        let keys: [(String, UIKeyModifierFlags)] = [
+            ("e", .command), ("f", .command), ("g", .command), ("g", [.command, .shift]), ("f", [.command, .alternate]),
+            (".", .command), (".", [.command, .shift]),
+        ]
+        return keys.map { input, flags in
+            let command = UIKeyCommand(input: input, modifierFlags: flags, action: #selector(press(_:)))
+            command.wantsPriorityOverSystemBehavior = true
+            command.allowsAutomaticLocalization = false
+            return command
+        }
+    }()
+    override var keyCommands: [UIKeyCommand]? { composing ? nil : Self.taken }
+    @objc private func press(_ command: UIKeyCommand) {
+        guard let code = command.input?.first.flatMap(Keys.key)?.code else { return }
+        tap(code, Keys.flags(command.modifierFlags))
+    }
 
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
         var rest = presses
@@ -67,7 +89,7 @@ final class Typist: UITextView, UITextViewDelegate {
             guard let key = press.key, !composing, let code = Keys.code(key) else { continue }
             let flags = Keys.flags(key.modifierFlags)
             let modifier = Keys.modifiers[key.keyCode] != nil
-            let shortcut = flags & (Keys.control | Keys.command | Keys.option) != 0
+            let shortcut = (flags | held) & (Keys.control | Keys.command | Keys.option) != 0
             // Everything else types something, which may be up to an input method.
             guard modifier || shortcut || Keys.special[key.keyCode] != nil else { continue }
             // iPadOS only lets an app read the clipboard without a question if this comes

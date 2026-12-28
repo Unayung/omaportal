@@ -85,4 +85,27 @@ final class ClipboardTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Holiday 假期.txt"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["pattern 1280 720 20"].exists)
     }
+    /// The ⌘ of the bar, for the keys that iPadOS doesn't give up.
+    private func hold(_ key: String) {
+        app.buttons["⌘"].tap()
+        press(key, [])
+    }
+    /// iPadOS would like to have these.
+    func testShortcuts() {
+        for key in ["e", "f", "g", ".", "r", "n"] { press(key) }
+        press(".", [.command, .shift])
+        press("g", [.command, .shift])
+        press("f", [.command, .option])
+        hold("m")
+        hears("C", "K 14 8", "K 3 8", "K 5 8", "K 47 8", "K 15 8", "K 45 8", "K 47 9", "K 5 9", "K 3 12", "K 46 8")
+    }
+    /// The first would hide the only window that is here, and the last leaves the app open.
+    func testShortcutsOfAMac() {
+        hold("m")
+        press("f")
+        hears("C", "K 3 8")
+        hold("q")
+        XCTAssertTrue(app.buttons["Keyboard"].waitForNonExistence(timeout: 3))
+        hears()
+    }
 }
