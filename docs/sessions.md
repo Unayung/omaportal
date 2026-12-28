@@ -38,7 +38,7 @@ Omaportal uses three display layouts depending on what you open:
 | --- | --- | --- | --- |
 | Main desktop | `omaportal desktop` | Primary display (`--main`) | Full desktop, menu bar, system dialogs |
 | Virtual desktop | `omaportal desktop --virtual` | On-demand `CGVirtualDisplay` | Matching a Linux window's aspect ratio |
-| App / window mirror | `omaportal app NAME` or launcher | Secondary `Omaportal Stage` (`3840×2560`, 2× HiDPI) | Seamless Wayland-tiled Mac apps |
+| App / window mirror | `omaportal app NAME` or launcher | Secondary `Omaportal Stage` (`4096×3072`, 2× HiDPI) | Seamless Wayland-tiled Mac apps |
 
 ### Why app mirrors use `Omaportal Stage`
 
@@ -49,7 +49,7 @@ Retina screen, an app mirrored from a `1080p` Mac display could never grow to
 fill your Wayland tile.
 
 To solve this, individual app and window mirrors attach a secondary,
-non-primary `3840×2560` (`1920×1280` logical at 2×) `CGVirtualDisplay` named
+non-primary `4096×3072` (`2048×1536` logical at 2×) `CGVirtualDisplay` named
 **Omaportal Stage** and move the mirrored window onto it. The window can then
 resize freely to match your Linux tile while your primary display stays
 untouched.
@@ -72,7 +72,7 @@ A Mac draws everything with two pixels for each point and sends only as many as
 your screen has. A computer with Hyprland gives its hidden screen the same scale
 as yours, which keeps the text sharp with any of them. If a window is too large
 for the stage, such as one that fills an ultrawide display, everything in it is a
-bit larger.
+bit larger and less sharp.
 
 ### Companion windows and blocked input
 

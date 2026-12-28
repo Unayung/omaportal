@@ -1056,9 +1056,11 @@ void trackWindow(void) {
     }
 }
 
-// Stage controllable layer-0 app windows onto a secondary 3840x2560 (1920x1280 @2x)
+// Stage controllable layer-0 app windows onto a secondary 4096x3072 (2048x1536 @2x)
 // virtual display so they can resize freely at Retina scale without hitting the
 // primary screen's Dock/visibleFrame ceiling or being occluded by desktop windows.
+// That is tall enough for a tile on a display with 1440 lines. A window that doesn't
+// fit is smaller than its tile, and gets blurry as the viewer enlarges it.
 static void stageWindowIfEligible(void) {
     if (!mirror.window || mirror.layer != 0 ||
         [attribute(mirror.window, CFSTR("AXFullScreen")) boolValue])
@@ -1067,7 +1069,7 @@ static void stageWindowIfEligible(void) {
     if (!windowFrame(&current) || !serverFrame(&server) || CGRectIsEmpty(server))
         return;
     rememberHome(server);
-    CGDirectDisplayID stageID = place.stage = createWindowStage(3840, 2560);
+    CGDirectDisplayID stageID = place.stage = createWindowStage(4096, 3072);
     if (!stageID)
         return;
     CGRect stageBounds = CGRectZero;
