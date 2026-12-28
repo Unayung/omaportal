@@ -352,7 +352,8 @@ impl Controls {
             held_modifiers: SDL_KMOD_NONE,
             omarchy: settings.omarchy_shortcuts,
             capture: app && settings.capture_shortcuts,
-            shortcuts: (share && !settings.capture_shortcuts).then(|| Shortcuts::new(settings)),
+            shortcuts: (share && !settings.capture_shortcuts)
+                .then(|| Shortcuts::new(&options.machine)),
             yielded: false,
             lent_button: None,
             lent_wheel: None,
@@ -625,9 +626,18 @@ impl Controls {
     ) -> Result<()> {
         k.key = keypad(k.key, k.r#mod);
         let held = self.key_modifiers(&k);
+        let shared = self.shortcuts.as_ref().filter(|_| !self.yielded);
+        let passed = shared.and_then(|s| s.passed(&k, held));
         let ours = shortcut(k.key, held).filter(|a| *a != Menu || self.bar.menu);
+        let ours = ours.filter(|_| passed.is_none());
         let flags;
-        (k.key, flags) = self.meant(tx, k.key, held);
+        (k.key, flags) = match passed {
+            Some(flags) => (k.key, flags),
+            None => self.meant(tx, k.key, held),
+        };
+        if passed.is_some() && k.down && !k.repeat {
+            self.let_ctrl_go(tx, flags)?;
+        }
         let listening = k.down && d.listening();
         let typed = (listening && types(k.key)).then(|| d.typed()).flatten();
         let composing = system::sees_used_keys() && self.composing();
@@ -638,6 +648,7 @@ impl Controls {
         };
         // Super+Q closes the window over there if that computer runs Linux.
         let taken = self.allowed && tx.linux() && flags == COMMAND
+            || passed.is_some()
             || self.shortcuts.as_ref().is_some_and(|s| s.taken(&k, flags));
         let key = k.key;
         if self.bar.app && k.down && k.key == SDLK_Q && flags & COMMAND != 0 && !taken {
@@ -654,6 +665,7 @@ impl Controls {
             self.shortcut = Some(k.key);
         } else if let Some(s) = &mut self.shortcuts
             && !self.yielded
+            && passed.is_none()
             && s.route(&mut k, flags, Instant::now(), |raw, held| {
                 d.lend_key(key, raw, held)
             }) == Verdict::Consumed
@@ -722,6 +734,17 @@ impl Controls {
                 self.act();
             }
             self.send(tx, Command::Key(code, k.down, k.repeat, flags))?;
+        }
+        Ok(())
+    }
+    // The next key is for the app without it. With it, Cmd+Q would lock the Mac.
+    fn let_ctrl_go(&self, tx: &Sender, flags: i32) -> Result<()> {
+        for (side, key) in [(SDL_KMOD_LCTRL, SDLK_LCTRL), (SDL_KMOD_RCTRL, SDLK_RCTRL)] {
+            if self.held_modifiers.0 & side.0 != 0
+                && let Some(code) = mac_key(key)
+            {
+                self.send(tx, Command::Key(code, false, false, flags))?;
+            }
         }
         Ok(())
     }
@@ -1404,6 +1427,18 @@ mod tests {
         button(&mut c, true)?;
         button(&mut c, false)?;
         expect(&format!("I 1 M {x} {y} 0 8\nI 1 B 0 1 1 8\nI 1 B 0 0 1 8"))?;
+        // With Ctrl, the Mac gets what is the desktop's without it. It never sees
+        // both, which would lock it with Q.
+        let both = SDL_KMOD_LGUI | SDL_KMOD_LCTRL;
+        key(&mut c, SDLK_LCTRL, true, both)?;
+        assert!(!c.holds_super() && c.holds_shortcut(c.shortcuts.as_ref().unwrap()));
+        key(&mut c, SDLK_RIGHT, true, both)?;
+        key(&mut c, SDLK_RIGHT, false, both)?;
+        expect("I 1 K 59 1 0 10\nI 1 K 59 0 0 8\nI 1 K 124 1 0 8\nI 1 K 124 0 0 8")?;
+        assert!(key(&mut c, SDLK_Q, true, both)?.action.is_none());
+        key(&mut c, SDLK_LCTRL, false, SDL_KMOD_LGUI)?;
+        key(&mut c, SDLK_Q, false, SDL_KMOD_LGUI)?;
+        expect("I 1 K 59 0 0 8\nI 1 K 12 1 0 8\nI 1 K 59 0 0 8\nI 1 K 12 0 0 8")?;
         // A longer shortcut is the desktop's to refuse, unless it was given to
         // the Mac.
         let both = SDL_KMOD_LGUI | SDL_KMOD_LSHIFT;
@@ -1577,7 +1612,7 @@ mod tests {
         let mut c = Controls::new(true, &Options::default(), false);
         c.bar.app = true;
         // This desktop can't share. A Mac always does.
-        c.shortcuts = Some(Shortcuts::new(&Default::default()));
+        c.shortcuts = Some(Shortcuts::default());
         let press = |c: &mut Controls, key, held| {
             let key = SDL_KeyboardEvent {
                 r#type: SDL_EVENT_KEY_DOWN,

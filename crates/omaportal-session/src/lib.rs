@@ -8,6 +8,7 @@ pub mod look;
 pub mod pins;
 pub mod recent;
 pub mod settings;
+pub mod shortcuts;
 #[cfg_attr(target_os = "linux", path = "system/linux.rs")]
 #[cfg_attr(target_os = "macos", path = "system/mac.rs")]
 #[cfg_attr(windows, path = "system/windows.rs")]
