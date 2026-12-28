@@ -42,30 +42,38 @@ static bool eligible(SCWindow *w, bool direct) {
            NSApplicationActivationPolicyRegular;
 }
 
-// Only launch bundles found in normal applications directories. Never accept
-// a file path or an open(1) argument from the viewer.
+static void addApps(NSMutableDictionary<NSString *, NSURL *> *apps, NSURL *root, bool folders) {
+    for (NSURL *url in [[NSFileManager defaultManager]
+               contentsOfDirectoryAtURL:root
+             includingPropertiesForKeys:nil
+                                options:NSDirectoryEnumerationSkipsHiddenFiles
+                                  error:nil]) {
+        if (![url.pathExtension isEqual:@"app"]) {
+            if (folders)
+                addApps(apps, url, false);
+            continue;
+        }
+        NSBundle *bundle = [NSBundle bundleWithURL:url];
+        NSString *bid = bundle.bundleIdentifier;
+        if (!shareable(url.lastPathComponent, bid) ||
+            [bundle.infoDictionary[@"LSUIElement"] boolValue] ||
+            [bundle.infoDictionary[@"LSBackgroundOnly"] boolValue])
+            continue;
+        // A copy in a folder is an old one more often than the one to open.
+        if (folders || !apps[bid])
+            apps[bid] = url;
+    }
+}
+
+// Only launch bundles found in normal applications directories and the folders
+// in them. Never accept a file path or an open(1) argument from the viewer.
 static NSDictionary<NSString *, NSURL *> *installedApps(void) {
     NSMutableDictionary *apps = [NSMutableDictionary dictionary];
     for (NSString *root in @[
-             @"/System/Applications", @"/System/Applications/Utilities", @"/Applications",
-             @"/Applications/Utilities", [@"~/Applications" stringByExpandingTildeInPath]
-         ]) {
-        for (NSURL *url in [[NSFileManager defaultManager]
-                   contentsOfDirectoryAtURL:[NSURL fileURLWithPath:root]
-                 includingPropertiesForKeys:nil
-                                    options:NSDirectoryEnumerationSkipsHiddenFiles
-                                      error:nil]) {
-            if (![url.pathExtension isEqual:@"app"])
-                continue;
-            NSBundle *bundle = [NSBundle bundleWithURL:url];
-            NSString *bid = bundle.bundleIdentifier;
-            if (!shareable(url.lastPathComponent, bid) ||
-                [bundle.infoDictionary[@"LSUIElement"] boolValue] ||
-                [bundle.infoDictionary[@"LSBackgroundOnly"] boolValue])
-                continue;
-            apps[bid] = url;
-        }
-    }
+             @"/System/Applications", @"/Applications",
+             [@"~/Applications" stringByExpandingTildeInPath]
+         ])
+        addApps(apps, [NSURL fileURLWithPath:root], true);
     return apps;
 }
 
