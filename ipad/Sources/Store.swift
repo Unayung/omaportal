@@ -29,7 +29,7 @@ final class Store {
         if let test = ProcessInfo.processInfo.environment["OMAPORTAL_TEST"],
            let machine = try? JSONDecoder().decode(TestMachine.self, from: Data(test.utf8)) {
             UserDefaults.standard.removeObject(forKey: "full")
-            machines = [Machine(name: "Test", host: machine.host, port: machine.port, user: machine.user, known: machine.known)]
+            machines = [Machine(name: "Test", host: machine.host, port: machine.port, user: machine.user, known: machine.known, windows: machine.windows ?? false)]
         }
         #endif
     }
@@ -57,7 +57,7 @@ final class Store {
 }
 
 #if DEBUG
-private struct TestMachine: Decodable { var host: String, port: Int, user: String, known: String? }
+private struct TestMachine: Decodable { var host: String, port: Int, user: String, known: String?, windows: Bool? }
 #endif
 
 private enum Keychain {

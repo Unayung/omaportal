@@ -73,7 +73,8 @@ Tap a window, an app or a desktop to open it. **×** next to an app quits it.
 | Move | Scrolling |
 
 A mouse, a trackpad and a keyboard work as on the computer. For the keyboard on the
-screen, the bar has ⌃, ⌥ and ⌘, which stay down for the next key.
+screen, the bar has ⌃, ⌥ and ⌘, or Ctrl, Alt and Win for Windows. They stay down for the
+next key.
 
 The two buttons next to them close the window and quit the app, with the keys of that
 system: ⌘W and ⌘Q for a Mac, Super+W and Super+Q for Omarchy, Ctrl+W and Alt+F4 for

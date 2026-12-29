@@ -245,7 +245,7 @@ private fun Handle(show: () -> Unit) {
 private fun Bar(target: Target, status: Status, narrow: Boolean, leave: () -> Unit, buttons: @Composable () -> Unit) {
     val keys = @Composable {
         // The keys that the keyboard on the screen lacks. These apply to the next one.
-        for ((name, flag) in listOf("⌃" to Keys.CONTROL, "⌥" to Keys.OPTION, "⌘" to Keys.COMMAND)) {
+        for ((name, flag) in Keys.holding(target.machine.windows)) {
             Key(name, if (status.held and flag != 0) Style.accent.copy(alpha = 0.35f) else Style.card) { status.held = status.held xor flag }
         }
         for (shortcut in status.closing) Key(shortcut.name) { status.press(shortcut) }

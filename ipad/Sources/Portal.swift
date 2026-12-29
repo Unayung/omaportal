@@ -139,9 +139,13 @@ struct Portal: View {
 
     @ViewBuilder private var keys: some View {
         // The keys that the keyboard on the screen lacks. These apply to the next one.
-        ForEach([("⌃", Keys.control), ("⌥", Keys.option), ("⌘", Keys.command)], id: \.1) { name, flag in
+        ForEach(Keys.holding(windows: target.machine.windows), id: \.flag) { name, flag in
             Button(name) { held ^= flag }
-                .frame(width: 34, height: 30)
+                .font(name.count == 1 ? .body : .subheadline)
+                .fixedSize()
+                .padding(.horizontal, name.count == 1 ? 0 : 8)
+                .frame(minWidth: 34)
+                .frame(height: 30)
                 .background(held & flag != 0 ? Style.accent.opacity(0.35) : Style.card, in: .rect(cornerRadius: 7))
         }
         ForEach(status.closing) { shortcut in

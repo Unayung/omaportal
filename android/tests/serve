@@ -11,6 +11,8 @@ ssh-keygen -q -t ed25519 -N '' -C "a test" -f host
 cat > answer <<END
 #!/bin/sh
 asked="\${SSH_ORIGINAL_COMMAND##*omaportal }"
+# How a computer with Windows is asked.
+case "\$asked" in "cmd "*) asked="\${asked#*--bridge }" asked="\${asked%?}" ;; esac
 case "\$asked" in
   begin*) echo "\${asked#begin }" > $T/able; : > $T/log; exit ;;
   log) exec cat $T/log ;;

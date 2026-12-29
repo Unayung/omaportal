@@ -85,6 +85,11 @@ enum Keys {
         ["K \(code) 1 0 \(flags)", "K \(code) 0 0 \(flags)"]
     }
 
+    /// The keys that the bar holds for the next one, as the keyboard of that computer calls them.
+    static func holding(windows: Bool) -> [(name: String, flag: Int)] {
+        windows ? [("Ctrl", control), ("Alt", option), ("Win", command)] : [("⌃", control), ("⌥", option), ("⌘", command)]
+    }
+
     /// A shortcut with a button of its own.
     struct Shortcut: Identifiable {
         let name: String, code: Int, flags: Int

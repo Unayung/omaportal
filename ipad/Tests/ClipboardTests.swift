@@ -12,7 +12,7 @@ final class ClipboardTests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
         app = XCUIApplication()
-        app.launchEnvironment["OMAPORTAL_TEST"] = given["MACHINE"]
+        app.launchEnvironment["OMAPORTAL_TEST"] = name.contains("OnWindows") ? given["MACHINE"]!.replacingOccurrences(of: "}", with: #","windows":true}"#) : given["MACHINE"]
         app.launchEnvironment["OMAPORTAL_TEST_KEY"] = given["KEY"]!.replacingOccurrences(of: "|", with: "\n")
         app.launchEnvironment["OMAPORTAL_TEST_OPEN"] = "pattern 1280 720 20"
         if name.contains("testController") { app.launchEnvironment["OMAPORTAL_TEST_PAD"] = "1" }
@@ -128,7 +128,7 @@ final class ClipboardTests: XCTestCase {
     }
     func testClosingOnWindows() {
         // What the bar holds isn't for these.
-        app.buttons["⌘"].tap()
+        app.buttons["Win"].tap()
         close("Ctrl W", "Alt F4")
         hears("C", "K 13 2", "K 118 4")
     }

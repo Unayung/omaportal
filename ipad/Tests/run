@@ -8,6 +8,8 @@ cat > $T/answer <<END
 case "\$SSH_ORIGINAL_COMMAND" in
   *" catalog") ;;
   *" quic "*) echo NO; exit ;;
+  # How a computer with Windows is asked.
+  "cmd "*" pattern "*) A="\${SSH_ORIGINAL_COMMAND#*.exe }"; exec python3 "$PWD/Tests/host.py" $T/log "exec ~/Applications/Omaportal.app/Contents/MacOS/omaportal \${A%?}" ;;
   *" pattern "*) exec python3 "$PWD/Tests/host.py" $T/log "\$SSH_ORIGINAL_COMMAND" ;;
   *" quit "*) echo "quit \${SSH_ORIGINAL_COMMAND##* quit }" >> $T/log; echo OK; exit ;;
   *) exit 1 ;;

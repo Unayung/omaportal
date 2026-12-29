@@ -266,9 +266,9 @@ class PictureTest : Rig() {
     }
 
     /** They always get there, even the one that only leaves if a keyboard sends it. */
-    private fun close(abilities: String, window: String, app: String, vararg expected: String) {
+    private fun close(abilities: String, window: String, app: String, vararg expected: String, held: String = "⌘") {
         open(abilities)
-        text("⌘").click()
+        text(held).click()
         text(window).click()
         text(app).click()
         hears(*expected)
@@ -282,7 +282,16 @@ class PictureTest : Rig() {
     fun closesOnOmarchy() = close("0.4.7 offer files text linux", "Super W", "Super Q", "K 13 1 0 8", "K 13 0 0 8", "K 12 1 0 8", "K 12 0 0 8")
 
     @Test
-    fun closesOnWindows() = close("0.4.7 offer files text linux windows", "Ctrl W", "Alt F4", "K 13 1 0 2", "K 13 0 0 2", "K 118 1 0 4", "K 118 0 0 4")
+    fun closesOnWindows() {
+        val store = Store(context)
+        val usual = store.machines.single()
+        store.put(usual.copy(windows = true))
+        try {
+            close("0.4.7 offer files text linux windows", "Ctrl W", "Alt F4", "K 13 1 0 2", "K 13 0 0 2", "K 118 1 0 4", "K 118 0 0 4", held = "Win")
+        } finally {
+            store.put(usual)
+        }
+    }
 
     private fun clip() = board.primaryClip?.getItemAt(0)
 
