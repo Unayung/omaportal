@@ -196,8 +196,8 @@ input method and keyboard layout [work too](docs/typing.md).
 | --- | --- |
 | Pick an existing window | The launcher lists them first. `omaportal pick` lists nothing else |
 | See everything that is installed there | **Apps** in the launcher, below the windows of that computer |
-| Open an app without the launcher | `omaportal app mail`, with its name or a part of it |
-| Quit an app over there | **Ctrl+K** in the launcher, twice |
+| Open an app without the launcher | `omaportal app mail`, with its name or a part of it. `omaportal apps` lists them |
+| Quit an app over there | **Ctrl+K** in the launcher, twice, or `omaportal quit mail` with its whole name |
 | See the menu bar, system dialogs or multiple apps | `omaportal desktop` |
 | Use a command from the Mac's menu bar | **Ctrl+Shift+P**, then type its name ([more](docs/shortcuts.md#find-a-menu-command)) |
 | View without remote input, resize or clipboard | `omaportal desktop --view-only` |
@@ -206,6 +206,7 @@ input method and keyboard layout [work too](docs/typing.md).
 | Disconnect if your desktop reserves Escape | **Ctrl+Shift+F12** |
 | Add another computer or test its connection | **Computers** in the launcher |
 | Let others open the windows of this computer | [`omaportal share`](docs/install.md#share-this-computer) |
+| List your computers and which ones are connected | `omaportal machines`, which also [forgets one or changes the default](docs/install.md#the-computers-that-are-saved) |
 | Target a saved computer explicitly | `omaportal --machine studio list` |
 | See all commands and options | `omaportal --help` |
 

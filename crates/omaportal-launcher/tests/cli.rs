@@ -86,5 +86,21 @@ fn terminal_setup_and_picker_handoffs() -> anyhow::Result<()> {
         "pick --choose org.Mail --machine id:{book}\nremote org.Mail --machine id:{studio}\n"
     );
     assert_eq!(fs::read_to_string(calls)?, expected);
+
+    let list = || -> anyhow::Result<serde_json::Value> {
+        Ok(serde_json::from_slice(&fs::read(config.join("machines.json"))?)?)
+    };
+    for bad in ["--remove-machine", "--remove-machine gone", "--default-machine book studio"] {
+        assert!(!sdl(bad).status.success(), "{bad}");
+    }
+    assert_eq!(list()?, saved);
+    assert!(sdl("--default-machine book").status.success());
+    assert_eq!(list()?["default"], book);
+    // The first one that is left takes its place.
+    assert!(sdl("--remove-machine book").status.success());
+    assert_eq!(list()?["default"], studio);
+    assert_eq!(list()?["machines"].as_array().unwrap().len(), 1);
+    assert!(sdl("--remove-machine studio").status.success());
+    assert_eq!(list()?["default"], "");
     Ok(())
 }

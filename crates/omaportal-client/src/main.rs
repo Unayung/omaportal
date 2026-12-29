@@ -1,6 +1,7 @@
 mod clock;
 mod doctor;
 mod helper;
+mod machines;
 #[cfg_attr(windows, path = "manager/windows.rs")]
 mod manager;
 mod setup;
@@ -21,13 +22,18 @@ Open something:
   pick           choose one of the windows that are open over there
   list           print these windows and their numbers
   window NUMBER  open one of them
+  apps           print the apps that are installed there
+  quit NAME      ask an app over there to quit, by its whole name
 
 Take care of your computers:
+  machines       list them, and which ones are connected. machines remove HOST forgets
+                 one, machines default HOST makes it the one that commands use
   setup          connect another computer, step by step
   update         bring all of them to the same version
   share          let others open the windows of this computer
   doctor         find out why a connection doesn't work
-  unlock ensure  unlock a Mac. unlock stop locks it again
+  unlock ensure  unlock a Mac. unlock stop locks it again,
+                 unlock status tells how it is
   manager        keep the connections ready in the background
 
 Options for everything that opens:
@@ -44,7 +50,7 @@ Options for everything that opens:
   --window             for a desktop: don't start in fullscreen
 
 HOST is a computer that you have saved, or anything that ssh takes. Most commands say
-more with --help after them.";
+more with --help after them. --version says which Omaportal this is.";
 
 fn exec_sibling(name: &str, args: &[std::ffi::OsString]) -> anyhow::Result<()> {
     use anyhow::Context;
@@ -82,11 +88,16 @@ fn main() -> anyhow::Result<()> {
         args[..3].rotate_left(2);
     }
     match args.first().and_then(|a| a.to_str()) {
+        Some("--version" | "-V" | "version") if args.len() == 1 => {
+            println!("omaportal {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
         Some("manager") => return manager::run(),
         Some(viewer::PROMPT) => viewer::ask_password(&args[1..]),
         Some("unlock") => return exec_sibling("omaportal-unlock", &args[1..]),
-        Some(tool @ ("doctor" | "setup" | "update" | "share")) => {
+        Some(tool @ ("machines" | "machine" | "doctor" | "setup" | "update" | "share")) => {
             let done = match tool {
+                "machines" | "machine" => machines::run(&args[1..]),
                 "doctor" => doctor::run(&args[1..]),
                 _ => setup::run(&args),
             };

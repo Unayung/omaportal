@@ -32,11 +32,13 @@ def reply(op):
     if op == "catalog":
         app = dict(name="Pattern", icon="", running=True)
         window = dict(id=42, pid=7, bundle=BUNDLE, title=title)
-        return json.dumps(dict(apps={BUNDLE: app}, windows=[window])).encode()
+        return json.dumps(dict(host="0 quit", apps={BUNDLE: app}, windows=[window])).encode()
     if op == "status":
         return b"capture=1 input=0 AX=0\n"
     if op == "ping":
         return b"PONG\n"
+    if op == f"quit {BUNDLE}":
+        return b"OK\n"
     raise ValueError(op)
 
 

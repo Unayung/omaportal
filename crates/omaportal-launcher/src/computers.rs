@@ -6,6 +6,7 @@ use crate::{
 use anyhow::Result;
 use omaportal_session::{
     pins::{Changes, Pins},
+    recent,
     system::private_file,
 };
 use std::{
@@ -114,6 +115,45 @@ pub fn add_machine(host: String, system: System) -> Result<()> {
         next.machines[index].host
     );
     Pins::here().sync(&next, Changes::default())
+}
+
+pub fn remove_entry(machines: &mut Machines, index: usize) -> Machine {
+    let removed = machines.machines.remove(index);
+    if removed.id == machines.default {
+        let first = machines.machines.first();
+        machines.default = first.map(|m| m.id.clone()).unwrap_or_default();
+    }
+    removed
+}
+
+/// As in the launcher, for whoever is in a terminal.
+pub fn remove_machine(host: &str) -> Result<()> {
+    let saved = Machines::load()?;
+    let id = &saved.resolve(Some(host))?.id;
+    let index = saved.machines.iter().position(|m| m.id == *id).unwrap();
+    let mut next = saved.clone();
+    let removed = remove_entry(&mut next, index);
+    let next = commit_at(&Machines::path(), &saved, next)?;
+    let _ = recent::forget(&removed);
+    println!("{} is no longer saved here.", removed.host);
+    if let Some(default) = next.by_id(&next.default).filter(|_| next.default != saved.default) {
+        println!("{} is the default now.", default.host);
+    }
+    let changes = Changes {
+        removed: Some(&removed),
+        ..Default::default()
+    };
+    Pins::here().sync(&next, changes)
+}
+
+pub fn make_default(host: &str) -> Result<()> {
+    let saved = Machines::load()?;
+    let mut next = saved.clone();
+    let machine = saved.resolve(Some(host))?;
+    next.default = machine.id.clone();
+    commit_at(&Machines::path(), &saved, next)?;
+    println!("{} is the default now.", machine.host);
+    Ok(())
 }
 
 #[test]

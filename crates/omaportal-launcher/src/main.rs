@@ -290,6 +290,16 @@ OMAPORTAL_LAUNCHER=auto|gpui|sdl selects this window or the simple SDL window pi
             };
             return computers::add_machine(host, system);
         }
+        Some(what @ ("--remove-machine" | "--default-machine")) => {
+            let change = match what {
+                "--remove-machine" => computers::remove_machine,
+                _ => computers::make_default,
+            };
+            let (Some(host), None) = (args.nth(1), args.next()) else {
+                anyhow::bail!("Expected the name of a saved computer");
+            };
+            return change(&host);
+        }
         _ => {}
     }
 

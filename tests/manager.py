@@ -92,6 +92,11 @@ class Connections(unittest.TestCase):
         self.assertEqual(len(lab.events("resident", op="catalog")), 1)
         self.assertEqual(lab.rpc("status"), (b"+", b"capture=1 input=0 AX=0\n"))
         self.assertEqual(lab.cli("list").stdout, "42\tPattern\tSynthetic\n")
+        self.assertIn(f"\t{BUNDLE}\n", lab.cli("apps").stdout)
+        self.assertNotEqual(lab.cli("quit", "patt", check=False).returncode, 0)
+        self.assertFalse(lab.events("ssh", request=f"quit {BUNDLE}"))
+        self.assertIn("Pattern", lab.cli("quit", "pattern").stdout)
+        self.assertTrue(lab.events("ssh", request=f"quit {BUNDLE}"))
         self.assertTrue(lab.events("resident", op="targets"))
         (lab.root / "title").write_text("Changed")
         self.assertEqual(lab.rpc("catalog"), rows[0])
@@ -105,7 +110,9 @@ class Connections(unittest.TestCase):
 
     def test_reconnect_discards_cache(self):
         lab = self.lab
+        self.assertNotIn("onnected", lab.cli("machines").stdout)
         lab.serve()
+        self.assertIn("Connected", lab.cli("machines").stdout)
         self.assertIn(b"Synthetic", lab.rpc("catalog")[1])
         (lab.root / "title").write_text("Reconnected")
         lab.cli("manager", "reconnect", "--machine", ID)

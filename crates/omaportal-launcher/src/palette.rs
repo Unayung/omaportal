@@ -1049,14 +1049,7 @@ impl Palette {
     }
 
     fn forget(&mut self, i: usize, cx: &mut Context<Self>) -> Result<()> {
-        let removed = self.edit(|next| {
-            let removed = next.machines.remove(i);
-            if removed.id == next.default {
-                let first = next.machines.first();
-                next.default = first.map(|m| m.id.clone()).unwrap_or_default();
-            }
-            Ok(removed)
-        })?;
+        let removed = self.edit(|next| Ok(computers::remove_entry(next, i)))?;
         self.states.remove(&removed.id);
         // It never comes back under this ID.
         let _ = recent::forget(&removed);

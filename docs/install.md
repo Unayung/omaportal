@@ -175,6 +175,21 @@ A log is in `~/.cache/omaportal/setup.log`, or in `~/Library/Caches/omaportal` o
 Both computers share the screen, input focus and clipboard of the other one. For first
 use, take a test document without sensitive content and leave it unlocked.
 
+### The computers that are saved
+
+**Computers** in the launcher shows them. In a terminal:
+
+```sh
+omaportal machines
+omaportal machines default studio
+omaportal machines remove studio
+```
+
+The first one lists them and says which are connected, without connecting to any. The
+default is the one that a command uses if you name none. Removing one forgets its
+settings and pinned apps here and changes nothing over there. `omaportal --version`
+says which version this computer has.
+
 ### What the other one gets
 
 | From | To a Mac | To a computer with Linux | To one with Windows |

@@ -299,6 +299,18 @@ fn parse_resolved(
             opts.machine.settings.windowed = true;
             return Ok(Some(opts));
         }
+        Some("apps") => {
+            ensure!(args.next().is_none(), "Usage: omaportal [--machine HOST] apps");
+            print!("{}", apps::list(&opts.machine.query("catalog")?)?);
+            return Ok(None);
+        }
+        Some("quit") => {
+            let (Some(name), None) = (args.next(), args.next()) else {
+                bail!("Usage: omaportal [--machine HOST] quit NAME");
+            };
+            apps::quit(&opts.machine, &name)?;
+            return Ok(None);
+        }
         Some("list") => Request::List,
         Some("pick") if args.next_if(|a| a == "--choose").is_some() => {
             let bundle = args

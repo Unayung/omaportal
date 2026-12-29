@@ -29,6 +29,7 @@ crates/omaportal-client/native/mac/tray.m
 crates/omaportal-client/src/clock.rs
 crates/omaportal-client/src/doctor.rs
 crates/omaportal-client/src/helper.rs
+crates/omaportal-client/src/machines.rs
 crates/omaportal-client/src/main.rs
 crates/omaportal-client/src/manager.rs
 crates/omaportal-client/src/manager/linux.rs

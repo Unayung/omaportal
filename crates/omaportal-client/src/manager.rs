@@ -400,6 +400,8 @@ fn serve() -> Result<()> {
     Ok(())
 }
 
+const USAGE: &str = "Usage: omaportal manager serve | status --json | reconnect [--machine ID] | autostart on|off | stop";
+
 pub fn run() -> Result<()> {
     let args: Vec<_> = env::args().skip(2).collect();
     let args: Vec<_> = args.iter().map(String::as_str).collect();
@@ -415,9 +417,11 @@ pub fn run() -> Result<()> {
         ["reconnect", "--machine", id] if !id.is_empty() && *id != "id:" => {
             ("reconnect", id.strip_prefix("id:").unwrap_or(id))
         }
-        _ => bail!(
-            "Usage: omaportal manager serve | status --json | reconnect [--machine ID] | autostart on|off | stop"
-        ),
+        ["--help" | "-h"] => {
+            println!("{USAGE}");
+            return Ok(());
+        }
+        _ => bail!(USAGE),
     };
     if op == "reconnect" {
         ensure!(client::enabled(), "Manager disabled");

@@ -1,7 +1,10 @@
 use crate::settings::{Machine, valid};
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use omaportal_session::pins::{DESKTOP, Pins};
+use omaportal_session::{
+    pins::{DESKTOP, Pins},
+    versions::Abilities,
+};
 use serde_json::Value;
 use std::io::BufRead;
 
@@ -91,18 +94,64 @@ pub(super) fn windows(m: &Machine) -> Result<Vec<Window>> {
     text.lines().map(Window::parse).collect()
 }
 
-/// The identifier of an app that may not be open yet. Part of a name is enough if no
-/// other app has it.
-pub(super) fn find(catalog: &[u8], wanted: &str) -> Result<String> {
-    let catalog: Value =
-        serde_json::from_slice(catalog).context("Could not read the list of apps")?;
+fn read(catalog: &[u8]) -> Result<Value> {
+    serde_json::from_slice(catalog).context("Could not read the list of apps")
+}
+
+/// The identifier and the name of every app.
+fn installed(catalog: &Value) -> Result<Vec<(&str, &str)>> {
     let apps = catalog["apps"].as_object();
-    let apps: Vec<_> = apps
+    Ok(apps
         .context("Could not read the list of apps")?
         .iter()
         .filter(|(id, _)| valid(id))
         .map(|(id, app)| (id.as_str(), app["name"].as_str().unwrap_or(id)))
-        .collect();
+        .collect())
+}
+
+/// One line for each app that is installed there: its name and its identifier.
+pub(super) fn list(catalog: &[u8]) -> Result<String> {
+    let catalog = read(catalog)?;
+    let mut apps = installed(&catalog)?;
+    apps.sort_by_cached_key(|(id, name)| (name.to_lowercase(), *id));
+    Ok(apps
+        .iter()
+        .map(|(id, name)| format!("{name}\t{id}\n"))
+        .collect())
+}
+
+/// Asks an app to quit. A part of its name isn't enough, since that could be another
+/// one, which may lose something.
+pub(super) fn quit(m: &Machine, wanted: &str) -> Result<()> {
+    let (id, name) = quittable(&m.query("catalog")?, wanted)?;
+    m.ask(&format!("quit {id}"))?;
+    println!("Asked {name} to quit.");
+    Ok(())
+}
+
+fn quittable(catalog: &[u8], wanted: &str) -> Result<(String, String)> {
+    let catalog = read(catalog)?;
+    let host = Abilities::parse(catalog["host"].as_str().unwrap_or_default());
+    ensure!(
+        host.has(Abilities::QUIT),
+        "Omaportal over there is too old for this. Run: omaportal update"
+    );
+    let query = wanted.to_lowercase();
+    let mut found = installed(&catalog)?;
+    found.retain(|(id, name)| [id, name].iter().any(|s| s.to_lowercase() == query));
+    let (id, name) = only(found, wanted)?;
+    ensure!(id != "com.apple.finder", "The Finder always stays open.");
+    // Linux only knows about windows, and says so itself.
+    let closed = !host.has(Abilities::LINUX) && catalog["apps"][id]["running"] == false;
+    ensure!(!closed, "{name} isn't open there.");
+    Ok((id.into(), name.into()))
+}
+
+/// The identifier of an app that may not be open yet. Part of a name is enough if no
+/// other app has it.
+pub(super) fn find(catalog: &[u8], wanted: &str) -> Result<String> {
+    let catalog = read(catalog)?;
+    let apps = installed(&catalog)?;
     let query = wanted.to_lowercase();
     let same = |s: &str| s.to_lowercase() == query;
     let part = |s: &str| s.to_lowercase().contains(&query);
@@ -113,9 +162,13 @@ pub(super) fn find(catalog: &[u8], wanted: &str) -> Result<String> {
         found = apps;
         found.retain(|(id, name)| part(name) || last(id));
     }
+    only(found, wanted).map(|(id, _)| id.into())
+}
+
+fn only<'a>(found: Vec<(&'a str, &'a str)>, wanted: &str) -> Result<(&'a str, &'a str)> {
     match *found.as_slice() {
-        [] => bail!("There is no app called {wanted}. omaportal launcher shows all of them."),
-        [(id, _)] => Ok(id.into()),
+        [] => bail!("There is no app called {wanted}. omaportal apps lists all of them."),
+        [app] => Ok(app),
         _ => {
             let mut names: Vec<_> = found
                 .iter()
@@ -158,6 +211,33 @@ mod tests {
         assert_eq!(
             find("notes").unwrap_err(),
             "Several apps have this name: Notes (com.apple.Notes), Notes (org.gnome.TextEditor)"
+        );
+    }
+    #[test]
+    fn quits_only_what_was_named_in_full() {
+        let catalog = |host: &str| {
+            format!(
+                r#"{{"host": "{host}", "windows": [], "apps": {{
+                "com.apple.mail": {{"name": "Mail"}}, "com.freron.MailMate": {{"name": "MailMate"}},
+                "com.apple.finder": {{"name": "Finder"}}, "../odd": {{"name": "Odd"}},
+                "a.Shut": {{"name": "Shut", "running": false}},
+                "a.Notes": {{"name": "Notes"}}, "b.Notes": {{"name": "notes"}}}}}}"#
+            )
+        };
+        let new = catalog(omaportal_proto::protocol::MAC);
+        let quit = |name| quittable(new.as_bytes(), name).map_err(|e| e.to_string());
+        for name in ["mail", "com.apple.Mail"] {
+            assert_eq!(quit(name).unwrap().0, "com.apple.mail");
+        }
+        for bad in ["mailm", "mate", "notes", "finder", "odd", "shut", ""] {
+            assert!(quit(bad).is_err(), "{bad}");
+        }
+        let old = quittable(catalog("0.4.3 text").as_bytes(), "mail").unwrap_err();
+        assert!(old.to_string().contains("too old"));
+        assert_eq!(
+            list(new.as_bytes()).unwrap(),
+            "Finder\tcom.apple.finder\nMail\tcom.apple.mail\nMailMate\tcom.freron.MailMate\n\
+             Notes\ta.Notes\nnotes\tb.Notes\nShut\ta.Shut\n"
         );
     }
     #[test]
