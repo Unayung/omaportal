@@ -40,7 +40,7 @@ obligations.
   app icons from the connected Mac. Do not bundle users' icons, previews
   or captures with a release.
 - Review the lockfile on every dependency update. At this review it
-  covered 694 distinct registry package/version pairs, including optional,
+  covered 732 distinct registry package/version pairs, including optional,
   build-only and other-platform dependencies. All had registry checksums
   and declared license metadata. This count is not a binary inventory.
 

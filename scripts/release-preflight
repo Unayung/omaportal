@@ -22,6 +22,7 @@ LOCKS = {
         "omaportal-sdl",
         "omaportal-launcher",
         "omaportal-unlock",
+        "omaportal-ipad",
     },
 }
 CRATES = (
@@ -32,6 +33,7 @@ CRATES = (
     "crates/omaportal-sdl/Cargo.toml",
     "crates/omaportal-launcher/Cargo.toml",
     "crates/omaportal-unlock/Cargo.toml",
+    "crates/omaportal-ipad/Cargo.toml",
 )
 REQUIRED = {
     *LOCKS, "Cargo.toml", *CRATES,
@@ -165,11 +167,12 @@ def shader(dxbc):
     return dxbc[:4] == b"DXBC" and size == at == len(dxbc)
 
 
-# The only files that aren't text. scripts/dev/mac-icon and windows-icon make the first ones,
-# and windows/shaders/compile.ps1 makes the others.
+# The only files that aren't text. scripts/dev/mac-icon and windows-icon and ipad/bin/icon make
+# the first ones, and windows/shaders/compile.ps1 makes the others.
 BINARIES = {
     re.compile(r"crates/omaportal-host/mac/Omaportal\.icns"): mac_icon,
     re.compile(r"windows/omaportal\.ico"): windows_icon,
+    re.compile(r"ipad/Sources/Assets\.xcassets/AppIcon\.appiconset/icon\.png"): plain,
     re.compile(r"windows/shaders/\w+\.cso"): shader,
 }
 
@@ -198,7 +201,8 @@ def findings(names, release):
     if release and "LICENSE" not in names:
         yield "missing project license in public manifest"
     for name in sorted(names):
-        if (EXCLUDED.search(name) or name.lower().startswith("apple-session/")
+        known = any(place.fullmatch(name) for place in BINARIES)
+        if (EXCLUDED.search(name) and not known or name.lower().startswith("apple-session/")
                 or any(rule.search(name) for rule in RULES.values())):
             yield "excluded or sensitive path in public manifest (name withheld)"
             continue
@@ -225,12 +229,14 @@ def findings(names, release):
             if not any(hashlib.sha256(block).hexdigest() == OPUS_COPYING for block in blocks):
                 yield f"{name}: missing or changed Opus 1.6.1 COPYING"
         for number, line in enumerate(content.splitlines(), 1):
-            # Narrow exceptions for synthetic test inputs, a public specification URL and the
-            # name that Windows 10 and 11 have in manifests.
+            # Narrow exceptions for synthetic test inputs, an example, a public specification URL
+            # and the name that Windows 10 and 11 have in manifests.
             if name == "crates/omaportal-session/src/connection.rs" and 'for s in ["mac", "work_mac"' in line:
                 line = line.replace('"10.' '1.2.3"', '')
             if name == "crates/omaportal-session/src/pins/linux.rs":
                 line = line.replace("/home/" "A B%", "")
+            if name == "ipad/bin/config.example":
+                line = line.replace("/Users/" "you/", "")
             if name == "ARCHITECTURE.md":
                 line = re.sub(r"https://learn\.microsoft\.com/en-us/openspecs/windows_protocols/"
                               r"ms-rdpeclip/[a-f0-9-]{36}\b", "", line)

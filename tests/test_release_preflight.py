@@ -83,13 +83,13 @@ class Preflight(unittest.TestCase):
 
     def test_unpublishable_even_if_listed(self):
         for name in ["experiments/demo.rs", "benchmarks/timing.py", "apple-session/src/auth.rs",
-                     "apple-session/examples/alt.rs", "local.patch", ".env", "result.jsonl"]:
+                     "apple-session/examples/alt.rs", "local.patch", ".env", "result.jsonl", "ipad/icon.png"]:
             self.names.add(name)
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.touch()
         self.manifest()
-        self.assertEqual(self.check(failure="excluded").count("excluded"), 7)
+        self.assertEqual(self.check(failure="excluded").count("excluded"), 8)
 
     def test_only_icons_and_shaders_are_binary_files(self):
         name = "crates/omaportal-host/mac/Omaportal.icns"
@@ -110,7 +110,8 @@ class Preflight(unittest.TestCase):
             (self.root / name).write_bytes(bad)
             self.check(failure="binary")
         (self.root / name).write_bytes(icon)
-        for name in ("windows/omaportal.ico", "windows/shaders/quad_vs.cso"):
+        for name in ("windows/omaportal.ico", "windows/shaders/quad_vs.cso",
+                     "ipad/Sources/Assets.xcassets/AppIcon.appiconset/icon.png"):
             good, file = (ROOT / name).read_bytes(), self.root / name
             self.names.add(name)
             self.manifest()

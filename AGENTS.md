@@ -11,6 +11,8 @@ Omaportal opens the apps, windows or the whole desktop of another computer in wi
 - `crates/omaportal-sdl` — SDL for the viewer on macOS and Windows, built from its source without what we don't use. Linux has its own SDL.
 - `crates/omaportal-launcher` — GPUI application/window launcher (`omaportal-launcher`).
 - `crates/omaportal-unlock` — Clean-room MPL-2.0 remote Mac unlock (`omaportal-unlock`: RFB/SRP-6a + encrypted Screen Sharing control channel + dynamic HiDPI virtual display).
+- `crates/omaportal-ipad` — The Rust half of the iPad and iPhone app: SSH without a program for it (`russh`), the connection and its protocol, for Swift through `include/omaportal.h`.
+- `ipad/` — The app itself in SwiftUI, an XcodeGen project. It isn't part of the releases.
 - `linux/` — Installed helper scripts and desktop/systemd files (`omaportal-tray`, `omaportal-notifications`, `omaportal-saved`, `omaportal-manager.service`, `omaportal.desktop`).
 - `windows/` — Icon, manifest and resources of the programs for Windows, GPUI's compiled shaders, and the wrapper of `rustc` that puts them where GPUI looks when Linux builds it.
 
@@ -21,6 +23,7 @@ Omaportal opens the apps, windows or the whole desktop of another computer in wi
 - **Linux (remote deploy to a Linux box over SSH):** `./scripts/dev/deploy <host>` (rsyncs source, builds release binaries, runs tests, installs into `~/.local/{bin,lib/omaportal}`).
   - Full Linux verification: `cargo test --locked -p omaportal-proto -p omaportal-session -p omaportal-host -p omaportal-client -p omaportal-launcher -p omaportal-unlock`, `cargo clippy --locked --all-targets -p omaportal-proto -p omaportal-session -p omaportal-host -p omaportal-client -p omaportal-launcher -p omaportal-unlock -- -D warnings`, `python3 -m unittest discover -s tests`, `./tests/tray`, `./tests/notifications`, `./tests/firewall`, `./tests/install-linux`, and after a release build `./tests/setup`, `./tests/stream`, `./tests/doctor` and `python3 -B tests/manager.py`.
 - **Windows (built on Linux, run in a VM):** `./scripts/dev/windows aarch64|x86_64 build|test --no-run …`, and `./packaging/windows DIRECTORY` for the packages. [docs/windows.md](docs/windows.md#build-it-yourself) says what that takes. The tests of `-proto`, `-session`, `-host`, `-client` and `-launcher` run there. The manager and `-unlock` aren't ported.
+- **iPad and iPhone (built on a Mac with Xcode and XcodeGen):** with `ipad/bin/config` made of `ipad/bin/config.example`, `./ipad/bin/build sim|device` copies the tree to that Mac and builds there. `cargo test --locked -p omaportal-ipad` tests the Rust half, and `ipad/Tests/run SIMULATOR` on that Mac the app against a made-up host.
 - **Release manifest & preflight:** Every tracked file in git must match `scripts/alpha-source.files` (sorted with `LC_ALL=C`). Run `python3 scripts/release-preflight --release` after adding, renaming, or removing any tracked file.
 
 ## Hard invariants
