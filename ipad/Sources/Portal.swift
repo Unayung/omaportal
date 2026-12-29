@@ -45,6 +45,10 @@ struct Portal: View {
     @State private var keyboard = 0
     @State private var held = 0
     @AppStorage("muted") private var muted = false
+    /// Whether the picture has the bar's place. Then the bar is only shown for a moment.
+    @AppStorage("full") private var full = false
+    @State private var shown = false
+    @State private var stirred = 0
     /// Whether a controller plays there. In another app, it would type.
     @AppStorage private var plays: Bool
     @State private var pad = Pad.here
@@ -58,6 +62,26 @@ struct Portal: View {
     private var narrow: Bool { width == .compact && height == .regular }
 
     var body: some View {
+        VStack(spacing: 0) {
+            if !full { bar }
+            Screen(json: store.json(target.machine), target: target, status: status, keyboard: keyboard, muted: muted, plays: pad && plays, held: $held) { dismiss() }
+                .id(attempt)
+                .overlay { if let note = status.note { card(note) } }
+        }
+        // An iPhone's camera would cover some of it.
+        .ignoresSafeArea(.container, edges: full && Style.device == "iPad" ? .all : [])
+        .overlay(alignment: .top) { if full { hidden } }
+        .background(.black)
+        .statusBarHidden()
+        .persistentSystemOverlays(.hidden)
+        .onChange(of: store.returns) { retry() }
+        // One may have come while this opened.
+        .onAppear { pad = Pad.here }
+        .onReceive(NotificationCenter.default.publisher(for: .GCControllerDidConnect)) { _ in pad = Pad.here }
+        .onReceive(NotificationCenter.default.publisher(for: .GCControllerDidDisconnect)) { _ in pad = Pad.here }
+    }
+
+    private var bar: some View {
         VStack(spacing: 0) {
             HStack(spacing: narrow ? 6 : 14) {
                 Button { dismiss() } label: { Image(systemName: "chevron.left").frame(width: 34, height: 34) }
@@ -78,6 +102,8 @@ struct Portal: View {
                     .accessibilityLabel(muted ? "Sound on" : "Sound off")
                 Button { keyboard += 1 } label: { Image(systemName: "keyboard").frame(width: 34, height: 34) }
                     .accessibilityLabel("Keyboard")
+                Button { (full, shown) = (!full, false) } label: { Image(systemName: full ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right").frame(width: 34, height: 34) }
+                    .accessibilityLabel(full ? "Keep the bar" : "Hide the bar")
             }
             .padding(.horizontal, 12)
             .frame(height: 44)
@@ -89,18 +115,26 @@ struct Portal: View {
                     .frame(maxWidth: .infinity, alignment: .trailing)
                     .background(Style.background)
             }
-            Screen(json: store.json(target.machine), target: target, status: status, keyboard: keyboard, muted: muted, plays: pad && plays, held: $held) { dismiss() }
-                .id(attempt)
-                .overlay { if let note = status.note { card(note) } }
         }
-        .background(.black)
-        .statusBarHidden()
-        .persistentSystemOverlays(.hidden)
-        .onChange(of: store.returns) { retry() }
-        // One may have come while this opened.
-        .onAppear { pad = Pad.here }
-        .onReceive(NotificationCenter.default.publisher(for: .GCControllerDidConnect)) { _ in pad = Pad.here }
-        .onReceive(NotificationCenter.default.publisher(for: .GCControllerDidDisconnect)) { _ in pad = Pad.here }
+    }
+    /// Over the picture, whose size stays, so the window over there does, too.
+    @ViewBuilder private var hidden: some View {
+        if shown || status.news != nil {
+            bar
+                .contentShape(.rect)
+                .simultaneousGesture(TapGesture().onEnded { stirred += 1 })
+                .task(id: [stirred, held]) {
+                    try? await Task.sleep(for: .seconds(4))
+                    // What the bar holds still waits for its key.
+                    if !Task.isCancelled, held == 0 { shown = false }
+                }
+        } else {
+            Button { shown = true } label: {
+                Capsule().fill(.white.opacity(0.4)).stroke(.black.opacity(0.4)).frame(width: 44, height: 5).frame(width: 88, height: 20).contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Show the bar")
+        }
     }
 
     @ViewBuilder private var keys: some View {

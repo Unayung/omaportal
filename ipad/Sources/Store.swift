@@ -28,6 +28,7 @@ final class Store {
         #if DEBUG
         if let test = ProcessInfo.processInfo.environment["OMAPORTAL_TEST"],
            let machine = try? JSONDecoder().decode(TestMachine.self, from: Data(test.utf8)) {
+            UserDefaults.standard.removeObject(forKey: "full")
             machines = [Machine(name: "Test", host: machine.host, port: machine.port, user: machine.user, known: machine.known)]
         }
         #endif

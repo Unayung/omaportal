@@ -145,4 +145,33 @@ final class ClipboardTests: XCTestCase {
         sleep(4)
         hears()
     }
+    /// The bar goes away, comes for a moment, and stays again, all with the same connection.
+    func testFull() {
+        let keyboard = app.buttons["Keyboard"], handle = app.buttons["Show the bar"]
+        let look = { [self] in
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        app.buttons["Hide the bar"].tap()
+        XCTAssertTrue(handle.waitForExistence(timeout: 2))
+        XCTAssertFalse(keyboard.exists)
+        look()
+        handle.tap()
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 2))
+        look()
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 6))
+        // It waits for the key.
+        handle.tap()
+        app.buttons["⌘"].tap()
+        sleep(5)
+        XCTAssertTrue(keyboard.exists)
+        press("r", [])
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 6))
+        handle.tap()
+        app.buttons["Keep the bar"].tap()
+        sleep(5)
+        XCTAssertTrue(keyboard.exists)
+        hears("C", "K 15 8")
+    }
 }

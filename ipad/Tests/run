@@ -50,6 +50,7 @@ try ClipboardTests/testShortcutsOfAMac "0.4.4 offer files text"
 try ClipboardTests/testClosingOnAMac "0.4.4 offer files text"
 try ClipboardTests/testClosingOnOmarchy "0.4.4 offer files text linux"
 try ClipboardTests/testClosingOnWindows "0.4.4 offer files text linux windows"
+try ClipboardTests/testFull "0.4.4 offer files text"
 try PadTests ""
 try ClipboardTests/testController "0.4.4 offer files text"
 [ -n "$2" ] && xcrun xcresulttool export attachments --path $T/testAsksTwice.xcresult --output-path "$2" > /dev/null
