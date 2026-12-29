@@ -18,9 +18,9 @@ def note(text):
         f.write(text + "\n")
 
 
-def record(kind, number, data):
+def record(kind, change, data, number=1):
     with turn:
-        out.write(kind + struct.pack(">IQQQIII", len(data), 1, number, 0, len(data), 0, 0) + data)
+        out.write(kind + struct.pack(">IQQQIII", len(data), number, change, 0, len(data), 0, 0) + data)
         out.flush()
 
 
@@ -38,11 +38,12 @@ def tone():
     begin = time.monotonic()
     for number in range(1, 60 * 50):
         if not muted:
-            record(b"AUD2", number, part)
+            record(b"AUD2", 0, part, number)
         time.sleep(max(0, begin + number / 50 - time.monotonic()))
 
 
 def pictures():
+    global still
     while line := host.stdout.readline():
         with turn:
             if line.startswith(b"PORTAL2 "):
@@ -56,8 +57,16 @@ def pictures():
             break
     while head := host.stdout.read(44):
         data = host.stdout.read(struct.unpack(">I", head[4:8])[0])
+        if head[:4] == b"VID2" and still:
+            number, whole, before = struct.unpack(">8xQ16xII4x", head)
+            if before + len(data) == whole:
+                tell(f"A {number} 0\n".encode())
+            if number > 1:
+                continue
         if head[:4] == b"cap2":
             data = open(folder + "/able", "rb").read().strip()
+            # As most windows, it never changes then. The pattern does, so nobody else hears of that.
+            still = b"still" in data
             if b"tone" in data:
                 threading.Thread(target=tone, daemon=True).start()
             size = struct.pack(">I", len(data))
@@ -67,12 +76,13 @@ def pictures():
             out.flush()
 
 
-upload, offered, muted = b"", 0, False
+upload, offered, muted, still = b"", 0, False, False
 threading.Thread(target=pictures, daemon=True).start()
 while line := sys.stdin.buffer.readline():
     words = line.decode().split()
     if words[0] in ("PING", "A"):
-        tell(line)
+        if words[0] == "PING" or not still:
+            tell(line)
     elif words[0] == "X":
         upload = (upload if words[3] != "0" else b"") + sys.stdin.buffer.read(int(words[4]))
     elif words[0] in ("COMMIT", "GIVE"):

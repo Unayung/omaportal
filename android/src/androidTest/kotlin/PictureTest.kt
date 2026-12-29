@@ -355,6 +355,24 @@ class PictureTest : Rig() {
         Store(context).flag("muted", false)
     }
 
+    /** The one of the search would cover the picture, and later the one of the picture the list. */
+    @Test
+    fun putsTheKeyboardAway() {
+        fun shown() = "mInputShown=true" in device.executeShellCommand("dumpsys input_method")
+        launch("0.4.7 offer files text linux")
+        val game = text("My game", 15)
+        find(By.clazz("android.widget.EditText")).click()
+        eventually(true, ::shown)
+        game.click()
+        ready()
+        eventually(false, ::shown)
+        named("Keyboard").click()
+        eventually(true, ::shown)
+        named("Close").click()
+        text("My game", 15)
+        eventually(false, ::shown)
+    }
+
     /** Another app is in front for a while. Then there is a new connection to the same. */
     @Test
     fun comesBack() {
@@ -374,6 +392,29 @@ class PictureTest : Rig() {
         // The first only takes the keyboard off the screen, which came with the key above.
         if (!device.wait(Until.hasObject(By.text("My game")), 2000)) device.pressBack()
         text("My game")
+    }
+
+    /** There is only one picture as long as nothing happens in a window. */
+    @Test
+    fun still() {
+        launch("0.4.7 offer files text linux still")
+        text("My game", 15).click()
+        text("Super W", 15)
+        assertFalse(device.hasObject(By.text("Connecting…")))
+    }
+
+    /** Past SSH. The bar only has room to say so on its side. */
+    @Test
+    fun quic() {
+        device.setOrientationLandscape()
+        try {
+            launch("0.4.7 quic")
+            text("My game", 15).click()
+            find(By.textStartsWith("QUIC · "), 15)
+            gone(By.text("Connecting…"))
+        } finally {
+            device.unfreezeRotation()
+        }
     }
 
     /** The other way around, it is still the same connection, which gets the new size. */

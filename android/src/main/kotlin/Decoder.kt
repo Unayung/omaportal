@@ -39,6 +39,24 @@ class Decoder(private val hears: Hears) {
     private val inputs = ArrayDeque<Int>()
     private var first = false
 
+    /** Brings the last picture out of a decoder that keeps some, see Format.again. */
+    private var pushes = 0
+    private val push = object : Runnable {
+        override fun run() {
+            val codec = codec ?: return
+            // None needs more than 16 at once.
+            if (inside.isEmpty() || pushes == 16) return
+            if (inputs.isNotEmpty()) {
+                val picture = format!!.again() ?: return
+                val index = inputs.removeFirst()
+                pushes++
+                codec.getInputBuffer(index)!!.put(picture)
+                codec.queueInputBuffer(index, 0, picture.size, inside.last().stamp + pushes, 0)
+            }
+            handler.postDelayed(this, 10)
+        }
+    }
+
     /** Returns once nothing uses the old one anymore. */
     fun show(on: Surface?) {
         val done = CountDownLatch(1)
@@ -128,10 +146,13 @@ class Decoder(private val hears: Hears) {
             val index = inputs.removeFirst()
             inside.addLast(frame)
             val room = codec.getInputBuffer(index)!!
-            if (room.capacity() < frame.data.size) return fail()
-            Format.mark(frame.data)
-            room.put(frame.data)
-            codec.queueInputBuffer(index, 0, frame.data.size, frame.stamp, if (alone) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+            val data = format!!.ready(frame.data)
+            if (room.capacity() < data.size) return fail()
+            room.put(data)
+            codec.queueInputBuffer(index, 0, data.size, frame.stamp, if (alone) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+            pushes = 0
+            handler.removeCallbacks(push)
+            handler.postDelayed(push, PATIENCE)
         }
     }
 
@@ -170,5 +191,10 @@ class Decoder(private val hears: Hears) {
         override fun onError(from: MediaCodec, e: MediaCodec.CodecException) {
             if (from === codec) fail()
         }
+    }
+
+    private companion object {
+        /** Most decoders need less for a picture, in milliseconds. */
+        const val PATIENCE = 40L
     }
 }

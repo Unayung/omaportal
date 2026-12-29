@@ -15,7 +15,10 @@ case "\$asked" in
   begin*) echo "\${asked#begin }" > $T/able; : > $T/log; exit ;;
   log) exec cat $T/log ;;
   catalog) ;;
-  "quic "*) echo NO; exit ;;
+  "quic "*)
+    # Past host.py, so nothing hears what the app does then.
+    grep -q quic $T/able && exec $host --bridge \${asked%% control *} control pattern 1280 720 20
+    echo NO; exit ;;
   *" control "*) exec python3 $here/host.py $T "$host --bridge \${asked%% control *} control pattern 1280 720 20" ;;
   "quit "*) echo "\$asked" >> $T/log; echo OK; exit ;;
   *) echo "FAIL2 unknown Not here: \$asked"; exit 1 ;;

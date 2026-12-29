@@ -463,6 +463,19 @@ class Picture(
     /** One that waits for its letter. */
     private var accent = 0
 
+    /** The ones that no input method has seen. */
+    private val early = mutableSetOf<Int>()
+
+    /**
+     * An input method doesn't know what the bar holds, and would compose with the letter. All
+     * others go through it, so that they stay in order.
+     */
+    override fun onKeyPreIme(code: Int, e: KeyEvent) = when (e.action) {
+        KeyEvent.ACTION_DOWN -> (code in early || held != 0 && status.composing.isEmpty()) && onKeyDown(code, e).also { if (it) early += code }
+        KeyEvent.ACTION_UP -> early.remove(code) && onKeyUp(code, e)
+        else -> false
+    }
+
     override fun onKeyDown(code: Int, e: KeyEvent): Boolean {
         if (pad.key(e)) return true
         val flags = Keys.flags(e.metaState)
@@ -568,12 +581,15 @@ class Picture(
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         requestFocus()
+        // The one of the search would stay and cover the picture, and later this one the list.
+        keyboard(false)
         context.getSystemService(InputManager::class.java).registerInputDeviceListener(this, main)
         status.pad = Pad.here
     }
 
     override fun onDetachedFromWindow() {
         context.getSystemService(InputManager::class.java).unregisterInputDeviceListener(this)
+        keyboard(false)
         super.onDetachedFromWindow()
     }
 

@@ -3,7 +3,6 @@ package io.github.unayung.omaportal
 import android.content.res.Resources
 import android.graphics.Color.TRANSPARENT
 import android.media.AudioManager
-import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -32,10 +31,6 @@ class App : ComponentActivity() {
         enableEdgeToEdge(SystemBarStyle.dark(TRANSPARENT), SystemBarStyle.dark(TRANSPARENT))
         super.onCreate(savedInstanceState)
         volumeControlStream = AudioManager.STREAM_MUSIC
-        // The shortcuts of a keyboard are for the computer whose picture is here.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA && Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.BAKLAVA_1) {
-            window.attributes = window.attributes.apply { setKeyboardCaptureEnabled(true) }
-        }
         store = Store(applicationContext)
         val clipboard = Clipboard(applicationContext)
         setContent {

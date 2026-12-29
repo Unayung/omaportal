@@ -298,6 +298,7 @@ crates/omaportal-unlock/src/probe.rs
 crates/omaportal-unlock/src/service.rs
 crates/omaportal-unlock/src/tunnel.rs
 docs/adaptive.md
+docs/android.md
 docs/compatibility.md
 docs/decoder.md
 docs/install.md

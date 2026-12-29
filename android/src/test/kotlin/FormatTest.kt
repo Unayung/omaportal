@@ -45,11 +45,34 @@ class FormatTest {
         assertFalse(hevc.standsAlone("000000030201af".hexToByteArray()))
     }
 
+    /** The numbers of the pictures have 15 bits here, and come after three more. */
     @Test
-    fun startCodes() {
-        val picture = "0000000265b80000000361aabb".hexToByteArray()
-        Format.mark(picture)
-        assertEquals("0000000165b80000000161aabb", picture.toHexString())
+    fun repeatsAPicture() {
+        val linux = Format(format(0, "6742c0208c6805005ba6a0202020f08846a0", "68ce3c80"))
+        fun ready(vararg units: String) = linux.ready(format(0, *units).drop(1).toByteArray()).toHexString()
+        assertEquals("0000000165b8000411fffe3f000000016500782e00010479", ready("65b8000411fffe3f", "6500782e00010479"))
+        assertEquals("0000000161e0007e411f", ready("61e0007e411f"))
+        assertEquals("00000001619a00085000e118", linux.again()?.toHexString())
+        assertEquals("00000001619a000c5000e118", linux.again()?.toHexString())
+        // It was the third, and now it is the fifth.
+        assertEquals("0000000161e0013e437e00000300", ready("61e000be437e00000300"))
+        // The next that needs no others begins anew.
+        ready("65b8000411fffe3f")
+        assertEquals("0000000161e0007e411f", ready("61e0007e411f"))
+        // Nothing refers to this one.
+        ready("01e000be437e")
+        assertEquals(null, linux.again())
+    }
+
+    @Test
+    fun onlyRepeatsWhatItKnows() {
+        // Of a Mac, with arithmetic coding.
+        val mac = Format(format(0, "27640020ac13146014016e9a81010083c20109a0", "28ee3cb0"))
+        assertEquals("0000000125b80400", mac.ready("0000000425b80400".hexToByteArray()).toHexString())
+        assertEquals(null, mac.again())
+        val hevc = Format(format(1, "42010101600000030090000003000003005da00240802f1c9e592a4932bc05a020000003002000000303c1"))
+        assertEquals("000000012601af", hevc.ready("000000032601af".hexToByteArray()).toHexString())
+        assertEquals(null, hevc.again())
     }
 
     @Test

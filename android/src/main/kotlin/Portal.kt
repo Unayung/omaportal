@@ -1,5 +1,6 @@
 package io.github.unayung.omaportal
 
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
@@ -104,6 +105,7 @@ fun Portal(store: Store, clipboard: Clipboard, target: Target, leave: () -> Unit
     val title = remember { mutableStateOf(target.title) }
     BackHandler(onBack = leave)
     WithoutSystemBars()
+    WithShortcuts()
     key(attempt, store.returns) {
         val context = LocalContext.current
         val status = remember { Status(title) }
@@ -134,6 +136,20 @@ private fun WithoutSystemBars() {
         if (front) bars.hide(WindowInsetsCompat.Type.systemBars())
     }
     DisposableEffect(bars) { onDispose { bars.show(WindowInsetsCompat.Type.systemBars()) } }
+}
+
+/** Those of a keyboard are for the computer whose picture is here, and not for Android. */
+@Composable
+private fun WithShortcuts() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA || Build.VERSION.SDK_INT_FULL < Build.VERSION_CODES_FULL.BAKLAVA_1) return
+    val window = LocalActivity.current!!.window
+    fun capture(on: Boolean) {
+        window.attributes = window.attributes.apply { setKeyboardCaptureEnabled(on) }
+    }
+    DisposableEffect(window) {
+        capture(true)
+        onDispose { capture(false) }
+    }
 }
 
 @Composable

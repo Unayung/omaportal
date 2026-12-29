@@ -5,6 +5,7 @@ import android.os.Build
 import android.view.InputDevice
 import androidx.test.uiautomator.By
 import java.io.FileOutputStream
+import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -159,6 +160,14 @@ class DevicesTest : Rig() {
             hears("K 53 1 0 0", "K 53 0 0 0")
             // The one on the screen stays away, and so the picture keeps its size.
             assertEquals(1, log().count { it.startsWith("S ") })
+            // In the list, Android has all of them.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA && Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.BAKLAVA_1) {
+                fun captured() = with(AtomicBoolean()) { app!!.onActivity { set(it.window.attributes.hasKeyboardCapture()) }; get() }
+                assertTrue(captured())
+                named("Close").click()
+                text("My game")
+                eventually(false, ::captured)
+            }
         }
     }
 

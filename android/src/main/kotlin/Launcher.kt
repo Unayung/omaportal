@@ -39,6 +39,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -74,6 +75,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -447,9 +449,12 @@ private fun Editor(store: Store, old: Machine, done: (Machine?) -> Unit) {
             Field("Address, such as mini.local", machine.host, KeyboardType.Uri) { machine = machine.copy(host = it.trim()) }
             Field("User name there", machine.user) { machine = machine.copy(user = it.trim()) }
             Field("Port", port, KeyboardType.Number) { port = it }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.fillMaxWidth().toggleable(machine.windows, role = Role.Switch) { machine = machine.copy(windows = it) }.padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text("It runs Windows", Modifier.weight(1f))
-                Switch(machine.windows, { machine = machine.copy(windows = it) }, Modifier.semantics { contentDescription = "It runs Windows" })
+                Switch(machine.windows, null)
             }
             Text("Key of this ${Style.device}", Modifier.padding(top = 8.dp), Style.faint, fontSize = 13.sp, fontWeight = FontWeight.Medium)
             KeyCard(store)

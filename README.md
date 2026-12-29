@@ -29,6 +29,7 @@ with its sound](https://github.com/Unayung/omaportal/raw/media/mac-and-windows-o
 | macOS | [Yes](docs/install.md#use-other-computers-from-a-mac) | Yes |
 | Windows 11 | [Yes, new](docs/windows.md) | [Yes, new](docs/windows.md#open-its-windows-elsewhere), without sound |
 | iPad and iPhone | [Yes, new](docs/ipad.md) | No |
+| Android | [Yes, new](docs/android.md), only tried in an emulator | No |
 
 On Linux, Omaportal wears the theme of [Omarchy](https://omarchy.org), and works on other
 Wayland desktops, too. It isn't an official part of Omarchy.

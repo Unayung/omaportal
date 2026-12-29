@@ -11,6 +11,8 @@ plugins {
 }
 
 val oldest = 29
+/** Those that the Rust half is built for. The emulator on a PC wants the second one. */
+val processors = mapOf("arm64-v8a" to "aarch64-linux-android", "x86_64" to "x86_64-linux-android")
 /** What Git says, or nothing if this isn't a checkout. */
 fun git(vararg words: String) = providers.exec {
     commandLine("git", *words)
@@ -27,6 +29,8 @@ android {
         applicationId = "io.github.unayung.omaportal"
         minSdk = oldest
         targetSdk = 37
+        // Libraries of others are there for more, but the app would only crash on those.
+        ndk { abiFilters += processors.keys }
         val workspace = file("../Cargo.toml").readText()
         versionName = Regex("^version = \"(.+)\"$", RegexOption.MULTILINE).find(workspace)!!.groupValues[1]
         versionCode = git("rev-list", "--count", "HEAD").get().toIntOrNull() ?: 1
@@ -83,8 +87,7 @@ abstract class Cargo @Inject constructor(private val run: ExecOperations) : Defa
 androidComponents {
     onVariants { variant ->
         val cargo = tasks.register<Cargo>("cargo${variant.name.replaceFirstChar { it.uppercase() }}") {
-            // The emulator on a PC wants the second one.
-            targets = mapOf("arm64-v8a" to "aarch64-linux-android", "x86_64" to "x86_64-linux-android")
+            targets = processors
             oldest = project.extensions.getByType<com.android.build.api.dsl.ApplicationExtension>().defaultConfig.minSdk!!
             ndk = sdkComponents.ndkDirectory
             workspace = layout.projectDirectory.dir("..")
