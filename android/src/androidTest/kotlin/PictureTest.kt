@@ -194,6 +194,24 @@ class PictureTest : Rig() {
         hears("B 0 1 1 2", "B 0 0 1 2")
     }
 
+    /** The one of Gboard for Zhuyin passes the second one of a very short press on first. */
+    @Test
+    fun staysUpAfterAnInputMethod() {
+        open()
+        onMain {
+            val picture = picture()
+            val (down, up) = listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP).map { KeyEvent(it, KeyEvent.KEYCODE_ESCAPE) }
+            picture.dispatchKeyEventPreIme(down)
+            picture.dispatchKeyEventPreIme(up)
+            picture.dispatchKeyEvent(up)
+            picture.dispatchKeyEvent(down)
+        }
+        hears("K 53 1 0 0", "K 53 0 0 0")
+        // A keyboard on the screen may repeat one without letting go. Omarchy only takes a new one.
+        onMain { for (count in 0..2) picture().dispatchKeyEvent(KeyEvent(0, 0, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL, count)) }
+        hears(*Array(6) { "K 51 ${1 - it % 2} 0 0" })
+    }
+
     @Test
     fun writes() {
         open()

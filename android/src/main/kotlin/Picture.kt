@@ -460,6 +460,9 @@ class Picture(
     /** The ones that are down, by their numbers here. */
     private val down = mutableMapOf<Int, Keys.Key>()
 
+    /** The ones that somebody holds, which can be up again before an input method has passed them on. */
+    private val pressed = mutableSetOf<Int>()
+
     /** One that waits for its letter. */
     private var accent = 0
 
@@ -471,9 +474,30 @@ class Picture(
      * others go through it, so that they stay in order.
      */
     override fun onKeyPreIme(code: Int, e: KeyEvent) = when (e.action) {
-        KeyEvent.ACTION_DOWN -> (code in early || held != 0 && status.composing.isEmpty()) && onKeyDown(code, e).also { if (it) early += code }
-        KeyEvent.ACTION_UP -> early.remove(code) && onKeyUp(code, e)
+        KeyEvent.ACTION_DOWN -> {
+            pressed += code
+            (code in early || held != 0 && status.composing.isEmpty()) && onKeyDown(code, e).also { if (it) early += code }
+        }
+        KeyEvent.ACTION_UP -> {
+            pressed -= code
+            early.remove(code) && onKeyUp(code, e)
+        }
         else -> false
+    }
+
+    private fun press(code: Int, key: Keys.Key, e: KeyEvent) {
+        // What repeats is only known there if its first one was, too.
+        val again = down.put(code, key) != null && e.repeatCount > 0
+        stroke(key.code, true, again, key.flags)
+        if (code !in pressed) release(code, e)
+    }
+
+    private fun release(code: Int, e: KeyEvent): Boolean {
+        val key = down.remove(code) ?: return false
+        // What types something keeps its Shift.
+        val typed = code !in Keys.special && code !in Keys.modifiers
+        stroke(key.code, false, false, if (typed) key.flags else Keys.flags(e.metaState))
+        return true
     }
 
     override fun onKeyDown(code: Int, e: KeyEvent): Boolean {
@@ -482,8 +506,7 @@ class Picture(
         val shortcut = (flags or held) and (Keys.CONTROL or Keys.OPTION or Keys.COMMAND) != 0
         if (shortcut || code in Keys.special || code in Keys.modifiers) {
             val key = Keys.code(code, e.keyCharacterMap[code, 0].toChar()) ?: return super.onKeyDown(code, e)
-            down[code] = Keys.Key(key, flags)
-            stroke(key, true, e.repeatCount > 0, flags)
+            press(code, Keys.Key(key, flags), e)
             return true
         }
         val typed = e.unicodeChar
@@ -496,23 +519,11 @@ class Picture(
         accent = 0
         val text = String(Character.toChars(if (both != 0) both else typed))
         val key = text.singleOrNull()?.let(Keys::key)
-        if (key != null) {
-            down[code] = key
-            stroke(key.code, true, e.repeatCount > 0, key.flags)
-        } else {
-            type(text)
-        }
+        if (key != null) press(code, key, e) else type(text)
         return true
     }
 
-    override fun onKeyUp(code: Int, e: KeyEvent): Boolean {
-        if (pad.key(e)) return true
-        val key = down.remove(code) ?: return super.onKeyUp(code, e)
-        // What types something keeps its Shift.
-        val typed = code !in Keys.special && code !in Keys.modifiers
-        stroke(key.code, false, false, if (typed) key.flags else Keys.flags(e.metaState))
-        return true
-    }
+    override fun onKeyUp(code: Int, e: KeyEvent) = pad.key(e) || release(code, e) || super.onKeyUp(code, e)
 
     /** What may paste together with V. */
     private val pastes get() = Keys.COMMAND or if ("linux" in able) Keys.CONTROL else 0
