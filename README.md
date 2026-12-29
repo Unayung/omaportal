@@ -6,6 +6,7 @@ of their own, so that they don't make `main` and the source in every installatio
 | Film | Moving picture | Film to download |
 | --- | --- | --- |
 | One Omarchy desktop with LINE from macOS and File Explorer from Windows 11 | [avif](mac-and-windows-on-omarchy.avif) | [mp4 with sound](mac-and-windows-on-omarchy.mp4) |
+| Xcode, Paint of Windows 11, an Omarchy desktop and a racing game on an iPad and an iPhone | [avif](omaportal-on-ipad.avif) | [mp4 with sound](omaportal-on-ipad.mp4) |
 | LINE and Keynote on Omarchy, through a portal | [avif](portal-line-keynote.avif) | [mp4 with sound](portal-line-keynote.mp4) |
 | Edit on Omarchy, run on a Mac | [avif](edit-on-omarchy-run-on-mac.avif) | [mp4](edit-on-omarchy-run-on-mac.mp4) |
 | Omarchy apps on a Mac | [avif](omarchy-apps-on-a-mac.avif) | [mp4](omarchy-apps-on-a-mac.mp4) |
@@ -17,9 +18,14 @@ desktop](mac-with-omarchy.jpg), and [Windows 11 with two Omarchy
 apps](windows-with-omarchy-apps.jpg).
 
 The portals, the sparks, the flying pictures, the moves of the camera, the labels, the
-sound and the Mac's desktop of the first two films are effects. What happens inside their
+sound and the Mac's desktop of the first three films are effects. What happens inside their
 windows was recorded for real, with the waiting cut out. LINE and File Explorer were
 recorded one after the other, and Windows 11 ran in a virtual machine.
 
-LINE, Keynote, Safari, the iPhone and Windows belong to their makers, who have nothing
-to do with Omaportal.
+In the film with the iPad, the two devices, the controller and the marks of the fingers are
+effects, too. Its screens were recorded with the app in Apple's simulator, and the drawing
+in Paint plays twice as fast. The game is [SuperTuxKart](https://supertuxkart.net), which
+is free software.
+
+LINE, Keynote, Xcode, Safari, the iPad, the iPhone and Windows belong to their makers, who
+have nothing to do with Omaportal.
