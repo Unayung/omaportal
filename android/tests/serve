@@ -1,0 +1,40 @@
+#!/bin/sh
+# Stands in for a computer until it is stopped: serve FOLDER [HOST-BINARY]. Only this computer
+# can reach it, on $PORT or 2223, and only with a key from the file keys in that new folder. All
+# of its windows are the test pattern of a real host, and it also knows the requests "begin
+# ABILITIES" and "log".
+set -e
+T=$1 host=${2:-$HOME/.local/lib/omaportal/omaportal-host} here=$(cd "$(dirname "$0")" && pwd)
+mkdir "$T" && cd "$T" && T=$PWD
+ssh-keygen -q -t ed25519 -N '' -C "a test" -f host
+: > keys; : > log; echo "0.4.7 offer files text linux quit" > able
+cat > answer <<END
+#!/bin/sh
+asked="\${SSH_ORIGINAL_COMMAND##*omaportal }"
+case "\$asked" in
+  begin*) echo "\${asked#begin }" > $T/able; : > $T/log; exit ;;
+  log) exec cat $T/log ;;
+  catalog) ;;
+  "quic "*) echo NO; exit ;;
+  *" control "*) exec python3 $here/host.py $T "$host --bridge \${asked%% control *} control pattern 1280 720 20" ;;
+  "quit "*) echo "\$asked" >> $T/log; echo OK; exit ;;
+  *) echo "FAIL2 unknown Not here: \$asked"; exit 1 ;;
+esac
+game='{"id":1,"pid":1,"bundle":"game","title":"My game"},{"id":2,"pid":1,"bundle":"game","title":"Its settings"},'
+grep -q quit $T/log && game=
+echo '{"host":"'"\$(cat $T/able)"'","apps":{"game":{"name":"Game"},"notes":{"name":"Notes"},"closed":{"name":"Closed"}},"windows":['"\$game"'{"id":3,"pid":2,"bundle":"notes","title":"My notes"}]}'
+END
+chmod +x answer
+cat > conf <<END
+Port ${PORT:-2223}
+ListenAddress 127.0.0.1
+HostKey $T/host
+AuthorizedKeysFile $T/keys
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+UsePAM no
+StrictModes no
+ForceCommand $T/answer
+PidFile none
+END
+exec "$(command -v sshd)" -D -f $T/conf -E $T/sshd.log

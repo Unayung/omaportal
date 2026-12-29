@@ -23,6 +23,7 @@ LOCKS = {
         "omaportal-launcher",
         "omaportal-unlock",
         "omaportal-ipad",
+        "omaportal-android",
     },
 }
 CRATES = (
@@ -34,6 +35,7 @@ CRATES = (
     "crates/omaportal-launcher/Cargo.toml",
     "crates/omaportal-unlock/Cargo.toml",
     "crates/omaportal-ipad/Cargo.toml",
+    "crates/omaportal-android/Cargo.toml",
 )
 REQUIRED = {
     *LOCKS, "Cargo.toml", *CRATES,

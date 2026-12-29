@@ -9,6 +9,7 @@ members = [
     "crates/omaportal-launcher",
     "crates/omaportal-unlock",
     "crates/omaportal-ipad",
+    "crates/omaportal-android",
 ]
 
 [workspace.package]

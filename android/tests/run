@@ -1,0 +1,43 @@
+#!/bin/sh
+# Tries the app on an emulator against tests/serve: run SERIAL [TEST...], such as run
+# emulator-5554 PictureTest#touches. What the app has saved there is lost. Tests that fail leave
+# pictures of the screen in the folder $LOOK, if there is one.
+set -e
+cd "$(dirname "$0")/.." && export ANDROID_SERIAL=$1 PORT=${PORT:-2223} && shift
+T=$(mktemp -d)/host app=io.github.unayung.omaportal
+tests/serve $T & served=$!
+trap 'kill $served; rm -rf ${T%/host}; [ -z "$LOOK" ] || adb pull /sdcard/Android/data/$app/files/. "$LOOK" > /dev/null 2>&1' EXIT
+for apk in debug androidTest/debug; do adb install -r -t build/outputs/apk/$apk/*.apk > /dev/null; done
+# In this order, or what is left of its windows takes the first test with it.
+adb shell am force-stop $app && sleep 1 && adb shell pm clear $app > /dev/null
+# Android tells how to leave the full screen, but only once, and over the bar.
+adb shell settings put secure immersive_mode_confirmations confirmed
+kill -0 $served || { echo "Is port $PORT in use?"; exit 1; }
+return=$(printf '\r')
+# What an emulator calls this computer ends in .2.
+near=10.0.2
+try() { # OPTION...
+  adb shell am instrument -w -r -e user "$(id -un)" -e host $near.2 -e port $PORT -e print "$(ssh-keygen -lf $T/host.pub | cut -d' ' -f2)" "$@" \
+    $app.test/androidx.test.runner.AndroidJUnitRunner | while IFS= read -r said; do
+    said=${said%"$return"}
+    case $said in
+      "INSTRUMENTATION_STATUS: key="*) echo "${said#*key=}" >> $T/keys ;;
+      "INSTRUMENTATION_STATUS: class="*) class=${said##*.} ;;
+      "INSTRUMENTATION_STATUS: test="*) test=${said#*test=} ;;
+      "INSTRUMENTATION_STATUS: stack="*) why=${said#*stack=} ;;
+      *"at $app.$class.$test("*) at=${said##*(} ;;
+      "INSTRUMENTATION_STATUS_CODE: 0") echo "$class $test passed" ;;
+      "INSTRUMENTATION_STATUS_CODE: -"[34]) echo "$class $test skipped" ;;
+      "INSTRUMENTATION_STATUS_CODE: -"*) echo "$class $test FAILED (${at%)*}): $why" ;;
+      "OK ("* | "Tests run:"* | *"crashed"* | *"INSTRUMENTATION_FAILED"*) echo "$said" ;;
+    esac
+  done
+}
+# This adds the computer, for all others.
+try -e class $app.FirstTest | tee $T/first
+grep -q '^OK' $T/first || { echo "Without it, there is nothing to try."; exit 1; }
+if [ $# = 0 ]; then
+  try -e notClass $app.FirstTest
+else
+  try -e class $(printf "$app.%s\n" "$@" | paste -sd,)
+fi

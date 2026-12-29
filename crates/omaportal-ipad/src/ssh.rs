@@ -78,7 +78,8 @@ pub fn new_key() -> Result<String> {
 }
 pub fn public_half(key: &str) -> Result<String> {
     let mut public = PrivateKey::from_openssh(key)?.public_key().clone();
-    public.set_comment("omaportal-ipad");
+    let android = cfg!(target_os = "android");
+    public.set_comment(if android { "omaportal-android" } else { "omaportal-ipad" });
     Ok(public.to_openssh()?)
 }
 

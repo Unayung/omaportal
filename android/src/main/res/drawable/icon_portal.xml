@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A window on its way out of the portal, as in ipad/Omaportal.svg. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="0.154"
+        android:scaleY="0.154"
+        android:translateX="15.346"
+        android:translateY="14.576">
+        <path
+            android:pathData="M160 127A62 138 0 0 1 160 403A62 138 0 0 1 160 127Z"
+            android:fillColor="#0E0E14"
+            android:strokeWidth="24"
+            android:strokeColor="#0E0E14" />
+        <path
+            android:pathData="M160 118A62 138 0 0 1 160 394A62 138 0 0 1 160 118Z"
+            android:fillColor="#0E0E14"
+            android:strokeWidth="24"
+            android:strokeColor="#BB9AF7" />
+        <path
+            android:pathData="M140 187H396A20 20 0 0 1 416 207V323A20 20 0 0 1 396 343H140Z"
+            android:fillColor="#0E0E14" />
+        <path android:pathData="M140 178H396A20 20 0 0 1 416 198V314A20 20 0 0 1 396 334H140Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="140" android:startY="178" android:endX="416" android:endY="334">
+                    <item android:color="#7AA2F7" android:offset="0" />
+                    <item android:color="#7DCFFF" android:offset="1" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path android:pathData="M140 178H206V334H140Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="140" android:startY="0" android:endX="206" android:endY="0">
+                    <item android:color="#0E0E14" android:offset="0" />
+                    <item android:color="#000E0E14" android:offset="1" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path
+            android:pathData="M265 206H373A9 9 0 0 1 373 224H265A9 9 0 0 1 265 206Z"
+            android:fillColor="#0E0E14"
+            android:fillAlpha="0.35" />
+        <path
+            android:pathData="M265 240H329A9 9 0 0 1 329 258H265A9 9 0 0 1 265 240Z"
+            android:fillColor="#0E0E14"
+            android:fillAlpha="0.2" />
+    </group>
+</vector>
