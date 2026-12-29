@@ -51,11 +51,11 @@ class DevicesTest : Rig() {
             Thread.sleep(wait)
         }
 
-        /** Keys that are down together, and up again. */
+        /** Keys that are down together, and up again. In one go: a busy emulator can take so long
+         * from one command to the next that Android repeats the key, as if it were held. */
         fun press(vararg keys: Int) {
-            for (key in keys) does(Triple(KEY, key, 1))
-            for (key in keys.reversed()) does(Triple(KEY, key, 0))
-            Thread.sleep(200)
+            val events = keys.map { Triple(KEY, it, 1) } + keys.reversed().map { Triple(KEY, it, 0) }
+            does(*events.flatMap { listOf(it, Triple(0, 0, 0)) }.toTypedArray(), wait = 300)
         }
 
         override fun close() {

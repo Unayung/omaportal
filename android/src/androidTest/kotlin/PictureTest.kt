@@ -207,6 +207,19 @@ class PictureTest : Rig() {
             picture.dispatchKeyEvent(down)
         }
         hears("K 53 1 0 0", "K 53 0 0 0")
+        // One that has just started can be so slow that all is up again before it passes anything on.
+        onMain {
+            val picture = picture()
+            val held = KeyEvent.META_META_ON or KeyEvent.META_META_LEFT_ON
+            fun event(action: Int, code: Int, meta: Int) = KeyEvent(0, 0, action, code, 0, meta)
+            val events = listOf(
+                event(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_META_LEFT, held), event(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_W, held),
+                event(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_W, held), event(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_META_LEFT, 0),
+            )
+            events.forEach(picture::dispatchKeyEventPreIme)
+            events.forEach(picture::dispatchKeyEvent)
+        }
+        hears("K 55 1 0 8", "K 13 1 0 8", "K 13 0 0 8", "K 55 0 0 0")
         // A keyboard on the screen may repeat one without letting go. Omarchy only takes a new one.
         onMain { for (count in 0..2) picture().dispatchKeyEvent(KeyEvent(0, 0, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL, count)) }
         hears(*Array(6) { "K 51 ${1 - it % 2} 0 0" })

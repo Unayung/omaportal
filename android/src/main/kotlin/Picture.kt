@@ -479,7 +479,8 @@ class Picture(
             (code in early || held != 0 && status.composing.isEmpty()) && onKeyDown(code, e).also { if (it) early += code }
         }
         KeyEvent.ACTION_UP -> {
-            pressed -= code
+            // Super and its like stay down until those with them have been passed on, see onKeyUp.
+            if (code !in Keys.modifiers) pressed -= code
             early.remove(code) && onKeyUp(code, e)
         }
         else -> false
@@ -523,7 +524,10 @@ class Picture(
         return true
     }
 
-    override fun onKeyUp(code: Int, e: KeyEvent) = pad.key(e) || release(code, e) || super.onKeyUp(code, e)
+    override fun onKeyUp(code: Int, e: KeyEvent): Boolean {
+        pressed -= code
+        return pad.key(e) || release(code, e) || super.onKeyUp(code, e)
+    }
 
     /** What may paste together with V. */
     private val pastes get() = Keys.COMMAND or if ("linux" in able) Keys.CONTROL else 0
