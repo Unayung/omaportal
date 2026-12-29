@@ -243,7 +243,7 @@ private fun Contents(store: Store, machine: Machine, back: (() -> Unit)?, edit: 
             keyboardOptions = plain(),
         )
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(16.dp)) {
-            problem?.let { item("problem") { Trouble(store, it, near, { print -> store.put(machine.copy(known = print)) }) { tries++ } } }
+            problem?.let { item("problem") { Trouble(store, machine, it, near, { print -> store.put(machine.copy(known = print)) }) { tries++ } } }
             note?.let { item("note") { Text(it, Modifier.padding(vertical = 10.dp), Style.warning) } }
             if (catalog != null) {
                 val row = Row(catalog, quitting, ::quit) { request, title, follows ->
@@ -357,15 +357,17 @@ private fun rememberNear(): Near {
 }
 
 @Composable
-private fun Trouble(store: Store, problem: Problem, near: Near, trust: (String) -> Unit, retry: () -> Unit) {
+private fun Trouble(store: Store, machine: Machine, problem: Problem, near: Near, trust: (String) -> Unit, retry: () -> Unit) {
     val context = LocalContext.current
     Column(Modifier.fillMaxWidth().background(Style.card, RoundedCornerShape(16.dp)).padding(20.dp), Arrangement.spacedBy(12.dp)) {
         val print = problem.unknown ?: problem.changed
         if (print != null) {
             val new = problem.changed == null
+            // On Windows the file is closed to everybody but administrators.
+            val command = if (machine.windows) "ssh-keyscan -t ed25519 localhost | ssh-keygen -lf -" else "ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub"
             Title(if (new) "Is this your computer?" else "This isn't the computer it was before")
             Text(
-                if (new) "It says that its key has this fingerprint. On that computer, ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub shows it, too."
+                if (new) "It says that its key has this fingerprint. On that computer, $command shows it, too."
                 else "Its key has changed. That happens after its system was installed again, but it could also be another computer in between.",
                 color = Style.faint,
             )
