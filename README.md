@@ -24,7 +24,7 @@ recorded one after the other, and Windows 11 ran in a virtual machine.
 
 In the film with the iPad, the two devices, the controller and the marks of the fingers are
 effects, too. Its screens were recorded with the app in Apple's simulator, and the drawing
-in Paint plays twice as fast. The game is [SuperTuxKart](https://supertuxkart.net), which
+in Paint plays twice as fast. The game is [SuperTuxKart](https://github.com/supertuxkart/stk-code), which
 is free software.
 
 LINE, Keynote, Xcode, Safari, the iPad, the iPhone and Windows belong to their makers, who
