@@ -1,0 +1,41 @@
+import XCTest
+
+/// Against a made-up host, see ipad/Tests/run.
+final class QuitTests: XCTestCase {
+    private func launch() -> XCUIApplication {
+        let app = XCUIApplication(), given = ProcessInfo.processInfo.environment
+        app.launchEnvironment["OMAPORTAL_TEST"] = given["MACHINE"]
+        app.launchEnvironment["OMAPORTAL_TEST_KEY"] = given["KEY"]!.replacingOccurrences(of: "|", with: "\n")
+        app.launch()
+        return app
+    }
+    private var asked: String { (try? String(contentsOfFile: ProcessInfo.processInfo.environment["LOG"]!, encoding: .utf8)) ?? "" }
+
+    func testAsksTwice() throws {
+        let app = launch()
+        XCTAssertTrue(app.staticTexts["My game"].waitForExistence(timeout: 15))
+        let quit = app.buttons.matching(identifier: "Quit")
+        // Two windows of the game, the game and the notes with a window. Not the closed app.
+        XCTAssertEqual(quit.count, 5)
+        quit.element(boundBy: 0).doubleTap()
+        XCTAssertTrue(app.staticTexts["This closes all 2 windows of Game."].waitForExistence(timeout: 3))
+        XCTAssertEqual(asked, "")
+        // Another row asks for itself. It is the first one now that still says Quit.
+        quit.element(boundBy: 0).tap()
+        XCTAssertEqual(app.buttons.matching(identifier: "Really quit").count, 1)
+        XCTAssertEqual(asked, "")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.lifetime = .keepAlways
+        add(shot)
+        app.buttons["Really quit"].tap()
+        XCTAssertTrue(app.staticTexts["My game"].waitForNonExistence(timeout: 8))
+        XCTAssertEqual(asked, "quit game\n")
+        XCTAssertTrue(app.staticTexts["My notes"].exists)
+    }
+
+    func testOlderHost() throws {
+        let app = launch()
+        XCTAssertTrue(app.staticTexts["My game"].waitForExistence(timeout: 15))
+        XCTAssertEqual(app.buttons.matching(identifier: "Quit").count, 0)
+    }
+}

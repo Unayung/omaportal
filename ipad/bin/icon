@@ -1,0 +1,5 @@
+#!/bin/sh
+# Makes the app's icon of Omaportal.svg. Apple takes none that is transparent.
+set -e
+cd "$(dirname "$0")/.."
+rsvg-convert -w 1024 Omaportal.svg | magick - -background '#16161e' -alpha remove -alpha off -strip Sources/Assets.xcassets/AppIcon.appiconset/icon.png

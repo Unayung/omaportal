@@ -1,0 +1,32 @@
+#!/bin/sh
+# Copies this tree to a Mac and builds there: bin/build [sim|device]. See bin/config.example.
+set -e
+cd "$(dirname "$0")/../.."
+. ipad/bin/config
+# A + says that it has changes since that commit.
+VERSION="MARKETING_VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1) CURRENT_PROJECT_VERSION=$(git rev-list --count HEAD) COMMIT=$(git rev-parse --short HEAD)$([ -z "$(git status --porcelain)" ] || echo +)"
+rsync -a --delete --exclude /target --exclude .git --exclude /ipad/build --exclude '*.xcodeproj' --exclude /ipad/Info.plist --exclude /ipad/bin/config ./ "$MAC:$DIR/"
+case "${1:-sim}" in
+  sim) RUST=aarch64-apple-ios-sim DESTINATION='generic/platform=iOS Simulator' MORE= ;;
+  device) RUST=aarch64-apple-ios DESTINATION='generic/platform=iOS' MORE="-allowProvisioningUpdates DEVELOPMENT_TEAM=$TEAM ${ASC_KEY_ID:+-authenticationKeyPath $ASC_KEY_PATH -authenticationKeyID $ASC_KEY_ID -authenticationKeyIssuerID $ASC_ISSUER_ID}" ;;
+esac
+cat > /tmp/omaportal-ipad-build.$$ <<END
+set -e
+export PATH=$TOOLS/cargo/bin:/opt/homebrew/bin:\$PATH RUSTUP_HOME=$TOOLS/rustup CARGO_HOME=$TOOLS/cargo IPHONEOS_DEPLOYMENT_TARGET=18.0
+cd $DIR
+cargo build --release --locked -q -p omaportal-ipad --lib --target $RUST
+unset IPHONEOS_DEPLOYMENT_TARGET
+cd ipad && xcodegen -q
+xcodebuild -scheme OmaportalPad -destination '$DESTINATION' -derivedDataPath build $VERSION $MORE -quiet build
+END
+scp -q /tmp/omaportal-ipad-build.$$ "$MAC:$DIR/ipad/build.sh"
+rm /tmp/omaportal-ipad-build.$$
+# SSH can't reach the keychain with the signature, so a session on the Mac's screen has to.
+if [ "${1:-sim}" = device ] && [ -n "$REX_HOST" ]; then
+  ssh "$MAC" "rm -f $DIR/ipad/build.log"
+  rex -S "$REX_HOST" new omaportal-ipad-build -- sh -c "sh $DIR/ipad/build.sh > $DIR/ipad/build.log 2>&1; echo exit=\$? >> $DIR/ipad/build.log" > /dev/null
+  until ssh "$MAC" "grep -q ^exit= $DIR/ipad/build.log" 2> /dev/null; do sleep 2; done
+  ssh "$MAC" "grep -E 'error|warning:|^exit=' $DIR/ipad/build.log; grep -q ^exit=0 $DIR/ipad/build.log"
+else
+  ssh "$MAC" "sh $DIR/ipad/build.sh"
+fi
