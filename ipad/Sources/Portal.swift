@@ -45,6 +45,14 @@ struct Portal: View {
     @State private var keyboard = 0
     @State private var held = 0
     @AppStorage("muted") private var muted = false
+    /// Whether a controller plays there. In another app, it would type.
+    @AppStorage private var plays: Bool
+    @State private var pad = Pad.here
+
+    init(target: Target) {
+        self.target = target
+        _plays = AppStorage(wrappedValue: false, "plays \(target.machine.id) \(target.title)")
+    }
 
     /// An upright phone only has room for the buttons and a few words.
     private var narrow: Bool { width == .compact && height == .regular }
@@ -62,6 +70,10 @@ struct Portal: View {
                     Text("\(status.way) · \(time, specifier: "%.0f") ms").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
                 if !narrow { keys }
+                if pad {
+                    Button { plays.toggle() } label: { Image(systemName: plays ? "gamecontroller.fill" : "gamecontroller").frame(width: 34, height: 34) }
+                        .accessibilityLabel(plays ? "Controller off" : "Controller on")
+                }
                 Button { muted.toggle() } label: { Image(systemName: muted ? "speaker.slash" : "speaker.wave.2").frame(width: 34, height: 34) }
                     .accessibilityLabel(muted ? "Sound on" : "Sound off")
                 Button { keyboard += 1 } label: { Image(systemName: "keyboard").frame(width: 34, height: 34) }
@@ -77,7 +89,7 @@ struct Portal: View {
                     .frame(maxWidth: .infinity, alignment: .trailing)
                     .background(Style.background)
             }
-            Screen(json: store.json(target.machine), target: target, status: status, keyboard: keyboard, muted: muted, held: $held) { dismiss() }
+            Screen(json: store.json(target.machine), target: target, status: status, keyboard: keyboard, muted: muted, plays: pad && plays, held: $held) { dismiss() }
                 .id(attempt)
                 .overlay { if let note = status.note { card(note) } }
         }
@@ -85,6 +97,10 @@ struct Portal: View {
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
         .onChange(of: store.returns) { retry() }
+        // One may have come while this opened.
+        .onAppear { pad = Pad.here }
+        .onReceive(NotificationCenter.default.publisher(for: .GCControllerDidConnect)) { _ in pad = Pad.here }
+        .onReceive(NotificationCenter.default.publisher(for: .GCControllerDidDisconnect)) { _ in pad = Pad.here }
     }
 
     @ViewBuilder private var keys: some View {
@@ -133,6 +149,7 @@ private struct Screen: UIViewRepresentable {
     let status: Status
     let keyboard: Int
     let muted: Bool
+    let plays: Bool
     @Binding var held: Int
     let leave: () -> Void
 
@@ -146,6 +163,7 @@ private struct Screen: UIViewRepresentable {
     }
     func updateUIView(_ view: PortalView, context: Context) {
         view.held = held
+        view.plays = plays
         if view.muted != muted { view.muted = muted }
         view.release = { held = 0 }
         if view.shownKeyboard != keyboard {
@@ -163,6 +181,15 @@ final class PortalView: UIView, UIGestureRecognizerDelegate, UIPointerInteractio
     /// Ends this, but not what is open there.
     var leave: () -> Void = {}
     var shownKeyboard = 0
+    /// Whether a controller's buttons go there.
+    var plays = false {
+        didSet {
+            pad.on = plays
+            typist.playing = plays
+            // Nobody touches the screen then.
+            UIApplication.shared.isIdleTimerDisabled = plays
+        }
+    }
     /// Then the host doesn't even send any.
     var muted = false { didSet { if size != .zero { mute() } } }
 
@@ -177,6 +204,9 @@ final class PortalView: UIView, UIGestureRecognizerDelegate, UIPointerInteractio
     private let video = AVSampleBufferDisplayLayer()
     private let arrow = CALayer()
     private let typist = Typist()
+    private let pad = Pad()
+    /// Keeps a controller from pressing what is on the screen here, such as the bar.
+    private let buttons = GCEventInteraction()
     /// Those of the picture that is on the screen.
     private var size = CGSize.zero
     private var geometry: UInt64 = 0
@@ -213,10 +243,17 @@ final class PortalView: UIView, UIGestureRecognizerDelegate, UIPointerInteractio
         layer.addSublayer(arrow)
         addSubview(typist)
         typist.send = { [weak self] in self?.type($0) }
+        pad.send = { [weak self] in self?.send("K \($0) \($1 ? 1 : 0) 0 0") }
+        buttons.handledEventTypes = .gamepad
         status.press = { [weak self] in self?.press($0) }
         gestures()
     }
     required init?(coder: NSCoder) { fatalError() }
+    override func willMove(toWindow new: UIWindow?) {
+        super.willMove(toWindow: new)
+        window?.removeInteraction(buttons)
+        new?.addInteraction(buttons)
+    }
 
     // MARK: The stream
 
@@ -263,6 +300,7 @@ final class PortalView: UIView, UIGestureRecognizerDelegate, UIPointerInteractio
         session.open(json, request)
     }
     func close() {
+        plays = false
         _ = typist.resignFirstResponder()
         resizing?.cancel()
         session.ended = { _ in }
@@ -552,9 +590,7 @@ final class PortalView: UIView, UIGestureRecognizerDelegate, UIPointerInteractio
 
     // MARK: Keys
 
-    func toggleKeyboard() {
-        if typist.isFirstResponder { _ = typist.resignFirstResponder() } else { typist.becomeFirstResponder() }
-    }
+    func toggleKeyboard() { typist.toggle() }
     /// What may paste together with V.
     private var pastes: Int { Keys.command | (able.contains("linux") ? Keys.control : 0) }
     /// As the other viewers do it, see docs/shortcuts.md: an app stays open with Command+Q,

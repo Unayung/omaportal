@@ -15,6 +15,7 @@ final class ClipboardTests: XCTestCase {
         app.launchEnvironment["OMAPORTAL_TEST"] = given["MACHINE"]
         app.launchEnvironment["OMAPORTAL_TEST_KEY"] = given["KEY"]!.replacingOccurrences(of: "|", with: "\n")
         app.launchEnvironment["OMAPORTAL_TEST_OPEN"] = "pattern 1280 720 20"
+        if name.contains("testController") { app.launchEnvironment["OMAPORTAL_TEST_PAD"] = "1" }
         app.launch()
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label ENDSWITH ' ms'")).firstMatch.waitForExistence(timeout: 15))
         // Only a hardware keyboard is there from the beginning.
@@ -130,5 +131,18 @@ final class ClipboardTests: XCTestCase {
         app.buttons["⌘"].tap()
         close("Ctrl W", "Alt F4")
         hears("C", "K 13 2", "K 118 4")
+    }
+    /// The one here presses A every 3 seconds. It only plays once it is told to.
+    func testController() {
+        sleep(4)
+        hears("C")
+        app.buttons["Controller on"].tap()
+        hears("P 40 1", "P 40 0")
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+        app.buttons["Keyboard"].tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 3))
+        app.buttons["Controller off"].tap()
+        sleep(4)
+        hears()
     }
 }

@@ -1,3 +1,4 @@
+import GameController
 import SwiftUI
 
 /// The computers, and what the chosen one has open.
@@ -7,6 +8,9 @@ struct Launcher: View {
     @State private var editing: Machine?
     @State private var target: Target?
 
+    #if DEBUG
+    private static var pad: GCVirtualController?
+    #endif
     /// See bin/build.
     private static let version: String = {
         let said = { Bundle.main.object(forInfoDictionaryKey: $0) as? String ?? "" }
@@ -54,6 +58,18 @@ struct Launcher: View {
             #if DEBUG
             if let request = ProcessInfo.processInfo.environment["OMAPORTAL_TEST_OPEN"], !request.isEmpty, let machine = store.machines.first {
                 target = Target(machine: machine, request: request, title: request)
+            }
+            if ProcessInfo.processInfo.environment["OMAPORTAL_TEST_PAD"] != nil {
+                let configuration = GCVirtualController.Configuration()
+                configuration.elements = [GCInputButtonA]
+                Self.pad = GCVirtualController(configuration: configuration)
+                // Only then does it take the values that it is given.
+                Self.pad?.updateConfiguration(forElement: GCInputButtonA) { $0.isHidden = true; return $0 }
+                Self.pad?.connect()
+                Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { _ in
+                    Self.pad?.setValue(1, forButtonElement: GCInputButtonA)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { Self.pad?.setValue(0, forButtonElement: GCInputButtonA) }
+                }
             }
             #endif
         }

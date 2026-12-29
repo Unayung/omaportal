@@ -31,6 +31,19 @@ final class Typist: UITextView, UITextViewDelegate {
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    /// While a controller plays, the keyboard only comes if somebody asks for it. Some controllers
+    /// also say that they are a keyboard, or press what has the focus.
+    var playing = false { didSet { if playing, !oldValue { _ = resignFirstResponder() } } }
+    private var wanted = false
+    override var canBecomeFirstResponder: Bool { !playing || wanted }
+    override var canBecomeFocused: Bool { false }
+    func toggle() {
+        if isFirstResponder { _ = resignFirstResponder(); return }
+        wanted = true
+        becomeFirstResponder()
+        wanted = false
+    }
+
     private var composing: Bool { markedTextRange != nil }
 
     override func insertText(_ text: String) {

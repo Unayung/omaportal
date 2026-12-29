@@ -88,6 +88,8 @@ while line := sys.stdin.buffer.readline():
         note(f"K {words[3]} {words[6]}")
     elif words[2:5] in (["K", "13", "1"], ["K", "118", "1"]):
         note(f"K {words[3]} {words[6]}")
+    elif words[2] == "K" and words[3] in ("38", "40"):
+        note(f"P {words[3]} {words[4]}")
     elif words[2:5] == ["K", "9", "1"]:
         note(f"V {words[6]}")
         if words[6] == "2" and offered:

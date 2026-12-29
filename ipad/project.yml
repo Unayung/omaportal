@@ -34,13 +34,16 @@ targets:
         OmaportalCommit: $(COMMIT)
         UILaunchScreen: {}
         UIApplicationSupportsIndirectInputEvents: true
+        GCSupportsControllerUserInteraction: true
+        GCSupportedGameControllers: [{ProfileName: ExtendedGamepad}]
         NSLocalNetworkUsageDescription: Omaportal connects to your computers in this network.
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
   UITests:
     type: bundle.ui-testing
     platform: iOS
-    sources: [{path: Tests, excludes: [run, host.py]}]
+    # The keys of a controller are tried without the app.
+    sources: [{path: Tests, excludes: [run, host.py]}, Sources/Pad.swift, Sources/Keys.swift]
     dependencies: [{target: OmaportalPad}]
     settings:
       base:
