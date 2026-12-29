@@ -93,7 +93,7 @@ In the film, the portals, the sparks, the flying windows, the two devices, the c
 the marks of the fingers and the moves of the camera are effects. What is on the screens
 was recorded for real with the app in Apple's simulator. The waiting is cut out, and the
 drawing in Paint plays twice as fast. Windows ran in a virtual machine, and the game is
-[SuperTuxKart](https://supertuxkart.net). [Download the film with its
+[SuperTuxKart](https://github.com/supertuxkart/stk-code). [Download the film with its
 sound](https://github.com/Unayung/omaportal/raw/media/omaportal-on-ipad.mp4).
 
 ## Install
