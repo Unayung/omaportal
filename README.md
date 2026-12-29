@@ -28,6 +28,7 @@ with its sound](https://github.com/Unayung/omaportal/raw/media/mac-and-windows-o
 | Other Linux desktops with Wayland | Yes | With Hyprland |
 | macOS | [Yes](docs/install.md#use-other-computers-from-a-mac) | Yes |
 | Windows 11 | [Yes, new](docs/windows.md) | [Yes, new](docs/windows.md#open-its-windows-elsewhere), without sound |
+| iPad and iPhone | [Yes, new](docs/ipad.md) | No |
 
 On Linux, Omaportal wears the theme of [Omarchy](https://omarchy.org), and works on other
 Wayland desktops, too. It isn't an official part of Omarchy.
@@ -72,6 +73,28 @@ Super there.
 page, and Chromium on Omarchy doesn't. One letter in Neovim fixes it.
 
 <a href="https://raw.githubusercontent.com/Unayung/omaportal/media/fix-iphone-safari-from-omarchy.avif"><img src="https://raw.githubusercontent.com/Unayung/omaportal/media/fix-iphone-safari-from-omarchy.avif" width="100%" alt="A page in Chromium and in Safari on an iPhone. Safari covers its button until 100vh becomes 100dvh in Neovim."></a>
+
+## On an iPad or iPhone
+
+<a href="https://raw.githubusercontent.com/Unayung/omaportal/media/omaportal-on-ipad.avif"><img src="https://raw.githubusercontent.com/Unayung/omaportal/media/omaportal-on-ipad.avif" width="100%" alt="A ring of sparks pulls Xcode out of a Mac's desktop and throws it onto an iPad, where a finger scrolls the code and builds the app. A finger draws a ring in Paint of Windows 11. The ring becomes a portal to an Omarchy desktop with a racing game, which goes on on an iPhone."></a>
+
+Windows and whole desktops of your computers, under your fingers. Tap, scroll and draw,
+or use a keyboard and a mouse. Sound comes along, except from Windows, and text and
+pictures go both ways over the clipboard.
+
+**Games, too.** Pair a controller, open the game or the desktop it runs on, and tap the
+controller in the bar. Its buttons [arrive as keys](docs/ipad.md#play-with-a-controller),
+so tell the game which ones to listen to.
+
+The app isn't in the App Store. You [build it with Xcode](docs/ipad.md) and put it on your
+own device.
+
+In the film, the portals, the sparks, the flying windows, the two devices, the controller,
+the marks of the fingers and the moves of the camera are effects. What is on the screens
+was recorded for real with the app in Apple's simulator. The waiting is cut out, and the
+drawing in Paint plays twice as fast. Windows ran in a virtual machine, and the game is
+[SuperTuxKart](https://supertuxkart.net). [Download the film with its
+sound](https://github.com/Unayung/omaportal/raw/media/omaportal-on-ipad.mp4).
 
 ## Install
 
