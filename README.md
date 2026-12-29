@@ -97,6 +97,29 @@ drawing in Paint plays twice as fast. Windows ran in a virtual machine, and the 
 [SuperTuxKart](https://github.com/supertuxkart/stk-code). [Download the film with its
 sound](https://github.com/Unayung/omaportal/raw/media/omaportal-on-ipad.mp4).
 
+## On an Android phone or tablet
+
+<a href="https://raw.githubusercontent.com/Unayung/omaportal/media/omaportal-on-android.avif"><img src="https://raw.githubusercontent.com/Unayung/omaportal/media/omaportal-on-android.avif" width="100%" alt="A window with paintings is torn off an Omarchy desktop and flies onto a folded phone. The phone opens, and the window takes the new shape. A ring of sparks brings the whole desktop, then a racing game with a controller, which goes on when the phone closes. A finger types into Notepad of a Windows PC."></a>
+
+The same for Android™: windows and whole desktops, touch, keyboards, sound and the
+clipboard, and [a controller](docs/android.md#play-with-a-controller) for games. When a
+foldable phone opens, the window takes the shape of the larger screen.
+
+**It is new.** So far it only ran in Google's emulator, on no real device, and with Omarchy
+and Windows 11, but not yet with a real Mac. The app isn't in the Play Store. You [build
+it](docs/android.md) and put it on your own device.
+
+In the film, the room with its monitors, the phone, the controller, the flying windows, the
+sparks, the marks of the fingers and the moves of the camera are effects. What is on the
+screens was recorded for real, but several times slower than it plays, because the emulator
+is slow. The waiting is cut out, and the race was recorded once for each of the two screens.
+Omarchy only slides to the next workspace if you turn that on. Windows ran in a virtual
+machine, and the game is [SuperTuxKart](https://github.com/supertuxkart/stk-code).
+[Download the film with its
+sound](https://github.com/Unayung/omaportal/raw/media/omaportal-on-android.mp4).
+
+Android is a trademark of Google LLC.
+
 ## Install
 
 Two commands on the computer that you sit at do it. The second one also installs
