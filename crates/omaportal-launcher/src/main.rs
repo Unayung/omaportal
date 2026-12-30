@@ -238,6 +238,68 @@ mod single {
     }
 }
 
+/// The graphics of Try Omarchy draw nothing of GPUI's, without any error. The launcher
+/// would cover the screen unseen, and keep every key. Mesa can draw it on the processor.
+/// Whatever the launcher starts still gets the graphics chip.
+#[cfg(target_os = "linux")]
+mod drawing {
+    use std::{env, ffi::OsStr, path::Path, process::Command, sync::OnceLock};
+
+    const SOFTWARE: &str = "LIBGL_ALWAYS_SOFTWARE";
+    static OURS: OnceLock<()> = OnceLock::new();
+
+    /// Vulkan doesn't read this, so a virtual machine that has it goes on using that.
+    fn needs_software(guest: &Path, chosen: Option<&OsStr>) -> bool {
+        chosen.is_none() && guest.is_dir()
+    }
+
+    /// Only before there are other threads.
+    pub fn prepare() {
+        let guest = Path::new("/usr/lib/try-omarchy");
+        if needs_software(guest, env::var_os(SOFTWARE).as_deref()) {
+            // SAFETY: main() calls this first, while nothing else can read the environment.
+            unsafe { env::set_var(SOFTWARE, "1") };
+            let _ = OURS.set(());
+        }
+    }
+
+    /// What the user has chosen stays.
+    pub fn only_here(command: &mut Command) -> &mut Command {
+        match OURS.get() {
+            Some(()) => command.env_remove(SOFTWARE),
+            None => command,
+        }
+    }
+
+    #[test]
+    fn only_try_omarchy_needs_software_unless_somebody_chose() -> anyhow::Result<()> {
+        let guest = tempfile::tempdir()?;
+        assert!(needs_software(guest.path(), None));
+        for chosen in ["0", "1", ""] {
+            assert!(!needs_software(guest.path(), Some(OsStr::new(chosen))));
+        }
+        assert!(!needs_software(&guest.path().join("missing"), None));
+        Ok(())
+    }
+
+    #[test]
+    fn what_it_starts_gets_the_graphics_chip() {
+        let removed =
+            |command: &Command| command.get_envs().any(|e| e == (SOFTWARE.as_ref(), None));
+        let mut command = Command::new("omaportal");
+        assert!(!removed(only_here(&mut command)));
+        OURS.set(()).unwrap();
+        assert!(removed(only_here(&mut command)));
+    }
+}
+#[cfg(not(target_os = "linux"))]
+mod drawing {
+    pub fn prepare() {}
+    pub fn only_here(command: &mut std::process::Command) -> &mut std::process::Command {
+        command
+    }
+}
+
 const GPUI_NEEDS: &str = if cfg!(target_os = "macos") {
     "It needs a Mac with Metal, and somebody who is logged in. OMAPORTAL_LAUNCHER=sdl does without it."
 } else if cfg!(windows) {
@@ -261,6 +323,7 @@ fn has_display() -> anyhow::Result<bool> {
 }
 
 fn main() -> anyhow::Result<()> {
+    drawing::prepare();
     speak();
     settings::move_in();
     let mut args = env::args().skip(1).peekable();
@@ -343,7 +406,7 @@ OMAPORTAL_LAUNCHER=auto|gpui|sdl selects this window or the simple SDL window pi
     if !named {
         viewer.env_remove("WAYLAND_DISPLAY");
     }
-    viewer.args(args);
+    drawing::only_here(viewer.args(args));
     let error = go_on_as(viewer);
     anyhow::bail!("Could not start the Omaportal viewer: {error}")
 }

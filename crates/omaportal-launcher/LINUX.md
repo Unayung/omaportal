@@ -28,6 +28,12 @@ OMAPORTAL_LAUNCHER=sdl omaportal launcher
 OMAPORTAL_LAUNCHER=gpui omaportal launcher --windows
 ```
 
+In [Try Omarchy](https://github.com/omacom/try-omarchy), GPUI starts but draws
+nothing with the OpenGL of the virtual machine. The launcher therefore sets
+`LIBGL_ALWAYS_SOFTWARE=1` for itself there, and Mesa draws it on the processor.
+Mirrors that it opens keep the graphics chip. `LIBGL_ALWAYS_SOFTWARE=0 omaportal launcher`
+tries that for the launcher, too. Esc closes it if nothing shows up.
+
 The SDL picker searches existing windows on one Mac, also with an input method.
 Choose with a click or Enter, or cancel with Esc. Use `omaportal desktop` for a
 desktop session. Apps, previews, settings and changes to the saved computers

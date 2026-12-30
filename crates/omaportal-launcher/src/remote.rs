@@ -161,7 +161,8 @@ pub fn streams(id: &str) -> String {
 }
 
 pub fn connect(machine: &Machine, intent: crate::connection::LaunchIntent) -> Result<()> {
-    Command::new(crate::settings::command())
+    let mut viewer = Command::new(crate::settings::command());
+    crate::drawing::only_here(&mut viewer)
         .args(intent.args(machine))
         // A palette token belongs to the palette, not a later user action.
         .env_remove("XDG_ACTIVATION_TOKEN")

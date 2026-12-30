@@ -775,7 +775,9 @@ impl Palette {
                 self.tested = Some(self.saved.machines[i].id.clone());
                 self.fetch(i, cx)
             }
-            Action::Share => match settings::sharing().map(|mut share| share.spawn()) {
+            Action::Share => match settings::sharing()
+                .map(|mut share| crate::drawing::only_here(&mut share).spawn())
+            {
                 Some(Err(e)) => self.note(Err(e.into())),
                 _ => cx.quit(),
             },
