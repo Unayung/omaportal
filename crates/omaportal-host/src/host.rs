@@ -305,6 +305,10 @@ fn read(screen: u32, allowed: bool) {
         match action {
             Action::Continue => continue,
             Action::Paste(data) => {
+                // It is meant for this window, just as a click is.
+                if allowed && !system::focused() {
+                    system::focus();
+                }
                 if allowed
                     && system::focused()
                     && system::import(&data)
