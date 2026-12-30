@@ -1104,8 +1104,7 @@ impl Palette {
     fn forget(&mut self, i: usize, cx: &mut Context<Self>) -> Result<()> {
         let removed = self.edit(|next| Ok(computers::remove_entry(next, i)))?;
         self.states.remove(&removed.id);
-        // It never comes back under this ID.
-        let _ = recent::forget(&removed);
+        computers::forget(&removed);
         self.clear_preview(cx);
         self.scope.take_if(|scope| *scope == removed.id);
         self.trail.retain(|(place, _)| match place {

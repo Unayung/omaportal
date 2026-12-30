@@ -1,7 +1,10 @@
 //! Prints the computers that are saved here, and which of them are connected.
 use anyhow::{Context, Result};
 use omaportal_session::{
-    connection::client::{self, Request},
+    connection::{
+        self,
+        client::{self, Request},
+    },
     settings::Machines,
 };
 use serde_json::Value;
@@ -69,7 +72,11 @@ fn table(saved: &Machines, states: Option<&Value>) -> String {
     for machine in &saved.machines {
         let mut line = format!("{:width$}", machine.host);
         if machine.is_phone() {
-            line += "  By cable     ";
+            let way = match connection::phone_keys(&machine.id).exists() {
+                true => "Cable, Wi-Fi",
+                false => "By cable",
+            };
+            line += &format!("  {way:13}");
         } else if let Some(states) = states {
             let row = states["machines"].as_array().into_iter().flatten();
             let row = row.into_iter().find(|row| row["id"] == *machine.id);

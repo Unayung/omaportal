@@ -1,5 +1,7 @@
-//! An iPhone on a cable of this computer. Since iOS 27, Xcode shows and controls one with
-//! services of the phone itself, and this uses the same ones. Nothing gets installed there.
+//! An iPhone on a cable of this computer, or in the same network. Since iOS 27, Xcode shows
+//! and controls one with services of the phone itself, and this uses the same ones. Nothing
+//! gets installed there.
+use super::network::{self, Door};
 use crate::protocol::Size;
 use anyhow::{Context, Result, bail, ensure};
 use idevice::{
@@ -14,7 +16,7 @@ use idevice::{
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{borrow::Cow, env, path::Path};
+use std::{borrow::Cow, env, path::Path, rc::Rc};
 
 /// Says which phone this is about, as one of the numbers from `id`.
 const CHOICE: &str = "OMAPORTAL_IPHONE";
@@ -41,22 +43,33 @@ fn refused(e: IdeviceError) -> anyhow::Error {
 pub struct Phone {
     pub tunnel: AdapterHandle,
     services: RsdHandshake,
+    /// None on a cable.
+    door: Option<Rc<Door>>,
 }
 impl Phone {
     pub async fn connect() -> Result<Self> {
-        let wanted = env::var(CHOICE).ok();
-        let found = connected().await?.into_iter();
-        let phone = found
-            .filter(|(id, _)| wanted.as_ref().is_none_or(|wanted| wanted == id))
-            .map(|(_, phone)| phone)
-            .next();
-        let phone = phone.context("The iPhone isn’t connected")?;
-        ensure!(phone.get_pairing_file().await.is_ok(), UNTRUSTED);
-        let proxy = CoreDeviceProxy::connect(&phone).await.map_err(refused)?;
-        let port = proxy.tunnel_info().server_rsd_port;
-        let mut tunnel = proxy.create_software_tunnel()?.to_async_handle();
+        let (mut tunnel, port, door) = match wired().await {
+            Ok(Some((_, phone))) => {
+                ensure!(phone.get_pairing_file().await.is_ok(), UNTRUSTED);
+                let proxy = CoreDeviceProxy::connect(&phone).await.map_err(refused)?;
+                let port = proxy.tunnel_info().server_rsd_port;
+                let tunnel = proxy.create_software_tunnel()?.to_async_handle();
+                (tunnel, port, None)
+            }
+            cable => {
+                let Some((tunnel, port, door)) = network::reach().await? else {
+                    cable?;
+                    bail!("The iPhone isn’t connected")
+                };
+                (tunnel, port, Some(Rc::new(door)))
+            }
+        };
         let services = RsdHandshake::new(tunnel.connect(port).await?).await?;
-        let mut phone = Self { tunnel, services };
+        let mut phone = Self {
+            tunnel,
+            services,
+            door,
+        };
         if !phone.services.services.contains_key(DISPLAY) {
             let mut lockdown: LockdownClient = phone.service().await?;
             let domain = Some("com.apple.security.mac.amfi");
@@ -70,6 +83,10 @@ impl Phone {
             bail!("Connect it to a Mac with Xcode once. It needs that again after each start.");
         }
         Ok(phone)
+    }
+
+    pub fn is_wired(&self) -> bool {
+        self.door.is_none()
     }
 
     pub async fn service<S: RsdService>(&mut self) -> Result<S> {
@@ -122,6 +139,18 @@ impl RsdService for About {
     async fn from_stream(stream: Box<dyn ReadWrite>) -> Result<Self, IdeviceError> {
         Ok(Self(CoreDeviceServiceClient::new(stream).await?))
     }
+}
+
+/// The number of the phone that this is about.
+pub fn wanted() -> Option<String> {
+    env::var(CHOICE).ok()
+}
+
+/// The same phone, if it is on a cable.
+pub async fn wired() -> Result<Option<(String, UsbmuxdProvider)>> {
+    let wanted = wanted();
+    let mut found = connected().await?.into_iter();
+    Ok(found.find(|(id, _)| wanted.as_ref().is_none_or(|wanted| wanted == id)))
 }
 
 /// Where systems keep usbmuxd, which speaks to every Apple device on a cable.

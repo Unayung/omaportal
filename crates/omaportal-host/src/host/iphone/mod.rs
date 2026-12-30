@@ -1,5 +1,6 @@
-//! An iPhone instead of the computer that this runs on. It hangs on a cable here, and to a
-//! viewer it is like a computer with a single window, which shows the whole phone.
+//! An iPhone instead of the computer that this runs on. It hangs on a cable here, or did so
+//! once and is in the same network. To a viewer it is like a computer with a single window,
+//! which shows the whole phone.
 #![warn(dead_code)]
 mod apps;
 mod board;
@@ -7,6 +8,7 @@ mod flow;
 mod frames;
 mod hands;
 mod keys;
+mod network;
 mod phone;
 mod screen;
 mod sequence;
@@ -16,11 +18,13 @@ use crate::protocol::{IPHONE, Phase, Scale, Size, WHOLE_PHONE};
 use anyhow::{Context, Result, anyhow, bail};
 use flow::Flow;
 use hands::{Deed, Hands};
+use idevice::{IdeviceError, xpc::errors::XpcError};
 use phone::Phone;
 use screen::Screen;
 use std::{
     env,
     ffi::OsStr,
+    io,
     os::unix::process::CommandExt,
     path::PathBuf,
     process::{self, Command, Stdio},
@@ -45,9 +49,23 @@ pub fn folder() -> PathBuf {
         .join(name)
 }
 
+/// Then a viewer tries again until the phone is back.
+const GONE: &str = "The iPhone isn’t connected anymore";
+
 fn run_with<T>(work: impl Future<Output = Result<T>>) -> Result<T> {
     let mut runtime = runtime::Builder::new_current_thread();
-    runtime.enable_all().build()?.block_on(work)
+    let done = runtime.enable_all().build()?.block_on(work);
+    done.map_err(|e| if broke(&e) { e.context(GONE) } else { e })
+}
+
+/// Whether the connection broke. Each of them to the phone says that in its own way, and
+/// it depends on what happens at the moment which one notices first.
+fn broke(e: &anyhow::Error) -> bool {
+    e.chain().any(|cause| match cause.downcast_ref() {
+        Some(IdeviceError::UnexpectedResponse(why)) => why.contains("closed by peer"),
+        Some(IdeviceError::Xpc(XpcError::HttpStreamReset | XpcError::HttpGoAway(_))) => true,
+        _ => cause.is::<io::Error>(),
+    })
 }
 
 /// The phone needs nobody who stays around to answer questions. Each one gets its own way
@@ -63,6 +81,10 @@ pub fn bridge(words: &[&str]) -> Option<Result<()>> {
             ["catalog"] => Ok(apps::catalog(&mut Phone::connect().await?)
                 .await?
                 .to_string()),
+            ["meet"] => {
+                network::meet().await?;
+                Ok(String::new())
+            }
             // Its apps have no windows.
             ["targets"] => Ok(String::new()),
             ["open", app] => {
@@ -72,10 +94,10 @@ pub fn bridge(words: &[&str]) -> Option<Result<()>> {
             _ => bail!("An iPhone can’t do that"),
         }
     };
-    let query = matches!(
-        words.first(),
-        Some(&("phones" | "status" | "catalog" | "targets" | "open" | "preview" | "quit" | "test"))
-    );
+    const QUERIES: [&str; 9] = [
+        "phones", "status", "catalog", "targets", "open", "meet", "preview", "quit", "test",
+    ];
+    let query = words.first().is_some_and(|word| QUERIES.contains(word));
     query.then(|| {
         let answer = run_with(ask)?;
         if !answer.is_empty() {
@@ -137,6 +159,10 @@ async fn session(
     deeds: &mut UnboundedReceiver<Deed>,
 ) -> Result<i32> {
     let mut phone = Phone::connect().await?;
+    if phone.is_wired() {
+        // Even if they have met before, the phone may have forgotten this computer.
+        let _ = launch(&["--bridge", "meet"]);
+    }
     let (Size(w, h), scale) = phone.screen().await?;
     if app.is_some() {
         // To come back to this, a viewer asks for the window. That shows whatever is there.
@@ -178,7 +204,7 @@ async fn session(
     };
     let done = tokio::select! {
         done = work => done,
-        () = watching => Err(anyhow!("The iPhone isn’t connected anymore")),
+        () = watching => Err(anyhow!(GONE)),
     };
     display.close().await;
     done
@@ -290,4 +316,35 @@ pub fn opened_by_mirror(_pid: i32) -> bool {
 }
 pub fn open_here(_link: &str) -> Result<()> {
     bail!("Links stay on the iPhone")
+}
+
+#[test]
+fn a_broken_connection_is_worth_another_try() {
+    use idevice::core_device::CoreDeviceServiceClient;
+    use omaportal_session::trouble::Trouble;
+    use tokio::io::{AsyncWriteExt, duplex};
+
+    let again = |ask: Result<()>| {
+        let why = run_with(async { ask }).unwrap_err().to_string();
+        assert_eq!(why, GONE);
+        assert!(Trouble::told("iPhone", "failed", &why).delay(9).is_some());
+    };
+    // The phone hangs up, before or after somebody says something.
+    for listens in [false, true] {
+        again(run_with(async {
+            let (here, mut phone) = duplex(4096);
+            match listens {
+                true => phone.shutdown().await?,
+                false => drop(phone),
+            }
+            let mut service = CoreDeviceServiceClient::new(here).await?;
+            service.invoke_with_plist("", Default::default()).await?;
+            Ok(())
+        }));
+    }
+    let reset = IdeviceError::from(XpcError::HttpStreamReset);
+    again(Err(reset).context("The iPhone doesn’t open this app"));
+    // Everything else has to be read by somebody.
+    let other = async { Err::<(), _>(IdeviceError::NotFound.into()) };
+    assert_eq!(run_with(other).unwrap_err().to_string(), "not found");
 }

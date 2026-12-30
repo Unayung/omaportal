@@ -151,6 +151,13 @@ pub fn remove_entry(machines: &mut Machines, index: usize) -> Machine {
     removed
 }
 
+/// Whatever else there is about one that has just been removed. It never comes back under
+/// this ID, and a phone can't be reached from here anymore.
+pub fn forget(removed: &Machine) {
+    let _ = recent::forget(removed);
+    let _ = fs::remove_file(connection::phone_keys(&removed.id));
+}
+
 /// As in the launcher, for whoever is in a terminal.
 pub fn remove_machine(host: &str) -> Result<()> {
     let saved = Machines::load()?;
@@ -159,7 +166,7 @@ pub fn remove_machine(host: &str) -> Result<()> {
     let mut next = saved.clone();
     let removed = remove_entry(&mut next, index);
     let next = commit_at(&Machines::path(), &saved, next)?;
-    let _ = recent::forget(&removed);
+    forget(&removed);
     println!("{} is no longer saved here.", removed.host);
     if let Some(default) = next.by_id(&next.default).filter(|_| next.default != saved.default) {
         println!("{} is the default now.", default.host);

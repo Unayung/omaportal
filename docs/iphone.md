@@ -1,8 +1,8 @@
 # Control an iPhone from Linux
 
 Omaportal can show an iPhone in a window on Omarchy or another Linux desktop, and takes
-your pointer and keyboard there. The phone hangs on a cable of that computer. Nothing gets
-installed on the phone.
+your pointer and keyboard there. The phone hangs on a cable of that computer the first
+time, and later the same network is enough. Nothing gets installed on the phone.
 
 **It is an experiment.** It uses what Xcode uses since iOS 27 to show a phone. Apple
 doesn't document that, so an update of iOS can break it. It ran with one iPhone 16 and
@@ -21,6 +21,20 @@ Connect the phone, unlock it and tap **Trust**. Then open the launcher and choos
 
 **Screen** shows the phone as it is, and **Apps** has what is on its home screen. They all
 open in the same window, because the phone has only one screen.
+
+## Without the cable
+
+Open the window of the phone while it is on the cable, and unlock the phone. Then the two
+make keys for each other. From now on you can take the cable off, and the picture comes
+back over the network.
+
+- Both have to be in the same network. Those for guests often keep devices apart.
+- Wake the phone if it can't be found.
+- Each computer needs the cable once, for keys of its own.
+- What goes over the network is encrypted, and nothing but the phone from the cable gets
+  what you type.
+- `omaportal machines` says "Cable, Wi-Fi" when it is ready. Remove the phone in the
+  launcher, and its keys are gone from this computer.
 
 ## Fingers and keys
 
@@ -49,5 +63,5 @@ keys stay here. The phone would take them for its passcode.
 - Apps in landscape. The picture stays upright, and they lie on their side.
 - Copying from the phone to the computer, and files.
 - Notifications.
-- A phone without a cable, or on the cable of another computer.
+- A phone on the cable of another computer.
 - The camera and the microphone of the computer in apps of the phone.

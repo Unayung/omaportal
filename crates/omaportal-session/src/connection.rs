@@ -95,6 +95,11 @@ pub fn shows_phones() -> bool {
     settings::program(HELPER).is_file()
 }
 
+/// The keys that lead to a phone in the same network. Only `omaportal-iphone` reads them.
+pub fn phone_keys(id: &str) -> PathBuf {
+    settings::data().join("omaportal/phones").join(id)
+}
+
 /// Those that could be saved here.
 pub fn phones() -> Result<Vec<Phone>> {
     let mut helper = Command::new(settings::program(HELPER));

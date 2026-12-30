@@ -194,6 +194,7 @@ crates/omaportal-host/src/host/iphone/frames.rs
 crates/omaportal-host/src/host/iphone/hands.rs
 crates/omaportal-host/src/host/iphone/keys.rs
 crates/omaportal-host/src/host/iphone/mod.rs
+crates/omaportal-host/src/host/iphone/network.rs
 crates/omaportal-host/src/host/iphone/phone.rs
 crates/omaportal-host/src/host/iphone/screen.rs
 crates/omaportal-host/src/host/iphone/sequence.rs

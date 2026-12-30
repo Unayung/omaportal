@@ -38,7 +38,7 @@ pub enum Kind {
     Closed,
     /// Somebody at the other computer didn't want this anymore.
     Ended,
-    /// No cable leads to the phone.
+    /// Neither a cable nor the network leads to the phone.
     Unplugged,
     /// Nobody has allowed this computer to use the phone yet.
     Untrusted,
@@ -121,6 +121,7 @@ impl Trouble {
             _ if starts(&["Window no longer", "Window closed", "Application closed"]) => Closed,
             _ if starts(&["Expected a PORTAL", "Invalid omaportal query"]) => Mismatch,
             _ if starts(&["The iPhone isn’t connected"]) => Unplugged,
+            _ if starts(&["The iPhone doesn’t answer"]) => Silent,
             _ if starts(&["The iPhone doesn’t trust"]) => Untrusted,
             _ => Other,
         };
@@ -202,7 +203,7 @@ impl Trouble {
             Empty => "Log in there to continue.".into(),
             Closed => format!("It was closed on {}.", self.name()),
             Ended => "Somebody chose Disconnect there.".into(),
-            Unplugged => "Connect it to this computer with its cable.".into(),
+            Unplugged => "Wake it up in the same network, or connect it with its cable.".into(),
             Untrusted => "Unlock it, and choose Trust there.".into(),
             Dropped => String::new(),
             Settings | Unlock | Other | Failed => self.detail.clone(),
@@ -399,6 +400,11 @@ mod tests {
             ("failed", "Virtual display unavailable", Other),
             ("ended", "Somebody ended this at the other computer", Ended),
             ("failed", "The iPhone isn’t connected anymore", Unplugged),
+            (
+                "failed",
+                "The iPhone doesn’t answer in this network",
+                Silent,
+            ),
             (
                 "failed",
                 "The iPhone doesn’t trust this computer yet",
