@@ -10,14 +10,14 @@ use anyhow::{Result, anyhow};
 use idevice::{
     ReadWrite,
     core_device::{
-        ButtonState, DigitizerEdge, DigitizerEventType, DigitizerTarget, GENERAL_PASTEBOARD,
-        IndigoHidClient, KeyboardUsage, MainKeyboardService, PasteboardServiceClient,
-        TOUCHSCREEN_STATE_CONTACT, TOUCHSCREEN_STATE_RELEASE, UniversalHidServiceClient,
+        ButtonState, DigitizerEdge, DigitizerEventType, DigitizerTarget, IndigoHidClient,
+        KeyboardUsage, MainKeyboardService, TOUCHSCREEN_STATE_CONTACT, TOUCHSCREEN_STATE_RELEASE,
+        UniversalHidServiceClient,
     },
 };
-use std::{future::pending, mem, slice, sync::mpsc::Sender, time::Duration};
+use std::{future::pending, mem, sync::mpsc::Sender, time::Duration};
 use tokio::{
-    sync::mpsc::UnboundedReceiver,
+    sync::{Mutex, mpsc::UnboundedReceiver},
     time::{Instant, sleep, sleep_until},
 };
 
@@ -31,7 +31,7 @@ pub enum Deed {
     /// Composed over there, so that no keys of the phone make it.
     Text(String),
     /// Something to paste, and who waits until it can be.
-    Take(Thing, Sender<()>),
+    Take(Vec<Thing>, Sender<()>),
     /// Nothing more comes, and the process ends with this code.
     End(i32),
 }
@@ -70,11 +70,10 @@ const SLICE: Duration = Duration::from_millis(8);
 /// How often to look whether somebody has locked the phone.
 const LOOK: Duration = Duration::from_secs(1);
 
-pub struct Hands {
+pub struct Hands<'a> {
     touch: UniversalHidServiceClient<Box<dyn ReadWrite>>,
     buttons: IndigoHidClient<Box<dyn ReadWrite>>,
-    board: Board,
-    reader: PasteboardServiceClient<Box<dyn ReadWrite>>,
+    board: &'a Mutex<Board>,
     /// It counts as a real one, so the phone puts its own away. There is none while the
     /// phone is locked: it would take whatever somebody types here for a passcode.
     keyboard: Option<MainKeyboardService>,
@@ -94,13 +93,17 @@ pub struct Hands {
     swipe: Option<Swipe>,
     /// The next step of a finger that goes on by itself.
     next: Option<Instant>,
-    /// What was typed through the clipboard, and what was there before.
-    typed: Option<(Thing, Option<Vec<Thing>>)>,
+    /// What was there before somebody typed through the clipboard, if that came along.
+    typed: Option<Option<Vec<Thing>>>,
     back: Option<Instant>,
 }
-impl Hands {
+impl<'a> Hands<'a> {
     /// The phone only takes them while somebody looks at its screen.
-    pub async fn new(phone: &mut Phone, (Size(w, h), scale): (Size, i32)) -> Result<Self> {
+    pub async fn new(
+        phone: &mut Phone,
+        board: &'a Mutex<Board>,
+        (Size(w, h), scale): (Size, i32),
+    ) -> Result<Self> {
         let screen = Point(
             f64::from(w) / f64::from(scale),
             f64::from(h) / f64::from(scale),
@@ -108,8 +111,7 @@ impl Hands {
         let mut hands = Self {
             touch: phone.service().await?,
             buttons: phone.service().await?,
-            board: phone.service().await?,
-            reader: phone.service().await?,
+            board,
             keyboard: None,
             keys: Keyboard::default(),
             lock: phone.lock().await?,
@@ -230,10 +232,10 @@ impl Hands {
             Deed::Wheel(..) => Ok(()),
             Deed::Key(key, down, modifiers) => self.key(key, down, modifiers).await,
             Deed::Text(text) => self.text(&text).await,
-            Deed::Take(thing, told) => {
+            Deed::Take(things, told) => {
                 // It stays there, as after copying something at the phone.
                 (self.typed, self.back) = (None, None);
-                self.board.write(&[thing]).await?;
+                self.board.lock().await.write(&things).await?;
                 let _ = told.send(());
                 Ok(())
             }
@@ -386,13 +388,14 @@ impl Hands {
         if self.keyboard.is_none() {
             return Ok(());
         }
-        let thing = board::text(text);
+        let mut board = self.board.lock().await;
         let before = match self.typed.take() {
-            Some((_, before)) => before,
-            None => self.copied().await?,
+            Some(before) => before,
+            None => board.things().await?,
         };
-        self.board.write(slice::from_ref(&thing)).await?;
-        self.typed = Some((thing, before));
+        board.write(&[board::text(text)]).await?;
+        drop(board);
+        self.typed = Some(before);
         for down in [true, false] {
             self.key(PASTE.0, down, PASTE.1).await?;
             sleep(FETCH / 2).await;
@@ -404,18 +407,10 @@ impl Hands {
     /// Whatever somebody copied in the meantime stays.
     async fn give_back(&mut self) -> Result<()> {
         self.back = None;
-        let Some((typed, Some(before))) = self.typed.take() else {
-            return Ok(());
-        };
-        if self.copied().await?.is_some_and(|now| now == [typed]) {
-            self.board.write(&before).await?;
+        match self.typed.take() {
+            Some(Some(before)) => self.board.lock().await.give_back(&before).await,
+            _ => Ok(()),
         }
-        Ok(())
-    }
-    /// What the phone's clipboard has. None if something doesn't come along.
-    async fn copied(&mut self) -> Result<Option<Vec<Thing>>> {
-        let there = self.reader.get(GENERAL_PASTEBOARD).await?;
-        Ok(board::things(&there.items))
     }
 }
 

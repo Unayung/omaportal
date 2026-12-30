@@ -11,7 +11,7 @@ use serde_json::{Map, Value, json};
 use std::{collections::BTreeMap, time::Duration};
 use tokio::{
     task::{JoinSet, LocalSet},
-    time::{sleep, timeout},
+    time::timeout,
 };
 
 /// Icons are as large as those of other computers.
@@ -107,9 +107,7 @@ pub async fn open(phone: &mut Phone, app: &str) -> Result<()> {
     if !lock.closed().await? {
         return opened;
     }
-    while lock.closed().await? {
-        sleep(Duration::from_secs(1)).await;
-    }
+    lock.opened().await?;
     launch(phone, app).await
 }
 

@@ -51,17 +51,25 @@ back over the network.
 Type with your own input method, or switch between those of the phone with Ctrl+Space. The
 phone hides its own keyboard while the window is open.
 
-Text that you copied here can be pasted there with Super+V. It stays on the clipboard of
-the phone.
-
 **The phone has to be unlocked**, and only you can do that, at the phone. Until then your
 keys stay here. The phone would take them for its passcode.
+
+## Copy and paste
+
+Whatever you copy on the phone while its window is open can be pasted here: text, links and
+pictures. In Photos, that is **Share → Copy Photo**, for several of them as well. Pictures
+arrive as files, as a JPEG if the phone has one, so they go into folders, chats and windows of
+other computers. All that you copy at once may have up to 64 MiB. Secrets stay on the phone, if
+the app marks them as such.
+
+Super+V pastes what you copied here, which can be text, a picture or files with pictures. It
+stays on the clipboard of the phone. **Paste** in a menu of the phone only knows that one.
 
 ## What doesn't work
 
 - Sound.
 - Apps in landscape. The picture stays upright, and they lie on their side.
-- Copying from the phone to the computer, and files.
+- Copying videos, or files that aren't pictures.
 - Notifications.
 - A phone on the cable of another computer.
 - The camera and the microphone of the computer in apps of the phone.

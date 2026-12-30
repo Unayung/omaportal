@@ -42,6 +42,7 @@ idevice = { version = "=0.1.69", optional = true, default-features = false, feat
     "core_device",
     "core_device_proxy",
     "display_stream",
+    "notification_proxy",
     "remote_pairing",
     "ring",
     "rsd",

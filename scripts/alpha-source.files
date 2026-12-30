@@ -189,6 +189,7 @@ crates/omaportal-host/src/host/clipboard.rs
 crates/omaportal-host/src/host/incoming.rs
 crates/omaportal-host/src/host/iphone/apps.rs
 crates/omaportal-host/src/host/iphone/board.rs
+crates/omaportal-host/src/host/iphone/copies.rs
 crates/omaportal-host/src/host/iphone/flow.rs
 crates/omaportal-host/src/host/iphone/frames.rs
 crates/omaportal-host/src/host/iphone/hands.rs

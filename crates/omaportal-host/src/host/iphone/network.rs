@@ -28,10 +28,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use tokio::{
-    net::TcpStream,
-    time::{sleep, timeout},
-};
+use tokio::{net::TcpStream, time::timeout};
 use uuid::Uuid;
 
 /// What phones offer in a network to those who have their keys.
@@ -129,13 +126,7 @@ impl Keys {
 /// that it still knows stay.
 pub async fn meet() -> Result<()> {
     let mut lock = Phone::connect().await?.lock().await?;
-    let unlocked = async {
-        while lock.closed().await? {
-            sleep(Duration::from_secs(1)).await;
-        }
-        anyhow::Ok(())
-    };
-    timeout(PATIENCE, unlocked).await??;
+    timeout(PATIENCE, lock.opened()).await??;
     let phone = phone::wired().await?;
     let (id, cable) = phone.context("Connect the iPhone with its cable")?;
     let mut ours = match Keys::load(&id) {

@@ -4,6 +4,7 @@
 #![warn(dead_code)]
 mod apps;
 mod board;
+mod copies;
 mod flow;
 mod frames;
 mod hands;
@@ -16,6 +17,7 @@ mod sequence;
 use super::{Desktop, output, output::Feedback};
 use crate::protocol::{IPHONE, Phase, Scale, Size, WHOLE_PHONE};
 use anyhow::{Context, Result, anyhow, bail};
+use board::Board;
 use flow::Flow;
 use hands::{Deed, Hands};
 use idevice::{IdeviceError, xpc::errors::XpcError};
@@ -189,17 +191,22 @@ async fn session(
         }
     });
     let work = async {
-        let mut hands = match allowed {
-            true => Some(Hands::new(&mut phone.clone(), (Size(w, h), scale)).await?),
-            false => None,
-        };
-        let done = tokio::select! {
-            code = follow(&mut hands, deeds) => code,
-            Err(e) = apps::open(&mut phone, app.unwrap_or(WHOLE_PHONE)) => Err(e),
-        };
-        if let Some(hands) = &mut hands {
-            let _ = timeout(Duration::from_secs(2), hands.leave()).await;
+        let app = app.unwrap_or(WHOLE_PHONE);
+        if !allowed {
+            return tokio::select! {
+                code = end(deeds) => code,
+                Err(e) = apps::open(&mut phone, app) => Err(e),
+            };
         }
+        let board = tokio::sync::Mutex::new(Board::open(&mut phone).await?);
+        let mut hands = Hands::new(&mut phone, &board, (Size(w, h), scale)).await?;
+        let mut other = phone.clone();
+        let done = tokio::select! {
+            code = hands.work(deeds) => code,
+            Err(e) = apps::open(&mut phone, app) => Err(e),
+            Err(e) = copies::share(&mut other, &board) => Err(e),
+        };
+        let _ = timeout(Duration::from_secs(2), hands.leave()).await;
         done
     };
     let done = tokio::select! {
@@ -210,15 +217,12 @@ async fn session(
     done
 }
 
-/// Does what the viewer says, and returns how this process should end.
-async fn follow(hands: &mut Option<Hands>, deeds: &mut UnboundedReceiver<Deed>) -> Result<i32> {
-    match hands {
-        Some(hands) => hands.work(deeds).await,
-        None => loop {
-            if let Some(Deed::End(code)) = deeds.recv().await {
-                return Ok(code);
-            }
-        },
+/// How this process should end, once the viewer has seen enough.
+async fn end(deeds: &mut UnboundedReceiver<Deed>) -> Result<i32> {
+    loop {
+        if let Some(Deed::End(code)) = deeds.recv().await {
+            return Ok(code);
+        }
     }
 }
 
@@ -284,17 +288,25 @@ pub fn introduced(_system: &str, _name: &str) {}
 pub fn paste() -> (i32, i32) {
     hands::PASTE
 }
+/// How long a large picture may take there. A viewer that hears nothing for a little longer
+/// gives up.
+const TAKE: Duration = Duration::from_secs(6);
 pub fn import(packet: &[u8]) -> bool {
-    let thing = match packet.split_first() {
-        Some((b'T' | b'P', text)) => str::from_utf8(text).ok().map(board::text),
-        Some((b'I', picture)) => Some(vec![("public.png".into(), picture.into())]),
+    let things = match packet.split_first() {
+        Some((b'T' | b'P', text)) => {
+            let text = str::from_utf8(text).ok();
+            text.map(|text| vec![board::text(text)])
+        }
+        Some((b'I', picture)) => Some(vec![vec![("public.png".into(), picture.into())]]),
+        Some((b'F', files)) => board::pictures(files),
         _ => None,
     };
     let (told, there) = mpsc::channel();
-    thing.is_some_and(|thing| tell(Deed::Take(thing, told)))
-        && there.recv_timeout(Duration::from_secs(3)).is_ok()
+    things.is_some_and(|things| tell(Deed::Take(things, told))) && there.recv_timeout(TAKE).is_ok()
 }
-pub fn watch_clipboard() {}
+pub fn watch_clipboard() {
+    copies::WANTED.notify_one();
+}
 pub fn begin_copy() {}
 pub fn follow_drag(_down: bool) {}
 pub fn export_drag() -> bool {

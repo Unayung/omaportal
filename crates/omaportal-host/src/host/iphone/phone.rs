@@ -16,7 +16,8 @@ use idevice::{
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{borrow::Cow, env, path::Path, rc::Rc};
+use std::{borrow::Cow, env, path::Path, rc::Rc, time::Duration};
+use tokio::time::sleep;
 
 /// Says which phone this is about, as one of the numbers from `id`.
 const CHOICE: &str = "OMAPORTAL_IPHONE";
@@ -127,6 +128,13 @@ impl Lock {
     pub async fn closed(&mut self) -> Result<bool> {
         let closed = self.0.get_value(Some("PasswordProtected"), None).await?;
         Ok(closed.as_boolean() == Some(true))
+    }
+    /// Waits until somebody has done that.
+    pub async fn opened(&mut self) -> Result<()> {
+        while self.closed().await? {
+            sleep(Duration::from_secs(1)).await;
+        }
+        Ok(())
     }
 }
 
