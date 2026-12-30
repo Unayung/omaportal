@@ -38,6 +38,10 @@ pub enum Kind {
     Closed,
     /// Somebody at the other computer didn't want this anymore.
     Ended,
+    /// No cable leads to the phone.
+    Unplugged,
+    /// Nobody has allowed this computer to use the phone yet.
+    Untrusted,
     /// The connection broke, for whatever reason.
     Dropped,
     /// The unlock command didn't work.
@@ -116,6 +120,8 @@ impl Trouble {
             _ if starts(&["Nobody is logged in"]) => Empty,
             _ if starts(&["Window no longer", "Window closed", "Application closed"]) => Closed,
             _ if starts(&["Expected a PORTAL", "Invalid omaportal query"]) => Mismatch,
+            _ if starts(&["The iPhone isn’t connected"]) => Unplugged,
+            _ if starts(&["The iPhone doesn’t trust"]) => Untrusted,
             _ => Other,
         };
         Self::new(kind, host, detail)
@@ -151,6 +157,8 @@ impl Trouble {
             Empty => format!("Nobody is logged in to {mac}"),
             Closed => "This window is gone".into(),
             Ended => format!("{mac} ended the connection"),
+            Unplugged => format!("{mac} isn’t connected"),
+            Untrusted => format!("{mac} doesn’t trust this computer yet"),
             Dropped => format!("Lost the connection to {mac}"),
             Unlock => format!("Couldn’t unlock {mac}"),
             Other => format!("{mac} reports a problem"),
@@ -162,6 +170,7 @@ impl Trouble {
     pub fn word(&self) -> &'static str {
         match self.kind {
             Offline | Unknown | Silent | Dropped => "offline",
+            Unplugged => "not connected",
             Locked => "locked",
             Asleep => "asleep",
             Empty => "logged out",
@@ -193,6 +202,8 @@ impl Trouble {
             Empty => "Log in there to continue.".into(),
             Closed => format!("It was closed on {}.", self.name()),
             Ended => "Somebody chose Disconnect there.".into(),
+            Unplugged => "Connect it to this computer with its cable.".into(),
+            Untrusted => "Unlock it, and choose Trust there.".into(),
             Dropped => String::new(),
             Settings | Unlock | Other | Failed => self.detail.clone(),
         }
@@ -218,9 +229,8 @@ impl Trouble {
         match self.kind {
             Closed | Ended | Unlock | Other | Failed => None,
             Dropped if tries == 0 => Some(Duration::ZERO),
-            Offline | Unknown | Silent | Refused | Dropped | Locked | Asleep | Blank | Empty => {
-                Some(Duration::from_millis(400 << tries.min(4)))
-            }
+            Offline | Unknown | Silent | Refused | Dropped | Locked | Asleep | Blank | Empty
+            | Unplugged | Untrusted => Some(Duration::from_millis(400 << tries.min(4))),
             // Somebody has to change something first.
             _ => Some(Duration::from_secs(5)),
         }
@@ -388,6 +398,12 @@ mod tests {
             ("failed", "Application closed", Closed),
             ("failed", "Virtual display unavailable", Other),
             ("ended", "Somebody ended this at the other computer", Ended),
+            ("failed", "The iPhone isn’t connected anymore", Unplugged),
+            (
+                "failed",
+                "The iPhone doesn’t trust this computer yet",
+                Untrusted,
+            ),
             // Only the code may lead to a sign-in.
             ("failed", "locked", Other),
         ] {

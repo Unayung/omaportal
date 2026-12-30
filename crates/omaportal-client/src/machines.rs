@@ -68,7 +68,9 @@ fn table(saved: &Machines, states: Option<&Value>) -> String {
     let mut table = String::new();
     for machine in &saved.machines {
         let mut line = format!("{:width$}", machine.host);
-        if let Some(states) = states {
+        if machine.is_phone() {
+            line += "  By cable     ";
+        } else if let Some(states) = states {
             let row = states["machines"].as_array().into_iter().flatten();
             let row = row.into_iter().find(|row| row["id"] == *machine.id);
             let row = row.unwrap_or(&Value::Null);
@@ -97,7 +99,7 @@ fn table(saved: &Machines, states: Option<&Value>) -> String {
 fn lists_every_saved_computer() -> Result<()> {
     let saved: Machines = serde_json::from_str(
         r#"{"default":"1","machines":[{"id":"1","host":"studio"},{"id":"2","host":"sam@book"},
-            {"id":"3","host":"new"}]}"#,
+            {"id":"3","host":"new"},{"id":"4","host":"iPhone","system":"iphone"}]}"#,
     )?;
     let states = serde_json::json!({ "machines": [
         { "id": "1", "state": "connected" },
@@ -107,8 +109,12 @@ fn lists_every_saved_computer() -> Result<()> {
         table(&saved, Some(&states)),
         "studio    Connected      (default)\n\
          sam@book  Offline        book doesn’t answer\n\
-         new       Not connected\n"
+         new       Not connected\n\
+         iPhone    By cable\n"
     );
-    assert_eq!(table(&saved, None), "studio    (default)\nsam@book\nnew\n");
+    assert_eq!(
+        table(&saved, None),
+        "studio    (default)\nsam@book\nnew\niPhone    By cable\n"
+    );
     Ok(())
 }

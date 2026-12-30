@@ -1,21 +1,26 @@
 //! What runs on the computer that shares its windows. Everything that depends on
-//! the system is in a module of its own, which has the same parts everywhere.
-#[cfg(not(target_os = "macos"))]
+//! the system is in a module of its own, which has the same parts everywhere. An
+//! iPhone counts as a system, too.
+#[cfg(not(any(target_os = "macos", feature = "iphone")))]
 mod catalog;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", feature = "iphone")))]
 mod clipboard;
 mod incoming;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", feature = "iphone")))]
 mod keys;
 mod links;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", feature = "iphone")))]
 mod names;
 mod near;
 mod output;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", feature = "iphone")))]
 mod pictures;
 mod service;
-#[cfg_attr(target_os = "linux", path = "host/linux/mod.rs")]
+#[cfg_attr(feature = "iphone", path = "host/iphone/mod.rs")]
+#[cfg_attr(
+    all(target_os = "linux", not(feature = "iphone")),
+    path = "host/linux/mod.rs"
+)]
 #[cfg_attr(target_os = "macos", path = "host/mac.rs")]
 #[cfg_attr(windows, path = "host/windows/mod.rs")]
 mod system;

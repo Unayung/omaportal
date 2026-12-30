@@ -96,6 +96,10 @@ pub const WINDOWS: &str = concat!(
     env!("CARGO_PKG_VERSION"),
     " offer files text phases linux windows quit"
 );
+/// The same for an iPhone, which takes the shortcuts of a Mac.
+pub const IPHONE: &str = concat!(env!("CARGO_PKG_VERSION"), " text hevc phases iphone");
+/// What iOS calls its home screen. It stands for the whole phone, whatever that shows.
+pub const WHOLE_PHONE: &str = "com.apple.springboard";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Abilities {
@@ -124,6 +128,8 @@ impl Abilities {
     /// The host isn't a Mac but runs Linux, so shortcuts are on Ctrl there.
     pub const LINUX: &str = "linux";
     pub const WINDOWS: &str = "windows";
+    /// The host isn't a computer at all.
+    pub const IPHONE: &str = "iphone";
 
     pub fn parse(text: &str) -> Self {
         let mut words = text.split_ascii_whitespace().map(str::to_owned);
@@ -140,6 +146,7 @@ impl Abilities {
         match () {
             () if self.has(Self::WINDOWS) => WINDOWS,
             () if self.has(Self::LINUX) => LINUX,
+            () if self.has(Self::IPHONE) => IPHONE,
             () => MAC,
         }
     }
@@ -429,6 +436,7 @@ mod tests {
             (&format!("{MAC} something-new"), Ordering::Greater),
             // Other systems can do other things, and that is no matter of age.
             (LINUX, Ordering::Equal),
+            (IPHONE, Ordering::Equal),
             (&format!("{LINUX} something-new"), Ordering::Greater),
             ("0.3.0 linux", Ordering::Less),
         ] {

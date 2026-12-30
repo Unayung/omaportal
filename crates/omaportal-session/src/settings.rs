@@ -156,6 +156,8 @@ pub enum System {
     #[default]
     Unix,
     Windows,
+    /// It hangs on this computer, and has no Omaportal of its own.
+    Iphone,
 }
 impl System {
     fn is_unix(&self) -> bool {
@@ -281,6 +283,10 @@ impl Machine {
     }
     pub fn selector(&self) -> String {
         format!("id:{}", self.id)
+    }
+    /// Then its host is only a name, and nothing about it goes over the network.
+    pub fn is_phone(&self) -> bool {
+        self.system == System::Iphone
     }
 }
 

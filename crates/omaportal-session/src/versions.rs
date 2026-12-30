@@ -54,7 +54,12 @@ fn offers_an_update_once() {
         host: "me@m5".into(),
         ..Machine::default()
     };
-    for same in [protocol::MAC, protocol::LINUX, protocol::WINDOWS] {
+    for same in [
+        protocol::MAC,
+        protocol::LINUX,
+        protocol::WINDOWS,
+        protocol::IPHONE,
+    ] {
         assert_eq!(difference(&mac, &Abilities::parse(same)), None);
     }
     let old = Abilities::parse("0.1.0 text");

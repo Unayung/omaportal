@@ -434,7 +434,7 @@ impl Display {
             }
             // A window that opened early guessed.
             if !self.live && !self.geometry.as_ref().is_some_and(Geometry::remembers) {
-                let Size(w, h) = initial_size(size, self.floating, None);
+                let Size(w, h) = initial_size(size, self.floating, self.geometry.as_ref());
                 SDL_SetWindowSize(self.window, w, h);
                 self.show_all();
             }
@@ -475,7 +475,13 @@ impl Display {
     }
     pub fn title(&self, label: &str, host: &str, allowed: bool) -> Result<()> {
         let suffix = if allowed { "" } else { " · View only" };
-        let text = std::ffi::CString::new(format!("{label}  ·  {host}{suffix}"))?;
+        // The whole of a phone has no other name.
+        let place = if label == host {
+            ""
+        } else {
+            &format!("  ·  {host}")
+        };
+        let text = std::ffi::CString::new(format!("{label}{place}{suffix}"))?;
         ensure!(
             unsafe { SDL_SetWindowTitle(self.window, text.as_ptr()) },
             error()

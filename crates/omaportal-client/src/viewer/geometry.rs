@@ -1,6 +1,9 @@
 // Viewer sizes are logical SDL units. Stream sizes and Mac resize requests are pixels.
 use super::Options;
-use crate::{protocol::Size, settings};
+use crate::{
+    protocol::{Size, WHOLE_PHONE},
+    settings,
+};
 use anyhow::Result;
 use std::{fs, path::PathBuf};
 
@@ -18,6 +21,8 @@ pub(super) fn fit_within(Size(w, h): Size, Size(x, y): Size) -> Size {
 pub(super) struct Geometry {
     path: PathBuf,
     last: Option<Size>,
+    /// How much of the display a window gets at first, in percent.
+    share: i32,
 }
 
 impl Geometry {
@@ -25,11 +30,17 @@ impl Geometry {
         if o.bench {
             return None;
         }
-        Self::load(
+        let phone = o.machine.is_phone();
+        let app = o.target.bundle()?;
+        let geometry = Self::load(
             settings::cache().join("omaportal/windows"),
             &o.machine.id,
-            o.target.bundle()?,
-        )
+            // They all fill the same screen.
+            if phone { WHOLE_PHONE } else { app },
+        )?;
+        // Nothing tiles this one, so it shouldn't cover the desktop's bar.
+        let share = if phone { 90 } else { 100 };
+        Some(Self { share, ..geometry })
     }
 
     fn load(root: PathBuf, machine: &str, bundle: &str) -> Option<Self> {
@@ -44,7 +55,8 @@ impl Geometry {
                 Some(Size(w.parse().ok()?, h.parse().ok()?))
             })
             .filter(valid);
-        Some(Self { path, last })
+        let share = 100;
+        Some(Self { path, last, share })
     }
 
     pub fn remembers(&self) -> bool {
@@ -52,7 +64,12 @@ impl Geometry {
     }
 
     pub fn initial(&self, default: Size, bounds: Size) -> Size {
-        fit_within(self.last.unwrap_or(default), bounds)
+        let Size(w, h) = bounds;
+        let share = Size(w * self.share / 100, h * self.share / 100);
+        match self.last {
+            Some(last) => fit_within(last, bounds),
+            None => fit_within(default, share),
+        }
     }
 
     pub fn remember(&mut self, size: Size) -> Result<()> {
@@ -82,6 +99,8 @@ mod tests {
         assert_eq!(g.last, None);
         let default = Size(800, 1000);
         assert_eq!(g.initial(default, Size(1024, 768)), Size(614, 768));
+        g.share = 90;
+        assert_eq!(g.initial(default, Size(1024, 800)), Size(576, 720));
         g.remember(Size(1777, 1111))?;
         g.remember(Size(0, 0))?;
         assert_eq!(open().initial(default, Size(1920, 1200)), Size(1777, 1111));

@@ -5,9 +5,18 @@ edition.workspace = true
 license = "MPL-2.0"
 publish = false
 
+[features]
+# Only for omaportal-iphone, which is something else than the host of this computer.
+iphone = ["dep:idevice", "dep:plist", "dep:sha2", "dep:tokio", "dep:uuid"]
+
 [[bin]]
 name = "omaportal-host"
 path = "src/main.rs"
+
+[[bin]]
+name = "omaportal-iphone"
+path = "src/iphone.rs"
+required-features = ["iphone"]
 
 [dependencies]
 anyhow = "1"
@@ -17,11 +26,25 @@ tempfile = "3"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 base64 = "0.22"
+idevice = { version = "=0.1.69", optional = true, default-features = false, features = [
+    "core_device",
+    "core_device_proxy",
+    "display_stream",
+    "ring",
+    "rsd",
+    "springboardservices",
+    "tunnel_tcp_stack",
+    "usbmuxd",
+] }
 omaportal-session = { path = "../omaportal-session" }
 openh264-sys2 = "0.9"
 opusic-sys = "0.7"
+plist = { version = "1", optional = true }
 resvg = { version = "0.45", default-features = false }
 serde_json = "1"
+sha2 = { version = "0.10", optional = true }
+tokio = { version = "1", optional = true, features = ["macros", "rt", "sync", "time"] }
+uuid = { version = "1", optional = true, features = ["v4"] }
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
 wayland-protocols-misc = { version = "0.3", features = ["client"] }

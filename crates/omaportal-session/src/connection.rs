@@ -79,6 +79,34 @@ pub const BRIDGE: &str = r#"exec /bin/sh -c 'for p in ~/Applications/Omaportal.a
 const WINDOWS: &str = r"AppData\Local\Programs\Omaportal\omaportal-host.exe";
 pub(crate) const NOT_THERE: &str = "omaportal-host.exe is not there";
 
+/// Beside this program, on computers that can show a phone.
+const HELPER: &str = "omaportal-iphone";
+
+/// An iPhone on a cable of this computer.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+pub struct Phone {
+    pub id: String,
+    /// What its owner calls it.
+    pub name: String,
+}
+
+pub const NO_PHONES: &str = "Omaportal can’t show an iPhone on this computer";
+pub fn shows_phones() -> bool {
+    settings::program(HELPER).is_file()
+}
+
+/// Those that could be saved here.
+pub fn phones() -> Result<Vec<Phone>> {
+    let mut helper = Command::new(settings::program(HELPER));
+    helper.args(["--bridge", "phones"]);
+    system::unseen(&mut helper);
+    let out = output_within(helper, Duration::from_secs(5))?;
+    let out = out.context("The iPhone doesn’t answer")?;
+    let said = String::from_utf8_lossy(&out.stderr);
+    ensure!(out.status.success(), "{}", said.trim());
+    Ok(serde_json::from_slice(&out.stdout)?)
+}
+
 fn query_reply(host: &str, bytes: Vec<u8>) -> Result<Vec<u8>> {
     if let Some(error) = bytes.strip_prefix(b"ERROR ") {
         bail!(Trouble::told(
@@ -214,7 +242,7 @@ impl Machine {
     }
 
     pub fn try_udp(&self) -> bool {
-        !silent(&self.silence())
+        !self.is_phone() && !silent(&self.silence())
     }
 
     /// Where ssh finds this computer. That takes a moment, so it comes later.
@@ -272,24 +300,35 @@ impl Machine {
     }
 
     pub fn managed_query(&self, request: &str) -> Option<Result<Vec<u8>>> {
-        if !client::metadata(request) {
+        if self.is_phone() || !client::metadata(request) {
             return None;
         }
         client::query(self, request).map(|reply| query_reply(&self.host, reply))
     }
 
     pub fn connection_lost(&self) {
-        client::lost(self)
+        if !self.is_phone() {
+            client::lost(self)
+        }
     }
 
     /// Starts Omaportal over there. Every shell of Windows understands this one.
     pub fn bridge(&self, request: &str) -> String {
         match self.system {
-            System::Unix => format!("{BRIDGE} {request}"),
             System::Windows => format!(
                 r#"cmd /d /s /c "if exist {WINDOWS} ({WINDOWS} --bridge {request}) else (echo {NOT_THERE}>&2& exit 127)""#
             ),
+            _ => format!("{BRIDGE} {request}"),
         }
+    }
+
+    /// What answers for a phone runs on this computer.
+    fn phone_helper(&self, program: PathBuf, request: &str) -> Command {
+        let mut helper = Command::new(program);
+        helper.arg("--bridge").args(request.split(' '));
+        helper.env("OMAPORTAL_IPHONE", &self.id);
+        system::unseen(&mut helper);
+        helper
     }
 
     pub fn ssh(&self, request: &str) -> Result<Command> {
@@ -302,6 +341,10 @@ impl Machine {
             request.split(' ').all(|s| valid(s) || s == "-1"),
             "Invalid omaportal request"
         );
+        if self.is_phone() {
+            ensure!(shows_phones(), NO_PHONES);
+            return Ok(self.phone_helper(settings::program(HELPER), request));
+        }
         // A direct query is already a fallback. A retry must also be able
         // to escape a stalled pre-suspend master.
         let path = if reconnect || client::metadata(request) {
@@ -407,6 +450,27 @@ mod tests {
             assert!(args.windows(2).any(|a| a[0] == "-S" && a[1] == "none"));
             assert!(args.iter().any(|v| *v == "-oStrictHostKeyChecking=yes"));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_phone_is_on_this_computer() -> Result<()> {
+        let phone = Machine {
+            id: "0123456789abcdef".into(),
+            host: "iPhone".into(),
+            system: System::Iphone,
+            ..Default::default()
+        };
+        let cmd = phone.phone_helper(HELPER.into(), "wire2 view mirror org.example.Mail 20");
+        assert_eq!(cmd.get_program(), HELPER);
+        let args: Vec<_> = cmd.get_args().collect();
+        let request = ["--bridge", "wire2", "view", "mirror", "org.example.Mail", "20"];
+        assert_eq!(args, request);
+        let id = cmd.get_envs().find(|(name, _)| *name == "OMAPORTAL_IPHONE");
+        assert_eq!(id.unwrap().1.unwrap(), "0123456789abcdef");
+        assert!(!phone.try_udp() && phone.managed_query("status").is_none());
+        let saved: serde_json::Value = serde_json::to_value(&phone)?;
+        assert_eq!(saved["system"], "iphone");
         Ok(())
     }
 

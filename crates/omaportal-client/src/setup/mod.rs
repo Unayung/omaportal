@@ -97,7 +97,7 @@ fn setup(host: Option<&str>) -> Result<()> {
     // Another Mac may have to build the app for this one.
     let others = saved
         .iter()
-        .filter(|m| computer.lacks_tools() && m.host != host);
+        .filter(|m| computer.lacks_tools() && m.host != host && !m.is_phone());
     let others: Vec<_> = others.filter_map(|m| meet(m, &source).ok()).collect();
     computer.install(&others.iter().collect::<Vec<_>>(), false)?;
     let allowed = computer.prepare()?;
@@ -144,6 +144,8 @@ fn update(wish: &Wish) -> Result<()> {
     if let (Some(host), []) = (&wish.machine, machines.as_slice()) {
         bail!("{host} isn't saved. Run omaportal setup with its name first.");
     }
+    // Everything for a phone is on this computer.
+    let machines: Vec<_> = machines.into_iter().filter(|m| !m.is_phone()).collect();
     if machines.is_empty() {
         println!("No other computer to update. Run omaportal setup to add one.");
         return Ok(());

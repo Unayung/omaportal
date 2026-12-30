@@ -1,5 +1,5 @@
 //! What can be set for each computer, in the order of the list.
-use crate::settings::{Notifications, Settings};
+use crate::settings::{Machine, Notifications, Settings};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Value {
@@ -24,12 +24,25 @@ const LINUX: [&str; 4] = [
     "Notifications",
 ];
 
+/// What a phone has no use for.
+const COMPUTERS: [&str; 8] = [
+    "Maximum bitrate",
+    "Sharp colors",
+    "Resize the original",
+    "Cursor size",
+    "Desktop mode",
+    "Audio",
+    "Notifications",
+    "Live previews",
+];
+
 impl Preference {
     /// Whether it changes anything here.
-    pub fn applies(&self) -> bool {
+    pub fn applies(&self, machine: &Machine) -> bool {
         // The decoder of Windows has only the usual colors.
         let known = !cfg!(windows) || self.name != "Sharp colors";
-        known && (cfg!(target_os = "linux") || !LINUX.contains(&self.name))
+        let meant = !machine.is_phone() || !COMPUTERS.contains(&self.name);
+        known && meant && (cfg!(target_os = "linux") || !LINUX.contains(&self.name))
     }
 }
 
@@ -191,11 +204,11 @@ pub static ALL: [Preference; 15] = [
 
 #[test]
 fn some_have_a_meaning_everywhere() {
-    let here = ALL.iter().filter(|p| p.applies()).count();
-    let known = LINUX
-        .iter()
-        .filter(|name| ALL.iter().any(|p| p.name == **name));
-    assert_eq!(known.count(), LINUX.len());
+    let machine = Machine::default();
+    let here = ALL.iter().filter(|p| p.applies(&machine)).count();
+    let known = LINUX.iter().chain(&COMPUTERS);
+    let known = known.filter(|name| ALL.iter().any(|p| p.name == **name));
+    assert_eq!(known.count(), LINUX.len() + COMPUTERS.len());
     let elsewhere = ALL.len() - LINUX.len() - usize::from(cfg!(windows));
     assert_eq!(
         here,

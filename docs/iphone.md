@@ -1,0 +1,53 @@
+# Control an iPhone from Linux
+
+Omaportal can show an iPhone in a window on Omarchy or another Linux desktop, and takes
+your pointer and keyboard there. The phone hangs on a cable of that computer. Nothing gets
+installed on the phone.
+
+**It is an experiment.** It uses what Xcode uses since iOS 27 to show a phone. Apple
+doesn't document that, so an update of iOS can break it. It ran with one iPhone 16 and
+iOS 27.2.1.
+
+## What it takes
+
+1. An iPhone with iOS 27 or newer, with **Settings → Privacy & Security → Developer Mode**
+   turned on. The switch appears once the phone was connected to a Mac with Xcode.
+2. A Mac with Xcode, which puts Apple's tools for developers on the phone when you connect
+   it there. The phone forgets them each time it restarts.
+3. `usbmuxd` on the computer with Linux. On Omarchy, run `omarchy pkg add usbmuxd`.
+
+Connect the phone, unlock it and tap **Trust**. Then open the launcher and choose
+**Computers → Add a computer or an iPhone → iPhone**.
+
+**Screen** shows the phone as it is, and **Apps** has what is on its home screen. They all
+open in the same window, because the phone has only one screen.
+
+## Fingers and keys
+
+| Do this | and there it is |
+| --- | --- |
+| Click | A tap |
+| Click with the right button | A long press |
+| Click with the middle button, or Ctrl+Super+H | Back to the home screen |
+| Drag up from the bar at the bottom | Back to the home screen, or all open apps if you wait before you let go |
+| Drag | A swipe |
+| Scroll | A swipe that starts where the pointer is |
+| Super and a letter | ⌘ and that letter, such as ⌘A |
+
+Type with your own input method, or switch between those of the phone with Ctrl+Space. The
+phone hides its own keyboard while the window is open.
+
+Text that you copied here can be pasted there with Super+V. It stays on the clipboard of
+the phone.
+
+**The phone has to be unlocked**, and only you can do that, at the phone. Until then your
+keys stay here. The phone would take them for its passcode.
+
+## What doesn't work
+
+- Sound.
+- Apps in landscape. The picture stays upright, and they lie on their side.
+- Copying from the phone to the computer, and files.
+- Notifications.
+- A phone without a cable, or on the cable of another computer.
+- The camera and the microphone of the computer in apps of the phone.

@@ -3,7 +3,7 @@ use crate::{
     connection,
     settings::{self, Machine, Machines, Settings, System},
 };
-use anyhow::Result;
+use anyhow::{Context, Result, ensure};
 use omaportal_session::{
     pins::{Changes, Pins},
     recent,
@@ -76,8 +76,24 @@ fn new_id() -> String {
 }
 
 pub fn add_entry(machines: &mut Machines, host: String) -> Result<usize> {
+    add(machines, new_id(), host, System::Unix)
+}
+
+/// A name for the next one. Phones have no address, and people can change this.
+pub fn phone_name(machines: &Machines) -> String {
+    let names = (2..).map(|number| format!("iPhone-{number}"));
+    let taken = |name: &String| machines.machines.iter().any(|m| m.host == *name);
+    let mut names = std::iter::once("iPhone".to_owned()).chain(names);
+    names.find(|name| !taken(name)).unwrap()
+}
+
+/// It keeps the number that it has for its helper.
+pub fn add_phone(machines: &mut Machines, id: String, name: String) -> Result<usize> {
+    add(machines, id, name, System::Iphone)
+}
+
+fn add(machines: &mut Machines, id: String, host: String, system: System) -> Result<usize> {
     let index = machines.machines.len();
-    let id = new_id();
     let settings = if index == 0 && !Machines::path().exists() && settings::config().exists() {
         serde_json::from_slice(&fs::read(settings::config())?)?
     } else {
@@ -92,8 +108,8 @@ pub fn add_entry(machines: &mut Machines, host: String) -> Result<usize> {
     machines.machines.push(Machine {
         id,
         host,
+        system,
         settings,
-        ..Default::default()
     });
     Ok(index)
 }
@@ -103,12 +119,21 @@ pub fn add_machine(host: String, system: System) -> Result<()> {
     let saved = Machines::load()?;
     let mut next = saved.clone();
     // Whoever typed a name in the launcher didn't say which system it has.
-    let known = next
-        .machines
-        .iter()
-        .position(|m| m.host == host && m.system != system);
-    let index = known.map_or_else(|| add_entry(&mut next, host), Ok)?;
-    next.machines[index].system = system;
+    let index = if system == System::Iphone {
+        ensure!(connection::shows_phones(), connection::NO_PHONES);
+        let mut phones = connection::phones()?.into_iter();
+        let phone = phones.find(|phone| next.by_id(&phone.id).is_none());
+        let phone = phone.context("Connect it with its cable first")?;
+        add_phone(&mut next, phone.id, host)?
+    } else {
+        let known = next
+            .machines
+            .iter()
+            .position(|m| m.host == host && !m.is_phone() && m.system != system);
+        let index = known.map_or_else(|| add_entry(&mut next, host), Ok)?;
+        next.machines[index].system = system;
+        index
+    };
     let next = commit_at(&Machines::path(), &saved, next)?;
     println!(
         "Saved. Run omaportal --machine {} launcher to connect.",
@@ -154,6 +179,21 @@ pub fn make_default(host: &str) -> Result<()> {
     commit_at(&Machines::path(), &saved, next)?;
     println!("{} is the default now.", machine.host);
     Ok(())
+}
+
+#[test]
+fn every_phone_gets_a_name_and_keeps_its_number() -> Result<()> {
+    let mut saved = Machines::default();
+    for (id, name) in [
+        ("0123456789abcdef", "iPhone"),
+        ("fedcba9876543210", "iPhone-2"),
+    ] {
+        let next = phone_name(&saved);
+        assert_eq!(next, name);
+        let index = add_phone(&mut saved, id.into(), next)?;
+        assert!(saved.machines[index].is_phone() && saved.machines[index].id == id);
+    }
+    saved.validate()
 }
 
 #[test]

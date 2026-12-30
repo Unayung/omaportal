@@ -123,6 +123,7 @@ pub(super) fn list(catalog: &[u8]) -> Result<String> {
 /// Asks an app to quit. A part of its name isn't enough, since that could be another
 /// one, which may lose something.
 pub(super) fn quit(m: &Machine, wanted: &str) -> Result<()> {
+    ensure!(!m.is_phone(), "Apps of an iPhone can only be closed there.");
     let (id, name) = quittable(&m.query("catalog")?, wanted)?;
     m.ask(&format!("quit {id}"))?;
     println!("Asked {name} to quit.");

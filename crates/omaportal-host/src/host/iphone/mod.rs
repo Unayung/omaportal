@@ -1,0 +1,293 @@
+//! An iPhone instead of the computer that this runs on. It hangs on a cable here, and to a
+//! viewer it is like a computer with a single window, which shows the whole phone.
+#![warn(dead_code)]
+mod apps;
+mod board;
+mod flow;
+mod frames;
+mod hands;
+mod keys;
+mod phone;
+mod screen;
+mod sequence;
+
+use super::{Desktop, output, output::Feedback};
+use crate::protocol::{IPHONE, Phase, Scale, Size, WHOLE_PHONE};
+use anyhow::{Context, Result, anyhow, bail};
+use flow::Flow;
+use hands::{Deed, Hands};
+use phone::Phone;
+use screen::Screen;
+use std::{
+    env,
+    ffi::OsStr,
+    os::unix::process::CommandExt,
+    path::PathBuf,
+    process::{self, Command, Stdio},
+    sync::{Mutex, OnceLock, mpsc},
+    thread,
+    time::Duration,
+};
+use tokio::{
+    runtime,
+    sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
+    time::timeout,
+};
+
+pub const ABILITIES: &str = IPHONE;
+pub const NAME: &str = "iphone";
+pub const BLIND: &str = "The iPhone doesn’t show its screen";
+
+pub fn folder() -> PathBuf {
+    let name = format!("omaportal-iphone-{}", super::near::user());
+    env::var_os("XDG_RUNTIME_DIR")
+        .map_or_else(env::temp_dir, PathBuf::from)
+        .join(name)
+}
+
+fn run_with<T>(work: impl Future<Output = Result<T>>) -> Result<T> {
+    let mut runtime = runtime::Builder::new_current_thread();
+    runtime.enable_all().build()?.block_on(work)
+}
+
+/// The phone needs nobody who stays around to answer questions. Each one gets its own way
+/// there, which takes a tenth of a second.
+pub fn bridge(words: &[&str]) -> Option<Result<()>> {
+    let ask = async {
+        match words {
+            ["phones"] => Ok(phone::list().await?.to_string()),
+            ["status"] => {
+                Phone::connect().await?;
+                Ok(format!("capture=1 input=1 AX=1 system={NAME}"))
+            }
+            ["catalog"] => Ok(apps::catalog(&mut Phone::connect().await?)
+                .await?
+                .to_string()),
+            // Its apps have no windows.
+            ["targets"] => Ok(String::new()),
+            ["open", app] => {
+                apps::open(&mut Phone::connect().await?, app).await?;
+                Ok(String::new())
+            }
+            _ => bail!("An iPhone can’t do that"),
+        }
+    };
+    let query = matches!(
+        words.first(),
+        Some(&("phones" | "status" | "catalog" | "targets" | "open" | "preview" | "quit" | "test"))
+    );
+    query.then(|| {
+        let answer = run_with(ask)?;
+        if !answer.is_empty() {
+            println!("{answer}");
+        }
+        Ok(())
+    })
+}
+
+pub fn run(_: &[String]) -> Result<()> {
+    bail!("Omaportal starts this when somebody opens an iPhone")
+}
+
+/// A process of its own, which can still let go of the phone when its viewer is gone.
+pub fn launch(args: &[impl AsRef<OsStr>]) -> Result<()> {
+    let mut command = Command::new(env::current_exe()?);
+    command.args(args).process_group(0);
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    command.spawn().context("could not start Omaportal")?;
+    Ok(())
+}
+
+/// What to do for the one that talks to the phone.
+static DEEDS: OnceLock<UnboundedSender<Deed>> = OnceLock::new();
+fn tell(deed: Deed) -> bool {
+    DEEDS.get().is_some_and(|deeds| deeds.send(deed).is_ok())
+}
+
+/// The end of the session, from any thread but the one that talks to the phone. That one
+/// has to let go of it first.
+pub fn exit(code: i32) -> ! {
+    super::release();
+    if tell(Deed::End(code)) {
+        thread::sleep(Duration::from_secs(6));
+    }
+    process::exit(code)
+}
+
+static FLOW: Mutex<Flow> = Mutex::new(Flow::new(|data, time| {
+    super::media(data, time, output::geometry(), false);
+}));
+/// Whoever wants a picture that needs no other.
+static WANTED: OnceLock<UnboundedSender<()>> = OnceLock::new();
+
+/// Shows the phone, with this app if it isn't there already.
+fn show(app: Option<&str>, allowed: bool) -> Result<()> {
+    let (tell, mut deeds) = unbounded_channel();
+    DEEDS.get_or_init(|| tell);
+    let code = run_with(session(app, allowed, &mut deeds))?;
+    process::exit(code)
+}
+
+async fn session(
+    app: Option<&str>,
+    allowed: bool,
+    deeds: &mut UnboundedReceiver<Deed>,
+) -> Result<i32> {
+    let mut phone = Phone::connect().await?;
+    let (Size(w, h), scale) = phone.screen().await?;
+    if app.is_some() {
+        // To come back to this, a viewer asks for the window. That shows whatever is there.
+        super::send(b"TARGET\t1\t1\tiPhone\tiPhone\n");
+    }
+    let size = Size(w & !1, h & !1);
+    let allowed_ = i32::from(allowed);
+    let ready = format!(
+        "READY {} {} {allowed_} {} {}\n",
+        size.0,
+        size.1,
+        w / scale,
+        h / scale
+    );
+    super::send(ready.as_bytes());
+    thread::spawn(move || super::read(0, allowed));
+
+    let mut display = Screen::open(&mut phone, (w, h)).await?;
+    let (ask, asked) = unbounded_channel();
+    let ask = WANTED.get_or_init(|| ask);
+    let watching = display.watch(asked, |picture| {
+        if !FLOW.lock().unwrap().push(picture) {
+            let _ = ask.send(());
+        }
+    });
+    let work = async {
+        let mut hands = match allowed {
+            true => Some(Hands::new(&mut phone.clone(), (Size(w, h), scale)).await?),
+            false => None,
+        };
+        let done = tokio::select! {
+            code = follow(&mut hands, deeds) => code,
+            Err(e) = apps::open(&mut phone, app.unwrap_or(WHOLE_PHONE)) => Err(e),
+        };
+        if let Some(hands) = &mut hands {
+            let _ = timeout(Duration::from_secs(2), hands.leave()).await;
+        }
+        done
+    };
+    let done = tokio::select! {
+        done = work => done,
+        () = watching => Err(anyhow!("The iPhone isn’t connected anymore")),
+    };
+    display.close().await;
+    done
+}
+
+/// Does what the viewer says, and returns how this process should end.
+async fn follow(hands: &mut Option<Hands>, deeds: &mut UnboundedReceiver<Deed>) -> Result<i32> {
+    match hands {
+        Some(hands) => hands.work(deeds).await,
+        None => loop {
+            if let Some(Deed::End(code)) = deeds.recv().await {
+                return Ok(code);
+            }
+        },
+    }
+}
+
+/// Whatever is on the phone, it is in the one window that there is.
+pub fn window(_id: u32, _pid: i32, _rate: i32, allowed: bool) -> Result<()> {
+    show(None, allowed)
+}
+pub fn mirror(bundle: &str, _rate: i32, allowed: bool, _front: bool) -> Result<()> {
+    show(Some(bundle), allowed)
+}
+pub fn desktop(desktop: Desktop) -> Result<()> {
+    show(None, desktop.allowed)
+}
+pub fn pattern(_size: Size, _rate: i32, _sound: bool) -> Result<()> {
+    bail!("An iPhone has no test pattern")
+}
+pub fn notifications() -> Result<()> {
+    bail!("Notifications of an iPhone don’t come along yet")
+}
+pub fn open_notification(_: u32) {}
+pub fn query(_kind: &str, _id: u32, _pid: i32) -> Result<Vec<u8>> {
+    bail!("An iPhone answers for itself")
+}
+pub fn quit(_app: &str) -> Result<()> {
+    bail!("An iPhone can’t do that")
+}
+pub fn run_queries() -> Result<()> {
+    bail!("An iPhone answers for itself")
+}
+/// Whether the phone lets anybody in is only known once somebody asks for it.
+pub fn status() -> u32 {
+    7
+}
+pub fn test_input() -> bool {
+    false
+}
+
+pub fn admit_blocked() {}
+pub fn close() {}
+pub fn post(_screen: u32, kind: u8, a: i32, b: i32, c: i32, modifiers: i32) -> bool {
+    tell(match kind {
+        // The phone repeats a key that stays down by itself.
+        b'K' if c != 0 => return true,
+        b'K' => Deed::Key(a, b != 0, modifiers),
+        b'B' => Deed::Button(a, b != 0),
+        b'W' => Deed::Wheel(a, b, Phase::try_from(c).unwrap_or(Phase::Wheel)),
+        _ => Deed::Move(a, b),
+    })
+}
+pub fn text(_screen: u32, text: &[u8]) -> bool {
+    str::from_utf8(text).is_ok_and(|text| tell(Deed::Text(text.into())))
+}
+pub fn caret(_screen: u32, _wait_ms: i32) {}
+pub fn menu(_row: u32) {}
+pub fn focused() -> bool {
+    true
+}
+pub fn focus() {}
+/// The phone keeps its size, and the viewer makes it fit.
+pub fn resize(_size: Size, _scale: Scale) {}
+pub fn introduced(_system: &str, _name: &str) {}
+
+pub fn paste() -> (i32, i32) {
+    hands::PASTE
+}
+pub fn import(packet: &[u8]) -> bool {
+    let thing = match packet.split_first() {
+        Some((b'T' | b'P', text)) => str::from_utf8(text).ok().map(board::text),
+        Some((b'I', picture)) => Some(vec![("public.png".into(), picture.into())]),
+        _ => None,
+    };
+    let (told, there) = mpsc::channel();
+    thing.is_some_and(|thing| tell(Deed::Take(thing, told)))
+        && there.recv_timeout(Duration::from_secs(3)).is_ok()
+}
+pub fn watch_clipboard() {}
+pub fn begin_copy() {}
+pub fn follow_drag(_down: bool) {}
+pub fn export_drag() -> bool {
+    false
+}
+pub fn offer(_kinds: u32, _change: u32, _heard: u32) {}
+pub fn clipboard_arrives() {}
+pub fn provide(_change: u32, _packet: &[u8]) {}
+
+pub fn acknowledge(_: Feedback) {
+    FLOW.lock().unwrap().landed();
+}
+pub fn mute(_: bool) {}
+/// There is only HEVC.
+pub fn picture(_: i32) {}
+
+pub fn opened_by_mirror(_pid: i32) -> bool {
+    false
+}
+pub fn open_here(_link: &str) -> Result<()> {
+    bail!("Links stay on the iPhone")
+}

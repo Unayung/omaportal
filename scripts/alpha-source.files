@@ -187,6 +187,16 @@ crates/omaportal-host/src/host.rs
 crates/omaportal-host/src/host/catalog.rs
 crates/omaportal-host/src/host/clipboard.rs
 crates/omaportal-host/src/host/incoming.rs
+crates/omaportal-host/src/host/iphone/apps.rs
+crates/omaportal-host/src/host/iphone/board.rs
+crates/omaportal-host/src/host/iphone/flow.rs
+crates/omaportal-host/src/host/iphone/frames.rs
+crates/omaportal-host/src/host/iphone/hands.rs
+crates/omaportal-host/src/host/iphone/keys.rs
+crates/omaportal-host/src/host/iphone/mod.rs
+crates/omaportal-host/src/host/iphone/phone.rs
+crates/omaportal-host/src/host/iphone/screen.rs
+crates/omaportal-host/src/host/iphone/sequence.rs
 crates/omaportal-host/src/host/keys.rs
 crates/omaportal-host/src/host/links.rs
 crates/omaportal-host/src/host/linux/apps.rs
@@ -229,6 +239,7 @@ crates/omaportal-host/src/host/windows/mod.rs
 crates/omaportal-host/src/host/windows/pointer.rs
 crates/omaportal-host/src/host/windows/whole.rs
 crates/omaportal-host/src/host/windows/windows.rs
+crates/omaportal-host/src/iphone.rs
 crates/omaportal-host/src/main.rs
 crates/omaportal-ipad/Cargo.toml
 crates/omaportal-ipad/examples/probe.rs
@@ -304,6 +315,7 @@ docs/compatibility.md
 docs/decoder.md
 docs/install.md
 docs/ipad.md
+docs/iphone.md
 docs/licensing.md
 docs/linux-computers.md
 docs/manager.md

@@ -9,6 +9,7 @@ use super::{
 };
 use crate::connection::client;
 use crate::local;
+use crate::protocol::WHOLE_PHONE;
 use crate::settings::Machine;
 use anyhow::{Context, Result};
 use sdl3_sys::everything::*;
@@ -41,6 +42,7 @@ pub fn listen(o: &Options) -> Option<Listener> {
         return None;
     }
     let shown = match &o.target {
+        _ if o.machine.is_phone() => Some(WHOLE_PHONE),
         Target::Desktop if o.uses_main_display() => None,
         Target::Desktop => return None,
         target => Some(target.bundle()?),

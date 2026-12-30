@@ -1,6 +1,7 @@
 //! What the list offers in each place, and what a search finds.
 use crate::{
     Machines, State,
+    connection::Phone,
     preferences::{self, Value},
     remote::{Catalog, RemoteWindow},
     settings::{Machine, System},
@@ -62,6 +63,8 @@ pub enum Action {
     /// Lets others open windows of this computer.
     Share,
     Save(String),
+    /// An iPhone, by the number that its helper has for it.
+    SavePhone(String),
     MakeDefault,
     Forget,
     Back,
@@ -226,6 +229,8 @@ pub struct View<'a> {
     pub query: &'a str,
     /// The names in the user's SSH configuration.
     pub hosts: &'a [String],
+    /// Those on a cable, or why nobody knows. None if this computer can't show any.
+    pub phones: Option<&'a Result<Vec<Phone>, String>>,
     /// None if this desktop doesn't say what it has.
     pub shortcuts: Option<&'a List>,
     /// Whether others can open windows of this computer, too.
@@ -373,6 +378,8 @@ impl<'a> View<'a> {
     fn desktop(&self, i: usize, virtual_display: bool) -> Row {
         let name = if virtual_display {
             "Virtual display"
+        } else if self.saved.machines[i].is_phone() {
+            "Screen"
         } else {
             "Desktop"
         };
@@ -454,8 +461,8 @@ impl<'a> View<'a> {
             rows.extend(apps.iter().map(|(b, _)| self.app(i, state, b)));
             rows.extend((0..catalog.windows.len()).map(|w| self.window(i, state, w)));
             rows.push(self.desktop(i, false));
-            // Windows has no other screen than its own.
-            if m.system != System::Windows {
+            // Windows and phones have no other screen than their own.
+            if m.system == System::Unix {
                 rows.push(self.desktop(i, true));
             }
             rows.push(self.installed(i, m, m.name()));
@@ -573,7 +580,7 @@ impl<'a> View<'a> {
         }
         let mut group = "";
         for (index, preference) in preferences::ALL.iter().enumerate() {
-            if !preference.applies() {
+            if !preference.applies(machine) {
                 continue;
             }
             let note = match (preference.value)(&machine.settings) {
@@ -646,7 +653,11 @@ impl<'a> View<'a> {
             let place = Place::Computer(m.id.clone());
             rows.push(Row::new(Some(i), Action::Go(place), m.name(), &note));
         }
-        let mut add = Row::new(None, Action::Go(Place::Address(None)), "Add a computer", "");
+        let name = match self.phones {
+            Some(_) => "Add a computer or an iPhone",
+            None => "Add a computer",
+        };
+        let mut add = Row::new(None, Action::Go(Place::Address(None)), name, "");
         add.line = !rows.is_empty();
         rows.push(add);
         rows.extend(self.share());
@@ -679,7 +690,10 @@ impl<'a> View<'a> {
         add(Action::Go(Place::Settings(id.into())), "Settings", "");
         add(
             Action::Go(Place::Address(Some(id.into()))),
-            "Change the address",
+            match machine.is_phone() {
+                true => "Change the name",
+                false => "Change the address",
+            },
             &machine.host,
         );
         if machine.id != self.saved.default {
@@ -689,9 +703,29 @@ impl<'a> View<'a> {
         rows
     }
 
+    /// The phones that hang on this computer and aren't saved yet.
+    fn phones(&self, query: &str) -> Vec<Row> {
+        let Some(Ok(phones)) = self.phones else {
+            return vec![];
+        };
+        let new = phones.iter().filter(|p| self.index(&p.id).is_none());
+        let new = new.map(|p| Row::new(None, Action::SavePhone(p.id.clone()), "iPhone", &p.name));
+        let meant = |row: &Row| format!("iphone {}", row.note.to_lowercase()).contains(query);
+        let mut rows: Vec<_> = new.filter(meant).collect();
+        if let Some(first) = rows.first_mut() {
+            first.heading = Some(Heading {
+                name: "On a cable".into(),
+                note: String::new(),
+                bad: false,
+            });
+        }
+        rows
+    }
+
     fn address(&self, id: Option<&str>) -> Vec<Row> {
         let typed = self.query.trim();
         let current = id.and_then(|id| self.index(id));
+        let phone = current.is_some_and(|i| self.saved.machines[i].is_phone());
         let saved = |host: &str| self.saved.machines.iter().any(|m| m.host == host);
         let mut rows = vec![];
         if !typed.is_empty() && crate::connection::destination(typed) && !saved(typed) {
@@ -708,10 +742,19 @@ impl<'a> View<'a> {
         } else {
             typed.to_lowercase()
         };
+        let phones = if id.is_none() {
+            self.phones(&query)
+        } else {
+            vec![]
+        };
+        let missing = phones.is_empty() && id.is_none() && typed.is_empty();
+        rows.extend(phones);
         let hosts = self
             .hosts
             .iter()
-            .filter(|h| h.to_lowercase().contains(&query) && h.as_str() != typed && !saved(h));
+            .filter(|h| h.to_lowercase().contains(&query) && h.as_str() != typed && !saved(h))
+            // A phone isn't called like a computer.
+            .filter(|_| !phone);
         let mut hosts: Vec<_> = hosts
             .map(|host| Row::new(current, Action::Save(host.clone()), host, ""))
             .collect();
@@ -723,6 +766,15 @@ impl<'a> View<'a> {
             });
         }
         rows.append(&mut hosts);
+        if let Some(phones) = self.phones.filter(|_| missing) {
+            let note = match phones {
+                Ok(_) => "as soon as it is on a cable",
+                Err(_) => "not on this computer yet",
+            };
+            let line = !rows.is_empty();
+            let row = Row::new(None, Action::Wait, "An iPhone", note);
+            rows.push(Row { line, ..row });
+        }
         // Nothing else leads there yet.
         if self.saved.machines.is_empty() && typed.is_empty() {
             let line = !rows.is_empty();
@@ -760,6 +812,7 @@ mod tests {
         states: HashMap<String, State>,
         recent: Recent,
         shortcuts: Option<List>,
+        phones: Option<Result<Vec<Phone>, String>>,
     }
     impl Desk {
         fn new(machines: &[(&str, &str, &str)]) -> Self {
@@ -771,6 +824,7 @@ mod tests {
                 states: HashMap::new(),
                 recent: Recent::new(),
                 shortcuts: None,
+                phones: None,
             };
             for (id, host, catalog) in machines {
                 desk.saved.machines.push(Machine {
@@ -796,6 +850,7 @@ mod tests {
                 place: &place,
                 query,
                 hosts: &["desk".into(), "studio".into()],
+                phones: self.phones.as_ref(),
                 shortcuts: self.shortcuts.as_ref(),
                 shares: true,
             };
@@ -1149,6 +1204,52 @@ mod tests {
     }
 
     #[test]
+    fn a_phone_is_added_by_its_cable() {
+        let mut desk = Desk::new(&[(FIRST, "studio", &catalog(0))]);
+        let address = || Place::Address(None);
+        desk.phones = Some(Ok(vec![]));
+        assert_eq!(desk.names(address(), ""), ["desk", "An iPhone"]);
+        assert_eq!(desk.names(address(), "des"), ["Add des", "desk"]);
+        let phone = |id: &str, name: &str| Phone {
+            id: id.into(),
+            name: name.into(),
+        };
+        desk.phones = Some(Ok(vec![phone(SECOND, "Sam’s phone"), phone(FIRST, "Old")]));
+        let rows = desk.rows(address(), "");
+        let names: Vec<_> = rows
+            .iter()
+            .map(|r| (r.name.as_str(), r.note.as_str()))
+            .collect();
+        // The other one is saved already.
+        assert_eq!(names, [("iPhone", "Sam’s phone"), ("desk", "")]);
+        assert_eq!(rows[0].action, Action::SavePhone(SECOND.into()));
+        assert_eq!(desk.names(address(), "sam"), ["Add sam", "iPhone"]);
+        assert_eq!(desk.names(address(), "book"), ["Add book"]);
+        desk.phones = Some(Err("usbmuxd is missing".into()));
+        assert_eq!(desk.rows(address(), "")[1].action, Action::Wait);
+        assert_eq!(
+            desk.names(Place::Computers, "")[1],
+            "Add a computer or an iPhone"
+        );
+    }
+
+    #[test]
+    fn a_phone_has_one_screen_and_a_name() {
+        let mut desk = Desk::new(&[(FIRST, "iPhone", &catalog(0))]);
+        desk.saved.machines[0].system = System::Iphone;
+        let home = desk.names(Place::Home, "");
+        assert_eq!(home, ["Screen", "Apps", "Settings", "Computers"]);
+        assert!(desk.names(Place::Home, "virtual").is_empty());
+        let phone = desk.names(Place::Computer(FIRST.into()), "");
+        assert_eq!(phone[2], "Change the name");
+        let name = Place::Address(Some(FIRST.into()));
+        assert_eq!(desk.names(name.clone(), "Pocket"), ["Change to Pocket"]);
+        assert!(desk.names(name, "").is_empty());
+        let settings = desk.names(Place::Settings(FIRST.into()), "");
+        assert!(settings.contains(&"View only".into()) && !settings.contains(&"Audio".into()));
+    }
+
+    #[test]
     fn settings_belong_to_one_computer() {
         let desk = Desk::new(&[
             (FIRST, "studio", &catalog(0)),
@@ -1159,7 +1260,8 @@ mod tests {
             (rows[0].name.as_str(), rows[0].note.as_str()),
             ("Computer", "book")
         );
-        let settings = preferences::ALL.iter().filter(|p| p.applies()).count();
+        let known = |p: &&preferences::Preference| p.applies(&desk.saved.machines[1]);
+        let settings = preferences::ALL.iter().filter(known).count();
         assert_eq!(rows.len(), settings + 1);
         assert!(rows.iter().all(|row| row.machine == Some(1)));
         let groups = rows.iter().filter_map(|r| r.heading.as_ref());

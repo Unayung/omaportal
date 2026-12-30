@@ -165,6 +165,7 @@ fn ink(color: Color) -> Rgba {
 const DISPLAY: &str = "M3 4h18v13H3zM12 17v4M8 21h8";
 const WINDOW: &str = "M3 5h18v14H3zM3 9h18";
 const LAPTOP: &str = "M5 5h14v10H5zM2 19h20";
+const PHONE: &str = "M7 2h10v20H7zM11 19h2";
 const GRID: &str = "M4 4h5v5H4zM15 4h5v5h-5zM4 15h5v5H4zM15 15h5v5h-5z";
 const STAR: &str = "M12 2l3.1 6.3L22 9.4l-5 4.8 1.2 6.8-6.2-3.2L5.8 21 7 14.2 2 9.4l6.9-1.1z";
 const CLOCK: &str = "M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18M12 7v5l3 2";
@@ -272,6 +273,7 @@ fn glyph(action: &Action) -> &'static str {
         Action::Test => REFRESH,
         Action::Share => DISPLAY,
         Action::Save(_) => ADD,
+        Action::SavePhone(_) => PHONE,
         Action::MakeDefault => CHECK,
         Action::Forget => TRASH,
         Action::Back => BACK,
@@ -331,6 +333,7 @@ impl Palette {
             Place::Computers => "Computers…".into(),
             Place::Computer(id) => format!("{}…", name(id)),
             Place::Address(None) => "Name of the computer, or user@name…".into(),
+            Place::Address(Some(id)) if self.is_phone(id) => format!("New name of {}…", name(id)),
             Place::Address(Some(id)) => format!("New address of {}…", name(id)),
             Place::Remove(id) => format!("Remove {}?", name(id)),
         }
@@ -879,12 +882,20 @@ impl Palette {
             .into_any_element()
     }
 
+    fn is_phone(&self, id: &str) -> bool {
+        self.saved.by_id(id).is_some_and(Machine::is_phone)
+    }
+
     /// Why the list is empty.
     fn nothing(&self) -> (&'static str, String) {
         let typed = self.query.trim();
         match &self.place {
             Place::Address(_) if typed.is_empty() => {
                 (LAPTOP, "Type the name that you would use with ssh.".into())
+            }
+            Place::Address(Some(id)) if self.is_phone(id) => {
+                let rule = "Type its new name, from letters, digits and dashes.";
+                (PHONE, rule.into())
             }
             Place::Address(_) if !destination(typed) => (
                 LAPTOP,
@@ -976,7 +987,7 @@ impl Palette {
                     Action::Desktop {
                         virtual_display: false
                     }
-                ),
+                ) && self.has_other(row),
                 |d| {
                     d.child(
                         self.button("other", "Virtual display", "⇧↵", false)
@@ -1080,6 +1091,9 @@ impl Palette {
             Action::App { windows: 0 } => format!("Opens{on}"),
             Action::App { windows: 1 } => format!("1 window{on}"),
             Action::App { windows } => format!("{windows} windows{on}"),
+            Action::Desktop { .. } if machine.is_some_and(Machine::is_phone) => {
+                "The whole phone, with whatever it shows now".into()
+            }
             Action::Desktop {
                 virtual_display: false,
             } => {
@@ -1102,7 +1116,11 @@ impl Palette {
                 Place::Computers => {
                     "Add, test or remove the computers that you use from here".into()
                 }
+                Place::Address(None) if self.phones.is_some() => {
+                    "One that you can reach with SSH, or a phone on a cable".into()
+                }
                 Place::Address(None) => "One that you can reach with SSH".into(),
+                Place::Address(Some(id)) if self.is_phone(id) => "What it is called here".into(),
                 Place::Address(_) => "When it has another name or user now".into(),
                 Place::Remove(_) => {
                     format!("Also removes its settings and its entries in your {MENU}")
@@ -1123,6 +1141,10 @@ impl Palette {
                 decided.map_or(String::new(), |(_, text)| text)
             }
             Action::NextComputer => "Every computer has settings of its own.".into(),
+            Action::Wait if self.place == Place::Address(None) => match &self.phones {
+                Some(Err(why)) => why.clone(),
+                _ => "Connect it to this computer, unlock it, and choose Trust there.".into(),
+            },
             Action::Wait => "It may have to wake up first.".into(),
             Action::Trouble => match row.machine.and_then(|i| self.state(i).trouble.as_ref()) {
                 Some(trouble) => trouble.hint(),
@@ -1135,6 +1157,7 @@ impl Palette {
             Action::Save(host) if row.machine.is_none() => format!(
                 "Omaportal reaches {host} with your SSH key. If something is missing there, it says so and offers to set it up."
             ),
+            Action::SavePhone(_) => "Its screen opens in a window here, and takes your pointer and keyboard. That needs iOS 27, and Developer Mode in its settings. Nothing gets installed there.".into(),
             Action::Save(_) => "Settings, favorites and pins stay.".into(),
             Action::MakeDefault => "Commands without a name use it.".into(),
             Action::Forget => format!(

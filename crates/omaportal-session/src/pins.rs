@@ -76,5 +76,8 @@ impl Pins {
 }
 
 fn desktop_label(machine: &Machine) -> String {
-    format!("Desktop ({})", machine.host)
+    match machine.is_phone() {
+        true => machine.host.clone(),
+        false => format!("Desktop ({})", machine.host),
+    }
 }

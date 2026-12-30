@@ -49,8 +49,10 @@ def main():
     output, *ffmpeg = map(Path, sys.argv[1:])
     host = re.search(r"^host: (.+)$", subprocess.check_output(["rustc", "-vV"], text=True), re.M)[1]
     target = os.getenv("CARGO_BUILD_TARGET", host)
+    # Only Linux has a program for iPhones.
+    features = ["--features", "omaportal-host/iphone"] if "linux" in target else []
     metadata = json.loads(subprocess.check_output(
-        ["cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", target]))
+        ["cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", target, *features]))
     texts = defaultdict(list)
     bare = []
     for package in linked(metadata):

@@ -4,7 +4,7 @@ use super::{
     stream::ChildWindow,
 };
 use crate::connection::{LaunchIntent, LaunchTarget};
-use crate::protocol::Size;
+use crate::protocol::{Size, WHOLE_PHONE};
 use crate::settings::{Machine, Machines, System, machine_args, valid};
 use anyhow::{Context, Result, bail, ensure};
 use omaportal_session::pins::{DESKTOP, Pins};
@@ -21,6 +21,8 @@ impl Target {
     /// What this computer takes the window for: an app with a name and an icon.
     pub(super) fn identity(&self, m: &Machine) -> Result<String> {
         match self {
+            // Whatever is open there, it is the same window.
+            _ if m.is_phone() => Ok(Pins::here().known(m, DESKTOP)),
             Self::Desktop => Ok(Pins::here().known(m, DESKTOP)),
             Self::Pinned(bundle) => Ok(Pins::here().known(m, bundle)),
             Self::Window(window) => window.identity(m),
@@ -84,6 +86,7 @@ impl Options {
     /// What opens, before the Mac has said anything about it.
     pub(super) fn label(&self) -> String {
         match &self.target {
+            _ if self.machine.is_phone() => self.machine.name().into(),
             Target::Desktop => "Desktop".into(),
             Target::Window(window) => window.label(),
             Target::Pinned(bundle) => Pins::here()
@@ -113,7 +116,7 @@ impl Options {
     /// What comes with Omaportal, unless this is an incomplete installation. Nobody can unlock
     /// Windows from elsewhere.
     fn unlocker(&self, helper: std::path::PathBuf) -> Option<std::process::Command> {
-        (self.machine.system != System::Windows && helper.is_file()).then(|| {
+        (self.machine.system == System::Unix && helper.is_file()).then(|| {
             let mut cmd = std::process::Command::new(helper);
             cmd.args(["--machine", &self.machine.selector(), "ensure"]);
             cmd
@@ -226,6 +229,7 @@ impl Options {
     pub(super) fn follows(&self) -> bool {
         (self.virtual_display || self.target.window().is_some())
             && !self.floating
+            && !self.machine.is_phone()
             && !self.machine.settings.view_only
             && self.machine.settings.resize
             && self.size.is_none()
@@ -287,6 +291,16 @@ fn parse_resolved(
         ..Default::default()
     };
     let request = match args.next_if(|arg| !arg.starts_with('-')).as_deref() {
+        None | Some("desktop") if opts.machine.is_phone() => {
+            let (mut opts, _) = opts.flags(args)?;
+            ensure!(
+                !opts.virtual_display && !opts.bench && opts.size.is_none(),
+                "An iPhone has only one screen, which keeps its size"
+            );
+            opts.target = Target::Pinned(WHOLE_PHONE.into());
+            opts.machine.settings.windowed = true;
+            return Ok(Some(opts));
+        }
         None | Some("desktop") => return opts.flags(args).map(|(o, _)| Some(o)),
         Some("remote") => {
             let bundle = args.next().context("Missing app identifier")?;
@@ -547,6 +561,41 @@ mod tests {
     }
 
     #[test]
+    fn a_phone_shows_its_only_screen_in_a_window() -> Result<()> {
+        let saved: Machines = serde_json::from_str(
+            r#"{"default":"0123456789abcdef","machines":[
+                {"id":"0123456789abcdef","host":"iPhone","system":"iphone"}]}"#,
+        )?;
+        let parse = |words: &str| {
+            let words = words.split_whitespace().map(String::from).collect();
+            parse_resolved(&saved, None, words)
+        };
+        for (words, request) in [
+            ("", "mirror com.apple.springboard 20"),
+            ("desktop --window", "mirror com.apple.springboard 20"),
+            (
+                "remote com.apple.calculator",
+                "mirror com.apple.calculator 20",
+            ),
+        ] {
+            let o = parse(words)?.unwrap();
+            assert_eq!(
+                o.request(|| panic!("a phone has a size of its own"))?,
+                request
+            );
+            assert!(o.machine.settings.windowed && !o.follows());
+            // Whatever is open there, the window belongs to the phone.
+            assert_eq!(o.label(), "iPhone");
+            let window = "omaportal-desktop-0123456789abcdef";
+            assert!(cfg!(not(target_os = "linux")) || o.target.identity(&o.machine)? == window);
+        }
+        for bad in ["--virtual", "desktop --size 1280x720", "--bench"] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn display_modes() {
         let parse = |raw: &str| {
             Options::default()
@@ -674,8 +723,10 @@ mod tests {
             built_in.get_args().collect::<Vec<_>>(),
             ["--machine", "id:0123", "ensure"]
         );
-        o.machine.system = System::Windows;
-        assert!(o.unlocker(std::env::current_exe().unwrap()).is_none());
+        for system in [System::Windows, System::Iphone] {
+            o.machine.system = system;
+            assert!(o.unlocker(std::env::current_exe().unwrap()).is_none());
+        }
         o.machine.settings.unlock_command = Some(vec![]);
         assert!(o.unlock_command().is_none());
         o.machine.settings.unlock_command = Some(vec!["".into()]);

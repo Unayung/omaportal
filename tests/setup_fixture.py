@@ -50,7 +50,7 @@ CARGO = """
     [ -e "$HOME/broken" ] && { echo 'error: could not compile' >&2; exit 101; }
     echo '   Compiling omaportal-host' >&2
     mkdir -p "$CARGO_TARGET_DIR/release"
-    for name in omaportal-host omaportal omaportal-launcher omaportal-unlock; do
+    for name in omaportal-host omaportal-iphone omaportal omaportal-launcher omaportal-unlock; do
         cp "$HOME/program" "$CARGO_TARGET_DIR/release/$name"
     done
     [ ! -e "$HOME/busy" ] || echo another > "$HOME/Library/Caches/omaportal/build/unpacked"
@@ -345,7 +345,7 @@ class Lab(unittest.TestCase):
         for folder in (self.programs, self.lib, self.root / "run"):
             folder.mkdir(parents=True, exist_ok=True)
         shutil.copy(BINARY, self.tool)
-        for name in ("omaportal-unlock", "omaportal" if MAC else "omaportal-host"):
+        for name in ("omaportal-unlock", *(["omaportal"] if MAC else ["omaportal-host", "omaportal-iphone"])):
             script(self.programs / name, PROGRAM)
         script(self.programs / "omaportal-launcher", """#!/bin/bash
             [[ $1 == --help ]] || echo "launcher $*" >> "$LAB/events"

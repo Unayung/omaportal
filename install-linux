@@ -18,7 +18,8 @@ import sys
 import tarfile
 import tempfile
 
-VIEWER, LAUNCHER, UNLOCK, HOST = PROGRAMS = "omaportal", "omaportal-launcher", "omaportal-unlock", "omaportal-host"
+VIEWER, LAUNCHER, UNLOCK, HOST, IPHONE = PROGRAMS = (
+    "omaportal", "omaportal-launcher", "omaportal-unlock", "omaportal-host", "omaportal-iphone")
 ARCH = os.uname().machine
 # Other computers get the very same version, so its source comes along, with its name.
 SOURCE = "source.tar.gz"
@@ -343,6 +344,12 @@ def build(package, ffmpeg=None):
             (VIEWER, UNLOCK, HOST),
         ),
         (
+            target,
+            phone := ["-p", "omaportal-host", "--features", "iphone", "--bin", IPHONE],
+            phone,
+            (IPHONE,),
+        ),
+        (
             Path(os.getenv("OMAPORTAL_LAUNCHER_TARGET_DIR", target)).resolve(),
             ["-p", "omaportal-launcher"],
             ["-p", "omaportal-launcher"],
@@ -516,7 +523,7 @@ def validate(programs, stage):
     if paths:
         env["LD_LIBRARY_PATH"] = ":".join(paths)
     for name, *options in ((LAUNCHER, "--help"), (UNLOCK, "--help"), (VIEWER, "--test"),
-                           (HOST, "--bridge", "capabilities")):
+                           (HOST, "--bridge", "capabilities"), (IPHONE, "--bridge", "capabilities")):
         try:
             result = subprocess.run([programs[name], *options], env=env, timeout=10, text=True, errors="replace",
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT)

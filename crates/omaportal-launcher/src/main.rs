@@ -44,8 +44,7 @@ struct LaunchArgs {
     scoped: bool,
 }
 
-const ADD_HELP: &str =
-    "Save a trusted SSH destination with omaportal launcher --add-machine HOST [windows].";
+const ADD_HELP: &str = "Save a trusted SSH destination with omaportal launcher --add-machine HOST [windows], and an iPhone on a cable with --add-machine NAME iphone.";
 
 impl LaunchArgs {
     fn parse(saved: &Machines, args: impl Iterator<Item = String>) -> anyhow::Result<Self> {
@@ -282,6 +281,7 @@ OMAPORTAL_LAUNCHER=auto|gpui|sdl selects this window or the simple SDL window pi
             let system = |word: Option<String>| match word.as_deref() {
                 None => Some(System::Unix),
                 Some("windows") => Some(System::Windows),
+                Some("iphone") => Some(System::Iphone),
                 Some(_) => None,
             };
             let (host, system) = (args.nth(1), system(args.next()));

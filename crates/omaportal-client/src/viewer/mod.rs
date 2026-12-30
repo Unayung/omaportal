@@ -37,7 +37,7 @@ mod video;
 
 use crate::helper::{Said, reap_within};
 use crate::local;
-use crate::protocol::{Command, Scale, Size};
+use crate::protocol::{Command, Scale, Size, WHOLE_PHONE};
 use crate::trouble::{self, Kind, Trouble};
 use crate::versions;
 use anyhow::{Context, Result, ensure};
@@ -145,6 +145,13 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
     if o.raise && o.target.bundle().is_some_and(|b| front::raise(&o.machine, b)) {
         return Ok(());
     }
+    // The apps of a phone share one screen, so they share one window, too.
+    if o.machine.is_phone()
+        && let Some(app) = o.target.bundle()
+        && front::raise(&o.machine, WHOLE_PHONE)
+    {
+        return o.machine.ask(&format!("open {app}")).map(drop);
+    }
     system::introduce(&o, args);
     let sdl = Sdl::init(o.bench)?;
     if !o.bench && display::on_desktop() {
@@ -251,6 +258,7 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
 fn early(o: &Options, sdl: &Sdl) -> Result<Display> {
     let size = match o.target {
         Target::Desktop => sdl.primary()?,
+        _ if o.machine.is_phone() => Size(1178, 2556),
         _ => Size(2400, 1600),
     };
     let display = Display::new(
@@ -563,8 +571,7 @@ fn view(
         };
         display.expect(size)?;
         let window = o.target.window();
-        let title = window.map_or_else(|| "Desktop".to_owned(), |target| target.label());
-        display.title(&title, &o.machine.host, allowed)?;
+        display.title(&o.label(), &o.machine.host, allowed)?;
         if let Some(target) = window {
             display.icon(&target.icon);
         }

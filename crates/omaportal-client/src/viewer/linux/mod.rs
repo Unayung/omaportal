@@ -169,6 +169,10 @@ pub fn introduce(o: &Options, _: Vec<String>) {
         let window = o.target.window().map_or(0, |window| window.id);
         format!("omaportal-window-{}-{window}", o.machine.id)
     });
+    // It can't take the shape of a tile.
+    if o.machine.is_phone() {
+        hyprland::float("omaportal-iphone", &format!("^{id}$"), None);
+    }
     name_app(&id);
 }
 fn name_app(id: &str) {

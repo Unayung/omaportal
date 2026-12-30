@@ -39,7 +39,11 @@ pub fn run(args: &[OsString]) -> Result<()> {
     let here = viewer::run(vec!["--test".into()]);
     here.context("This computer can't show any video. See docs/decoder.md")?;
     let host = &machine.host;
-    println!("Connecting to {host} by SSH…");
+    let phone = machine.is_phone();
+    println!(
+        "Connecting to {host}{}…",
+        if phone { "" } else { " by SSH" }
+    );
     let answer = machine.ask("status")?;
     let answer = String::from_utf8_lossy(&answer);
     let Some(status) = read(&answer) else {
@@ -64,7 +68,7 @@ pub fn run(args: &[OsString]) -> Result<()> {
              there. Run: omaportal setup {host}"
         );
     }
-    if !machine.try_udp() {
+    if !phone && !machine.try_udp() {
         println!(
             "Mirrors use SSH alone, because nothing came back by UDP. The next one tries it again."
         );

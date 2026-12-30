@@ -70,6 +70,8 @@ pub struct Shortcuts {
     lent: Vec<Lent>,
     /// The app and this desktop both run on Linux, where Super is for the desktop.
     pub linux: bool,
+    /// Its keys for windows are the only ones that lead to its home screen and to a search.
+    phone: bool,
 }
 
 /// Such as "pageup", as `shortcuts::Key` has it.
@@ -95,6 +97,7 @@ impl Shortcuts {
     pub fn new(machine: &Machine) -> Self {
         let mut shortcuts = Self {
             machine: machine.id.clone(),
+            phone: machine.is_phone(),
             ..Default::default()
         };
         shortcuts.decide(&machine.settings.shortcut_owners);
@@ -181,7 +184,7 @@ impl Shortcuts {
         let kept = match name(k.key).as_str() {
             // Super+Q only closes the mirror. With Shift, the Mac would log out.
             "q" => bare == COMMAND && self.wish(k, bare) != Some(ShortcutOwner::App),
-            name => !window_key(name) && self.owner(k, bare) != Owner::App,
+            name => (self.phone || !window_key(name)) && self.owner(k, bare) != Owner::App,
         };
         // Even longer ones are for the desktop first.
         let first = held == BOTH && self.passes_on() || self.owner(k, held) != Owner::Desktop;
@@ -629,6 +632,13 @@ mod tests {
             (of(&s, SDLK_J, BOTH), of(&s, SDLK_I, BOTH)),
             (None, Some(COMMAND))
         );
+        // Home and the search of a phone are among those that a Mac keeps.
+        assert_eq!(of(&s, SDLK_H, BOTH), None);
+        s.phone = true;
+        for key in [SDLK_H, SDLK_SPACE, SDLK_TAB, SDLK_I] {
+            assert_eq!(of(&s, key, BOTH), Some(COMMAND), "{:#x}", key.0);
+        }
+        s.phone = false;
         s.linux = true;
         assert_eq!(of(&s, SDLK_I, BOTH), None);
         // Another desktop takes what it wants before anybody asks.

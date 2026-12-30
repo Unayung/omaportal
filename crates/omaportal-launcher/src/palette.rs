@@ -2,7 +2,7 @@
 use crate::{
     LaunchArgs, Start,
     computers::{self, commit_at},
-    connection::{LaunchIntent, LaunchTarget},
+    connection::{self, LaunchIntent, LaunchTarget, Phone},
     field::{Field, Step},
     preferences,
     remote::{self, Catalog, Status},
@@ -100,6 +100,9 @@ pub struct Palette {
     recent: Recent,
     scope: Option<String>,
     hosts: Vec<String>,
+    /// Those on a cable, or why nobody knows. None if this computer can't show any.
+    pub phones: Option<Result<Vec<Phone>, String>>,
+    looks_for_phones: bool,
     shortcuts: OnceCell<Option<Rc<shortcuts::List>>>,
     preview: Option<(PreviewKey, Option<Arc<RenderImage>>)>,
     /// An app that opens as soon as its computer answers.
@@ -165,6 +168,8 @@ impl Palette {
             list: ScrollHandle::new(),
             saved,
             hosts: vec![],
+            phones: connection::shows_phones().then(|| Ok(vec![])),
+            looks_for_phones: false,
             shortcuts: OnceCell::new(),
             preview: None,
             wanted,
@@ -179,6 +184,7 @@ impl Palette {
             pointer: None,
         };
         palette.arrived();
+        palette.look_for_phones(cx);
         palette.keep_up(window, cx);
         cx.observe_window_activation(window, |s, window, cx| {
             s.active = window.is_window_active();
@@ -219,6 +225,7 @@ impl Palette {
                         return;
                     }
                     s.preview(cx);
+                    s.look_for_phones(cx);
                     if matches!(s.place, Place::Computers | Place::Computer(_)) {
                         for (id, state) in &mut s.states {
                             state.streams = remote::streams(id)
@@ -240,6 +247,27 @@ impl Palette {
                     break;
                 }
             }
+        })
+        .detach();
+    }
+
+    /// They come and go with their cable.
+    fn look_for_phones(&mut self, cx: &mut Context<Self>) {
+        let wanted = self.phones.is_some() && self.place == Place::Address(None);
+        if !wanted || std::mem::replace(&mut self.looks_for_phones, true) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let look = async { connection::phones().map_err(|e| e.to_string()) };
+            let found = cx.background_executor().spawn(look).await;
+            let _ = this.update(cx, |s, cx| {
+                s.looks_for_phones = false;
+                if s.phones.as_ref() != Some(&found) {
+                    let before = s.selected();
+                    s.phones = Some(found);
+                    s.settle(before, cx);
+                }
+            });
         })
         .detach();
     }
@@ -273,6 +301,7 @@ impl Palette {
             place: &self.place,
             query: &self.query,
             hosts: &self.hosts,
+            phones: self.phones.as_ref(),
             shortcuts: shortcuts.as_deref(),
             shares: settings::sharing().is_some(),
         };
@@ -336,6 +365,7 @@ impl Palette {
         self.trail.push((place, self.selection));
         self.selection = 0;
         self.arrived();
+        self.look_for_phones(cx);
         self.preview(cx);
         cx.notify();
     }
@@ -695,6 +725,8 @@ impl Palette {
         let apps = &self.states[&machine.id].catalog.apps;
         if let Some((bundle, app)) = bundle.and_then(|b| Some((b, apps.get(b)?)))
             && let Some(icon) = &app.icon
+            // Its window belongs to all of them.
+            && !machine.is_phone()
         {
             // Without an icon, the window opens all the same.
             let _ = Pins::here().introduce(machine, bundle, &app.name, &icon.bytes);
@@ -780,7 +812,12 @@ impl Palette {
                 _ => cx.quit(),
             },
             Action::Save(host) => {
-                let saved = self.save_address(host, cx);
+                let saved = self.save_address(host, None, cx);
+                self.note(saved)
+            }
+            Action::SavePhone(id) => {
+                let name = computers::phone_name(&self.saved);
+                let saved = self.save_address(name, Some(id), cx);
                 self.note(saved)
             }
             Action::MakeDefault => {
@@ -805,10 +842,18 @@ impl Palette {
         cx.notify()
     }
 
+    /// Whether a desktop could also open on a virtual display.
+    pub fn has_other(&self, row: &Row) -> bool {
+        let phone = row
+            .machine
+            .is_some_and(|i| self.saved.machines[i].is_phone());
+        matches!(row.action, Action::Desktop { .. }) && !phone
+    }
+
     /// The other way to open something.
     pub fn activate_other(&mut self, cx: &mut Context<Self>) {
         match self.selected() {
-            Some(row) if matches!(row.action, Action::Desktop { .. }) => {
+            Some(row) if self.has_other(&row) => {
                 let target = LaunchTarget::Desktop {
                     virtual_display: row.action
                         == Action::Desktop {
@@ -1005,7 +1050,12 @@ impl Palette {
         Ok(value)
     }
 
-    fn save_address(&mut self, host: String, cx: &mut Context<Self>) -> Result<()> {
+    fn save_address(
+        &mut self,
+        host: String,
+        phone: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
         let Place::Address(id) = self.place.clone() else {
             return Ok(());
         };
@@ -1019,7 +1069,10 @@ impl Palette {
                 next.machines[i].host = host;
                 Ok(i)
             }
-            None => computers::add_entry(next, host),
+            None => match phone {
+                Some(id) => computers::add_phone(next, id, host),
+                None => computers::add_entry(next, host),
+            },
         })?;
         let id = self.saved.machines[i].id.clone();
         let state = self.states.entry(id.clone()).or_default();

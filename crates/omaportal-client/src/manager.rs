@@ -174,15 +174,11 @@ struct Manager {
     links: HashMap<String, Link>,
 }
 
-fn reconnect_targets<'a>(saved: &'a Machines, id: &str) -> Result<&'a [Machine]> {
-    if id.is_empty() {
-        ensure!(!saved.machines.is_empty(), "Unknown computer");
-        Ok(&saved.machines)
-    } else {
-        Ok(std::slice::from_ref(
-            saved.by_id(id).context("Unknown computer")?,
-        ))
-    }
+fn reconnect_targets<'a>(saved: &'a Machines, id: &str) -> Result<Vec<&'a Machine>> {
+    let wanted = |m: &&Machine| (id.is_empty() || m.id == id) && !m.is_phone();
+    let targets: Vec<_> = saved.machines.iter().filter(wanted).collect();
+    ensure!(!targets.is_empty(), "Unknown computer");
+    Ok(targets)
 }
 
 impl Manager {
@@ -224,7 +220,8 @@ impl Manager {
     /// Nobody has opened anything yet, but the default computer may have news.
     fn begin(&mut self, dir: &Path) -> Result<()> {
         self.refresh()?;
-        if let Some(machine) = self.saved.by_id(&self.saved.default).cloned() {
+        let default = self.saved.by_id(&self.saved.default).cloned();
+        if let Some(machine) = default.filter(|machine| !machine.is_phone()) {
             self.link(&machine, dir)?;
         }
         Ok(())
@@ -244,6 +241,8 @@ impl Manager {
             .saved
             .machines
             .iter()
+            // Whoever opens a phone talks to it alone.
+            .filter(|m| !m.is_phone())
             .map(|m| {
                 let (state, reason) = match self.links.get(&m.id) {
                     Some(link) => link.state(),
@@ -273,7 +272,8 @@ impl Manager {
             return Ok(());
         }
         if op == "reconnect" {
-            for machine in reconnect_targets(&self.saved, &id)?.to_vec() {
+            let machines = reconnect_targets(&self.saved, &id)?.into_iter();
+            for machine in machines.cloned().collect::<Vec<_>>() {
                 self.link(&machine, dir)?.send(Op::Reconnect, None);
             }
             reply(socket, b'+', &[]);

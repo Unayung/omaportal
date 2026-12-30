@@ -160,6 +160,8 @@ use Action::*;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Bar {
     pub app: bool,
+    /// It has no sound here, and nothing could be in front of what it shows.
+    pub phone: bool,
     /// The Mac can list the app's menus.
     pub menu: bool,
     pub expanded: bool,
@@ -196,9 +198,12 @@ impl Bar {
         Rect(f64::from(size.0) - w, top, w, h)
     }
     fn actions(&self) -> impl Iterator<Item = Action> {
-        let Self { app, menu, .. } = *self;
+        let Self {
+            app, phone, menu, ..
+        } = *self;
         ACTIONS.iter().copied().filter(move |action| match action {
-            Refocus => app,
+            Refocus => app && !phone,
+            Mute => !phone,
             Menu => menu,
             _ => true,
         })
@@ -1026,18 +1031,22 @@ mod tests {
     #[test]
     fn toolbar_rows() {
         let size = Size(1200, 800);
-        for (app, menu, top, rows) in [
+        let phone = [Fullscreen, KeyboardToggle, Fold, Disconnect];
+        for (app, phone, menu, top, rows) in [
             (
+                false,
                 false,
                 false,
                 300,
                 &[Fullscreen, Mute, KeyboardToggle, Fold, Disconnect][..],
             ),
-            (false, true, 281, &ACTIONS[1..]),
-            (true, true, 262, ACTIONS),
+            (false, false, true, 281, &ACTIONS[1..]),
+            (true, false, true, 262, ACTIONS),
+            (true, true, false, 319, &phone),
         ] {
             let bar = Bar {
                 app,
+                phone,
                 menu,
                 expanded: true,
                 near: false,
@@ -1063,6 +1072,7 @@ mod tests {
         let size = Size(1200, 800);
         let mut bar = Bar {
             app: true,
+            phone: false,
             menu: true,
             expanded: false,
             near: false,

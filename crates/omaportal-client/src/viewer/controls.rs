@@ -320,6 +320,7 @@ impl Controls {
         Self {
             bar: Bar {
                 app,
+                phone: options.machine.is_phone(),
                 menu: false,
                 expanded: !options.bench && !app,
                 near: false,
