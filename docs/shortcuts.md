@@ -24,8 +24,9 @@ computer doesn't answer. **Shift+Insert** pastes and **Ctrl+Insert** copies.
 Hold **Ctrl** as well, and the app gets it. On Omarchy, Super+J puts two windows
 one above the other and Super+1 goes to the first workspace. Ctrl+Super+J is ⌘J in
 the app, Ctrl+Super+1 is ⌘1 and Ctrl+Super+Return is ⌘Return. Ctrl+Super+Q is ⌘Q,
-which quits the app instead of only closing the mirror. Super with Tab, Space,
-`` ` ``, H or M stays with Linux either way.
+which quits the app instead of only closing the mirror. With Tab, Space, `` ` ``, H
+and M, the app never gets ⌘ alone: Omarchy has its own Ctrl+Super+Tab, Space and H,
+and Ctrl+Super+M is ⌃⌘M in the app.
 
 On Hyprland, this comes before what your desktop does with Ctrl and Super. In a
 mirror, the app gets Omarchy's own Ctrl+Super+1 to 9, ←, →, Return and I. The
