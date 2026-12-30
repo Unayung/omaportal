@@ -52,3 +52,11 @@ void refuseClipboard(void);
 void withdrawClipboard(void);
 // The app of the mirrored window, or the one in front on a desktop.
 pid_t mirroredApp(void);
+// An app takes the front from another one for a mirror, now or in a moment.
+void noteFront(pid_t app, pid_t before);
+void takeFront(pid_t app);
+// Before what a viewer does in its mirror reaches the app.
+void useFront(void);
+// At the start and at the end of a session.
+void shareFront(pid_t app);
+void restoreFront(pid_t app);

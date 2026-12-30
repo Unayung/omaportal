@@ -31,6 +31,7 @@ fn objective_c() {
     cc.include(format!("{prefix}/include")).flag("-fobjc-arc");
     for name in [
         "Awake",
+        "Front",
         "Host",
         "Setup",
         "Audio",

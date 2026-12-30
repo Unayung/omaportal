@@ -61,6 +61,10 @@ the app hangs at that moment, the next mirror of the window puts it back. A
 window that opened during the mirror has no place to go back to, so it keeps the
 size it has.
 
+Opening an app brings it to the front of the Mac, and so does a click in its mirror
+or on one of its notifications. When the last mirror of the app ends, the one from
+before is in front again, unless someone has used the Mac itself in the meantime.
+
 ### How large everything is
 
 A mirror is as large as the window that it is in, counted in points and not in

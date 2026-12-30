@@ -335,11 +335,13 @@ static void openBundle(NSString *bid, void (^ready)(NSString *)) {
         ready(@"Application no longer installed");
         return;
     }
+    pid_t before = NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
     [NSWorkspace.sharedWorkspace
         openApplicationAtURL:url
                configuration:[NSWorkspaceOpenConfiguration configuration]
            completionHandler:^(NSRunningApplication *app, NSError *error) {
                dispatch_async(dispatch_get_main_queue(), ^{
+                   noteFront(app.processIdentifier, before);
                    ready(app ? nil : (error.localizedDescription ?: @"Application could not open"));
                });
            }];

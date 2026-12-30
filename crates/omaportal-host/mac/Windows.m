@@ -385,7 +385,7 @@ void focusWindow(void) {
     bool raised = onMain(false, ^{
         if (owner.terminated || identifier(mirror.window) != mirror.selected)
             return;
-        [owner activateWithOptions:0];
+        takeFront(owner.processIdentifier);
         AXUIElementSetAttributeValue(mirror.window, kAXMainAttribute, kCFBooleanTrue);
         AXUIElementSetAttributeValue(mirror.app, kAXFocusedWindowAttribute, mirror.window);
         AXUIElementSetAttributeValue(mirror.window, kAXFocusedAttribute, kCFBooleanTrue);
@@ -590,6 +590,8 @@ static bool bringHome(void) {
 void restoreWindow(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
+        if (owner)
+            restoreFront(owner.processIdentifier);
         [place.lock lock];
         NSUserDefaults *notes = NSUserDefaults.standardUserDefaults;
         if (bringHome())
@@ -783,6 +785,8 @@ void reportCaret(CGDirectDisplayID screen, int waitMs) {
 // testing, so verify the actual topmost AX window before posting a press.
 bool deliverInput(CGEventRef event, uint8_t kind, bool down) {
     if (!mirror.selected || (kind == 'w' && !owner.terminated)) {
+        if (mirror.selected)
+            useFront();
         CGEventPost(kCGHIDEventTap, event);
         return true;
     }
@@ -841,6 +845,7 @@ bool deliverInput(CGEventRef event, uint8_t kind, bool down) {
         atomic_store(down ? &lastPressNs : &lastReleaseNs, monotonicNs());
     if ((!release && (kind == 'K' || kind == 'B')) || kind == 'W')
         publishBlocked(0, 0, false);
+    useFront();
     if (kind == 'K')
         CGEventPostToPid(owner.processIdentifier, event);
     else
@@ -1188,8 +1193,10 @@ void startWindow(SCWindow *target, int rate, bool allowed) {
     bool control = mirror.window != NULL;
     sendGreeting(size.width, size.height, control, shared.bounds.size);
     startWindowVideo(target, size.width, size.height, rate, !control);
-    if (control)
+    if (control) {
+        shareFront(owner.processIdentifier);
         watchCursor(NO, UINT32_MAX);
+    }
     watchAwake(owner.processIdentifier);
     [NSTimer scheduledTimerWithTimeInterval:0.1
                                     repeats:YES

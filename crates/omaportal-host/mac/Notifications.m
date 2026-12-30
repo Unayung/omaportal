@@ -15,7 +15,7 @@ static const NSTimeInterval Settles = 0.2, Pause = 2, Forgets = 60;
 
 @interface Notice : NSObject
 @property id element;
-@property NSString *identifier, *label, *stacking;
+@property NSString *identifier, *label, *stacking, *app;
 // Several of an app lie on top of each other, and this one is the first.
 @property bool stack;
 @end
@@ -30,7 +30,7 @@ static id center;
 static bool arriving;
 static NSSet<NSString *> *before;
 static NSMutableDictionary<NSString *, NSNumber *> *seen, *numbers;
-static NSMutableDictionary<NSNumber *, id> *pressable;
+static NSMutableDictionary<NSNumber *, Notice *> *pressable;
 static uint32_t last;
 
 static NSString *cut(NSString *text, NSUInteger length) {
@@ -243,9 +243,10 @@ static void report(Notice *notice) {
         number = @(++last);
     if (unique)
         numbers[notice.identifier] = number;
+    notice.app = app;
     // Pressing a stack would only spread it out.
     if (!notice.stack)
-        pressable[number] = notice.element;
+        pressable[number] = notice;
     NSMutableData *line = [[NSJSONSerialization dataWithJSONObject:@{
         @"n" : number,
         @"app" : app ?: @"",
@@ -385,8 +386,13 @@ void omaportalNotifications(void) {
 
 void openNotification(uint32_t number) {
     dispatch_async(dispatch_get_main_queue(), ^{
-        id element = pressable[@(number)];
-        if (element)
-            AXUIElementPerformAction((__bridge AXUIElementRef)element, kAXPressAction);
+        Notice *notice = pressable[@(number)];
+        if (!notice)
+            return;
+        // It brings its app to the front, and a mirror follows.
+        NSRunningApplication *app =
+            [NSRunningApplication runningApplicationsWithBundleIdentifier:notice.app ?: @""].firstObject;
+        noteFront(app.processIdentifier, NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier);
+        AXUIElementPerformAction((__bridge AXUIElementRef)notice.element, kAXPressAction);
     });
 }

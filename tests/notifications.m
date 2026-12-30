@@ -12,6 +12,7 @@
 static Item *fake;
 static NSMutableArray<NSDictionary *> *sent;
 static NSMutableArray *pressed;
+static NSMutableArray<NSNumber *> *fronts;
 static CFAbsoluteTime uptime;
 
 @interface NSDictionary (Texts)
@@ -57,6 +58,25 @@ static AXError press(AXUIElementRef element, CFStringRef action) {
     return kAXErrorSuccess;
 }
 
+@interface App : NSObject
+@property pid_t processIdentifier;
+@end
+@implementation App
+
++ (NSArray<App *> *)runningApplicationsWithBundleIdentifier:(NSString *)bundle {
+    App *app = [App new];
+    app.processIdentifier = 7;
+    return [bundle isEqual:@"org.spark"] ? @[ app ] : @[];
+}
+
+@end
+
+// It has to know before the app comes to the front.
+void noteFront(pid_t app, pid_t before) {
+    assert(before > 0 && fronts.count == pressed.count);
+    [fronts addObject:@(app)];
+}
+
 void becomeApp(void) {}
 
 void sendPacket(NSData *packet) {
@@ -90,6 +110,7 @@ NSDictionary<NSString *, NSString *> *appNames(bool installed) {
 #define AXUIElementPerformAction press
 #define CFAbsoluteTimeGetCurrent() uptime
 #define dictionaryWithContentsOfFile textsIn
+#define NSRunningApplication App
 #include "../crates/omaportal-host/mac/Notifications.m"
 
 static Item *item(NSDictionary *has) {
@@ -157,6 +178,7 @@ int main(void) {
         prepare();
         center = fake;
         pressed = [NSMutableArray array];
+        fronts = [NSMutableArray array];
         arriving = true;
 
         // Those from before are old, and the same goes for looking again.
@@ -283,10 +305,13 @@ int main(void) {
         number = [only(appears(@[ first ]))[@"n"] unsignedIntValue];
         uint32_t stack = [only(appears(@[ shown(@"AlertStack", uuid(51), @"Spark, Not me") ]))[@"n"]
             unsignedIntValue];
-        for (NSNumber *n in @[ @(stack), @(number), @0, @99999 ])
+        // An app that isn't running has no number yet.
+        Item *second = shown(@"Banner", uuid(52), @"行事曆, Me too");
+        uint32_t late = [only(appears(@[ second ]))[@"n"] unsignedIntValue];
+        for (NSNumber *n in @[ @(stack), @(number), @0, @99999, @(late) ])
             openNotification(n.unsignedIntValue);
         CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.1, false);
-        assert(([pressed isEqual:@[ first ]]));
+        assert(([pressed isEqual:@[ first, second ]] && [fronts isEqual:@[ @7, @0 ]]));
 
         // Nothing piles up.
         for (int i = 100; i < 1000; i++)

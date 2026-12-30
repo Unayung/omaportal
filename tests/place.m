@@ -317,6 +317,21 @@ void watchCursor(BOOL benchmark __unused, CGDirectDisplayID id __unused) {}
 
 void watchAwake(pid_t app __unused) {}
 
+// Who gets the front after that has a test of its own.
+static int uses;
+static pid_t restored;
+
+void takeFront(pid_t app) {
+    assert(app == getpid());
+    [(App *)owner activateWithOptions:0];
+}
+
+void useFront(void) { uses++; }
+
+void shareFront(pid_t app __unused) {}
+
+void restoreFront(pid_t app) { restored = app; }
+
 static void begin(CGRect at, CGDirectDisplayID stage) {
     for (int i = MAIN; i < DISPLAYS; i++)
         plugged[i] = i != OWN_STAGE;
@@ -353,13 +368,14 @@ static double delay(uint8_t kind, double interval, int count) {
 static void testBusyApp(App *app) {
     app.active = true;
     focus = MIRRORED;
-    assert(deliverInput(event, 'K', true) && posted == 1);
+    assert(deliverInput(event, 'K', true) && posted == 1 && uses == 1);
     // What is typed into a busy app arrives later.
     back = INFINITY;
     assert(delay('K', 0.1, 100) < 0.5 && posted == 100);
     assert(delay('M', 0.01, 1000) < 0.5 && posted == 1000);
     assert(delay('W', 0.01, 1000) < 0.5 && !posted);
-    assert(delay('B', 0.2, 100) < 1 && !posted && blocked == 2);
+    int before = uses;
+    assert(delay('B', 0.2, 100) < 1 && !posted && blocked == 2 && uses == before);
     clockNow += 0.4;
     back = 0;
     assert(deliverInput(event, 'B', true) && posted == 1 && !blocked && usual == Patience);
@@ -579,7 +595,7 @@ int main(void) {
         begin(small, OWN_STAGE);
         assert(notes.count == 1);
         restoreWindow();
-        assert(CGRectEqualToRect(frame, small) && !notes.count);
+        assert(CGRectEqualToRect(frame, small) && !notes.count && restored == getpid());
         frame.origin.x = 10;
         restoreWindow();
         assert(frame.origin.x == 10);

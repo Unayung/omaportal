@@ -163,6 +163,7 @@ crates/omaportal-host/mac/Corners.h
 crates/omaportal-host/mac/Cursor.m
 crates/omaportal-host/mac/DisplayPolicy.h
 crates/omaportal-host/mac/Elements.h
+crates/omaportal-host/mac/Front.m
 crates/omaportal-host/mac/Host.h
 crates/omaportal-host/mac/Host.m
 crates/omaportal-host/mac/Info.plist
@@ -379,6 +380,7 @@ scripts/dev/windows-icon
 scripts/release-preflight
 tests/audio.m
 tests/awake.m
+tests/back.m
 tests/catalog.m
 tests/check-bridge
 tests/check-bridge.md
