@@ -56,6 +56,14 @@ class KeysTest {
     }
 
     @Test
+    fun holdingIsCalledWhatItIsThere() {
+        fun holding(vararg able: String) = Keys.holding(setOf(*able))
+        assertEquals(listOf("⌃" to 2, "⌥" to 4, "⌘" to 8), holding("0.4.4"))
+        assertEquals(listOf("Ctrl" to 2, "Alt" to 4, "Super" to 8), holding("linux"))
+        assertEquals(listOf("Ctrl" to 2, "Alt" to 4, "Win" to 8), holding("linux", "windows"))
+    }
+
+    @Test
     fun closingIsCalledWhatItIsThere() {
         fun closing(vararg able: String) = Keys.closing(setOf(*able)).map { listOf(it.name, it.code, it.flags) }
         assertEquals(listOf(listOf("⌘W", 13, 8), listOf("⌘Q", 12, 8)), closing("0.4.4"))

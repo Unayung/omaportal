@@ -138,8 +138,11 @@ object Keys {
     fun press(code: Int, flags: Int = 0) = listOf("K $code 1 0 $flags", "K $code 0 0 $flags")
 
     /** The keys that the bar holds for the next one, as the keyboard of that computer calls them. */
-    fun holding(windows: Boolean) =
-        if (windows) listOf("Ctrl" to CONTROL, "Alt" to OPTION, "Win" to COMMAND) else listOf("⌃" to CONTROL, "⌥" to OPTION, "⌘" to COMMAND)
+    fun holding(able: Set<String>) = when {
+        "windows" in able -> listOf("Ctrl" to CONTROL, "Alt" to OPTION, "Win" to COMMAND)
+        "linux" in able -> listOf("Ctrl" to CONTROL, "Alt" to OPTION, "Super" to COMMAND)
+        else -> listOf("⌃" to CONTROL, "⌥" to OPTION, "⌘" to COMMAND)
+    }
 
     /** A shortcut with a button of its own. */
     class Shortcut(val name: String, val code: Int, val flags: Int)

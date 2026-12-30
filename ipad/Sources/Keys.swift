@@ -86,8 +86,10 @@ enum Keys {
     }
 
     /// The keys that the bar holds for the next one, as the keyboard of that computer calls them.
-    static func holding(windows: Bool) -> [(name: String, flag: Int)] {
-        windows ? [("Ctrl", control), ("Alt", option), ("Win", command)] : [("⌃", control), ("⌥", option), ("⌘", command)]
+    static func holding(_ able: Set<Substring>) -> [(name: String, flag: Int)] {
+        if able.contains("windows") { return [("Ctrl", control), ("Alt", option), ("Win", command)] }
+        if able.contains("linux") { return [("Ctrl", control), ("Alt", option), ("Super", command)] }
+        return [("⌃", control), ("⌥", option), ("⌘", command)]
     }
 
     /// A shortcut with a button of its own.

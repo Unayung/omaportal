@@ -75,7 +75,11 @@ class Status(title: MutableState<String>) {
     /** What the window is called now. */
     var title by title
 
-    /** The shortcuts that close things there, once there is something to close. */
+    /**
+     * The keys that the bar holds and the shortcuts that close things there, once there is
+     * something to press them for.
+     */
+    var holding by mutableStateOf(listOf<Pair<String, Int>>())
     var closing by mutableStateOf(listOf<Keys.Shortcut>())
     var press: (Keys.Shortcut) -> Unit = {}
 
@@ -245,7 +249,7 @@ private fun Handle(show: () -> Unit) {
 private fun Bar(target: Target, status: Status, narrow: Boolean, leave: () -> Unit, buttons: @Composable () -> Unit) {
     val keys = @Composable {
         // The keys that the keyboard on the screen lacks. These apply to the next one.
-        for ((name, flag) in Keys.holding(target.machine.windows)) {
+        for ((name, flag) in status.holding) {
             Key(name, if (status.held and flag != 0) Style.accent.copy(alpha = 0.35f) else Style.card) { status.held = status.held xor flag }
         }
         for (shortcut in status.closing) Key(shortcut.name) { status.press(shortcut) }
@@ -266,7 +270,8 @@ private fun Bar(target: Target, status: Status, narrow: Boolean, leave: () -> Un
             }
             buttons()
         }
-        if (narrow) Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp), Arrangement.spacedBy(6.dp, Alignment.End)) { keys() }
+        // As high without any, so the picture keeps its size.
+        if (narrow) Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp).height(34.dp), Arrangement.spacedBy(6.dp, Alignment.End)) { keys() }
     }
 }
 

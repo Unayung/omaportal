@@ -164,6 +164,7 @@ class Picture(
 
     private fun end(why: String) {
         status.failed = true
+        status.holding = listOf()
         status.closing = listOf()
         status.milliseconds = null
         status.note = why
@@ -189,7 +190,10 @@ class Picture(
         requestLayout()
         if (!first) return
         status.note = null
-        if (allowed) status.closing = Keys.closing(able)
+        if (allowed) {
+            status.holding = Keys.holding(able)
+            status.closing = Keys.closing(able)
+        }
         // Its window comes to the front there.
         send("F")
         if (muted) mute()

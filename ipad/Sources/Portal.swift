@@ -21,7 +21,9 @@ final class Status {
     var milliseconds: Double?
     /// What the window is called now, if the host has said so.
     var title: String?
-    /// The shortcuts that close things there, once there is something to close.
+    /// The keys that the bar holds and the shortcuts that close things there, once there is
+    /// something to press them for.
+    var holding: [(name: String, flag: Int)] = []
     var closing: [Keys.Shortcut] = []
     @ObservationIgnored var press: (Keys.Shortcut) -> Void = { _ in }
     /// Something that the user should know for a moment.
@@ -93,7 +95,7 @@ struct Portal: View {
                 if !narrow, let time = status.milliseconds {
                     Text("\(status.way) · \(time, specifier: "%.0f") ms").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
-                if !narrow { keys }
+                if !narrow { HStack(spacing: 6) { keys } }
                 if pad {
                     Button { plays.toggle() } label: { Image(systemName: plays ? "gamecontroller.fill" : "gamecontroller").frame(width: 34, height: 34) }
                         .accessibilityLabel(plays ? "Controller off" : "Controller on")
@@ -110,6 +112,8 @@ struct Portal: View {
             .background(Style.background)
             if narrow {
                 HStack(spacing: 6) { keys }
+                    // Also without any, so the picture keeps its size.
+                    .frame(height: 30)
                     .padding(.horizontal, 12)
                     .padding(.bottom, 7)
                     .frame(maxWidth: .infinity, alignment: .trailing)
@@ -139,12 +143,13 @@ struct Portal: View {
 
     @ViewBuilder private var keys: some View {
         // The keys that the keyboard on the screen lacks. These apply to the next one.
-        ForEach(Keys.holding(windows: target.machine.windows), id: \.flag) { name, flag in
+        ForEach(status.holding, id: \.flag) { name, flag in
             Button(name) { held ^= flag }
                 .font(name.count == 1 ? .body : .subheadline)
-                .fixedSize()
                 .padding(.horizontal, name.count == 1 ? 0 : 8)
                 .frame(minWidth: 34)
+                // Around all of it, or a full bar makes it narrower than its name.
+                .fixedSize()
                 .frame(height: 30)
                 .background(held & flag != 0 ? Style.accent.opacity(0.35) : Style.card, in: .rect(cornerRadius: 7))
         }
@@ -331,7 +336,7 @@ final class PortalView: UIView, UIGestureRecognizerDelegate, UIPointerInteractio
         session.ended = { [weak self] why in
             guard let self else { return }
             status.failed = true
-            status.closing = []
+            (status.holding, status.closing) = ([], [])
             status.milliseconds = nil
             status.note = why.isEmpty ? "It was closed there." : why
         }
@@ -366,7 +371,7 @@ final class PortalView: UIView, UIGestureRecognizerDelegate, UIPointerInteractio
         self.geometry = geometry
         if first {
             status.note = nil
-            if allowed { status.closing = Keys.closing(able) }
+            if allowed { (status.holding, status.closing) = (Keys.holding(able), Keys.closing(able)) }
             // The keyboard on the screen would cover the picture.
             if GCKeyboard.coalesced != nil { typist.becomeFirstResponder() }
             send("F")

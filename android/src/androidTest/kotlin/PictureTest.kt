@@ -183,12 +183,12 @@ class PictureTest : Rig() {
         key(KeyEvent.KEYCODE_C, KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON)
         hears("K 0 1 0 0", "K 0 0 0 0", "K 18 1 0 1", "K 18 0 0 1", "K 53 1 0 0", "K 53 0 0 0", "K 123 1 0 4", "K 123 0 0 4", "K 8 1 0 2", "K 8 0 0 2")
         // The bar holds a key for the next one, and for a click.
-        text("⌘").click()
-        text("⌥").click()
+        text("Super").click()
+        text("Alt").click()
         key(KeyEvent.KEYCODE_F)
         key(KeyEvent.KEYCODE_F)
         hears("K 3 1 0 12", "K 3 0 0 12", "K 3 1 0 0", "K 3 0 0 0")
-        text("⌃").click()
+        text("Ctrl").click()
         at(0.5, 0.5).let { device.click(it.x, it.y) }
         // On this computer, the click could lead to a menu that pastes.
         hears("B 0 1 1 2", "B 0 0 1 2")
@@ -244,7 +244,7 @@ class PictureTest : Rig() {
             typist.performEditorAction(EditorInfo.IME_ACTION_NONE)
         }
         hears("K 51 1 0 0", "K 51 0 0 0", "K 36 1 0 0", "K 36 0 0 0")
-        text("⌘").click()
+        text("Super").click()
         onMain { typist.commitText("r", 1) }
         hears("K 15 1 0 8", "K 15 0 0 8")
     }
@@ -252,8 +252,8 @@ class PictureTest : Rig() {
     private val held = KeyEvent.META_META_ON or KeyEvent.META_META_LEFT_ON
 
     /** Shortcuts that Android would like to have come from the bar. */
-    private fun hold(code: Int) {
-        text("⌘").click()
+    private fun hold(code: Int, held: String = "Super") {
+        text(held).click()
         key(code)
     }
 
@@ -270,16 +270,16 @@ class PictureTest : Rig() {
     @Test
     fun shortcutsOfAMac() {
         open("0.4.7 offer files text")
-        hold(KeyEvent.KEYCODE_M)
-        hold(KeyEvent.KEYCODE_F)
+        hold(KeyEvent.KEYCODE_M, "⌘")
+        hold(KeyEvent.KEYCODE_F, "⌘")
         hears("K 3 1 0 8", "K 3 0 0 8")
-        hold(KeyEvent.KEYCODE_Q)
+        hold(KeyEvent.KEYCODE_Q, "⌘")
         text("My game", 15)
         hears()
     }
 
     /** They always get there, even the one that only leaves if a keyboard sends it. */
-    private fun close(abilities: String, window: String, app: String, vararg expected: String, held: String = "⌘") {
+    private fun close(abilities: String, held: String, window: String, app: String, vararg expected: String) {
         open(abilities)
         text(held).click()
         text(window).click()
@@ -289,10 +289,10 @@ class PictureTest : Rig() {
     }
 
     @Test
-    fun closesOnAMac() = close("0.4.7 offer files text", "⌘W", "⌘Q", "K 13 1 0 8", "K 13 0 0 8", "K 12 1 0 8", "K 12 0 0 8")
+    fun closesOnAMac() = close("0.4.7 offer files text", "⌘", "⌘W", "⌘Q", "K 13 1 0 8", "K 13 0 0 8", "K 12 1 0 8", "K 12 0 0 8")
 
     @Test
-    fun closesOnOmarchy() = close("0.4.7 offer files text linux", "Super W", "Super Q", "K 13 1 0 8", "K 13 0 0 8", "K 12 1 0 8", "K 12 0 0 8")
+    fun closesOnOmarchy() = close("0.4.7 offer files text linux", "Super", "Super W", "Super Q", "K 13 1 0 8", "K 13 0 0 8", "K 12 1 0 8", "K 12 0 0 8")
 
     @Test
     fun closesOnWindows() {
@@ -300,7 +300,7 @@ class PictureTest : Rig() {
         val usual = store.machines.single()
         store.put(usual.copy(windows = true))
         try {
-            close("0.4.7 offer files text linux windows", "Ctrl W", "Alt F4", "K 13 1 0 2", "K 13 0 0 2", "K 118 1 0 4", "K 118 0 0 4", held = "Win")
+            close("0.4.7 offer files text linux windows", "Win", "Ctrl W", "Alt F4", "K 13 1 0 2", "K 13 0 0 2", "K 118 1 0 4", "K 118 0 0 4")
         } finally {
             store.put(usual)
         }
@@ -372,7 +372,7 @@ class PictureTest : Rig() {
         gone(By.desc("Keyboard"), 7)
         // It waits for the key.
         named("Show the bar").click()
-        text("⌘").click()
+        text("Super").click()
         Thread.sleep(5000)
         assertTrue(device.hasObject(By.desc("Keyboard")))
         key(KeyEvent.KEYCODE_R)

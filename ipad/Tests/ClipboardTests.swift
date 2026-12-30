@@ -86,9 +86,9 @@ final class ClipboardTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Holiday 假期.txt"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["pattern 1280 720 20"].exists)
     }
-    /// The ⌘ of the bar, for the keys that iPadOS doesn't give up.
+    /// The ⌘ or Super of the bar, for the keys that iPadOS doesn't give up.
     private func hold(_ key: String) {
-        app.buttons["⌘"].tap()
+        app.buttons[name.contains("OfAMac") ? "⌘" : "Super"].tap()
         press(key, [])
     }
     /// iPadOS would like to have these.
