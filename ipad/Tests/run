@@ -42,6 +42,7 @@ try() { # TEST [VERSION AND ABILITIES]
 S=$1
 try QuitTests/testAsksTwice "0.4.4 offer linux quit"
 try QuitTests/testOlderHost "0.4.3 offer linux"
+try QuitTests/testFingerprint ""
 for t in testAsksBeforeAnAppThereGetsIt testRefusing testBothWays testKept testTitle; do
   printf 'héllo 注音' | xcrun simctl pbcopy $S
   try ClipboardTests/$t "0.4.4 offer files text linux"

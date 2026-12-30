@@ -222,9 +222,11 @@ private struct Contents: View {
     @ViewBuilder private func trouble(_ problem: Problem) -> some View {
         Section {
             if let print = problem.unknown ?? problem.changed {
+                // On Windows the file is closed to everybody but administrators.
+                let command = machine.windows ? "ssh-keyscan -t ed25519 localhost | ssh-keygen -lf -" : "ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub"
                 Text(problem.changed == nil ? "Is this your computer?" : "This isn't the computer it was before").font(.headline)
                 Text(problem.changed == nil
-                    ? "It says that its key has this fingerprint. On that computer, ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub shows it, too."
+                    ? "It says that its key has this fingerprint. On that computer, \(command) shows it, too."
                     : "Its key has changed. That happens after its system was installed again, but it could also be another computer in between.")
                     .foregroundStyle(.secondary)
                 Text(print).font(.callout.monospaced()).textSelection(.enabled)
