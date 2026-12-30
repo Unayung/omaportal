@@ -140,6 +140,76 @@ static void dragsFiles(NSPasteboard *pb) {
     assert(!describeDrag(pb) && !taken(pb, 5, &why) && why == KEPT_HERE);
 }
 
+static NSData *packed(NSDictionary<NSString *, NSData *> *files) {
+    NSMutableData *packet = [NSMutableData dataWithBytes:"F" length:1];
+    for (NSString *name in files) {
+        uint16_t n = htons(name.length);
+        uint32_t length = htonl(files[name].length);
+        [packet appendBytes:&n length:2];
+        [packet appendBytes:&length length:4];
+        [packet appendData:[name dataUsingEncoding:NSUTF8StringEncoding]];
+        [packet appendData:files[name]];
+    }
+    return packet;
+}
+
+static bool staysBehind(NSString *name) {
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSURL *folder = newFolder(), *all = folder.URLByDeletingLastPathComponent;
+    [files removeItemAtURL:folder error:nil];
+    for (NSString *one in [files contentsOfDirectoryAtPath:all.path error:nil])
+        if ([files fileExistsAtPath:[NSString pathWithComponents:@[ all.path, one, name ]]])
+            return true;
+    return false;
+}
+
+// For apps that would paste a file as its address.
+static void pastesImages(NSPasteboard *pb, NSBitmapImageRep *rep) {
+    // Phones store what was taken upright like this: lying, with a note to turn it.
+    NSMutableData *photo = [NSMutableData data];
+    NSDictionary *turned = @{(id)kCGImagePropertyOrientation : @6};
+    CGImageDestinationRef to = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)photo,
+                                                                CFSTR("public.jpeg"), 1, NULL);
+    CGImageDestinationAddImage(to, rep.CGImage, (__bridge CFDictionaryRef)turned);
+    assert(CGImageDestinationFinalize(to));
+    CFRelease(to);
+    NSString *name = [NSUUID.UUID.UUIDString stringByAppendingString:@".jpg"];
+    assert(writePasteboard(pb, packed(@{name : photo}), true));
+    // An image doesn't need its file.
+    assert(!staysBehind(name));
+    assert(pb.pasteboardItems.count == 1 && [pb.types containsObject:FromLinux]);
+    assert(![pb.types containsObject:NSPasteboardTypeFileURL]);
+    // Not every app knows about that note.
+    NSData *tiff = [pb dataForType:NSPasteboardTypeTIFF];
+    CGImageSourceRef from = CGImageSourceCreateWithData((__bridge CFDataRef)tiff, NULL);
+    CGImageRef pasted = CGImageSourceCreateImageAtIndex(from, 0, NULL);
+    assert(CGImageGetWidth(pasted) == (size_t)rep.pixelsHigh);
+    assert(CGImageGetHeight(pasted) == (size_t)rep.pixelsWide);
+    CGImageRelease(pasted);
+    CFRelease(from);
+    assert(writePasteboard(pb, packed(@{@"a.jpg" : photo, @"b.jpg" : photo}), true));
+    assert(pb.pasteboardItems.count == 2 && !filesOn(pb).count);
+
+    // Everything else is still a file, and so is all that comes with it.
+    NSView *page = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 20, 30)];
+    NSData *pdf = [page dataWithPDFInsideRect:page.bounds];
+    for (NSDictionary *files in @[
+             @{@"text.txt" : [@"text" dataUsingEncoding:NSUTF8StringEncoding]}, @{@"page.pdf" : pdf},
+             @{@"Photo.jpg" : photo, @"page.pdf" : pdf}
+         ]) {
+        assert(writePasteboard(pb, packed(files), true));
+        NSArray<NSURL *> *there = filesOn(pb);
+        assert(there.count == files.count);
+        for (NSURL *file in there)
+            assert([[NSData dataWithContentsOfURL:file] isEqual:files[file.lastPathComponent]]);
+        [NSFileManager.defaultManager removeItemAtURL:there[0].URLByDeletingLastPathComponent error:nil];
+    }
+    assert(writePasteboard(pb, packed(@{name : photo}), false));
+    assert(filesOn(pb).count == 1 && staysBehind(name));
+    [NSFileManager.defaultManager removeItemAtURL:filesOn(pb)[0].URLByDeletingLastPathComponent
+                                            error:nil];
+}
+
 static int fetched;
 static NSData *linux;
 
@@ -256,7 +326,7 @@ static void offers(NSPasteboard *pb, NSData *text, NSData *png) {
     // that this one's viewer hasn't heard of the copy.
     known = change;
     told = (uint32_t)change;
-    assert(writePasteboard(pb, text));
+    assert(writePasteboard(pb, text, false));
     change = pb.changeCount;
     for (int seen = 0; seen < 2; seen++) {
         offer(pb, CLIP_TEXT, 9 + seen, told - 1, fetch);
@@ -316,18 +386,18 @@ int main(void) {
         NSPasteboard *pb = [NSPasteboard pasteboardWithUniqueName];
         uint8_t why;
         NSData *text = [@"Tomaportal 👋\n" dataUsingEncoding:NSUTF8StringEncoding];
-        assert(writePasteboard(pb, text));
+        assert(writePasteboard(pb, text, false));
         assert([readPasteboard(pb, &why) isEqual:text]);
         assert([pb.types containsObject:FromLinux]);
         uint8_t bytes[] = {'F', 0, 3, 0, 0, 0, 2, 'a', '.', 'b', 0, 255};
         NSData *file = [NSData dataWithBytes:bytes length:sizeof bytes];
-        assert(writePasteboard(pb, file));
+        assert(writePasteboard(pb, file, false));
         assert([readPasteboard(pb, &why) isEqual:file]);
         NSURL *url = [[pb readObjectsForClasses:@[ NSURL.class ] options:nil] firstObject];
         [NSFileManager.defaultManager removeItemAtURL:url.URLByDeletingLastPathComponent error:nil];
         bytes[7] = '/';
-        assert(!writePasteboard(pb, [NSData dataWithBytes:bytes length:sizeof bytes]));
-        assert(!writePasteboard(pb, [file subdataWithRange:NSMakeRange(0, 9)]));
+        assert(!writePasteboard(pb, [NSData dataWithBytes:bytes length:sizeof bytes], false));
+        assert(!writePasteboard(pb, [file subdataWithRange:NSMakeRange(0, 9)], false));
         NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
                                                                         pixelsWide:4
                                                                         pixelsHigh:4
@@ -340,11 +410,11 @@ int main(void) {
                                                                       bitsPerPixel:0];
         NSMutableData *png = [NSMutableData dataWithBytes:"I" length:1];
         [png appendData:[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}]];
-        assert(writePasteboard(pb, png));
+        assert(writePasteboard(pb, png, false));
         assert(((const uint8_t *)readPasteboard(pb, &why).bytes)[0] == 'I');
         // Clipboard managers know what to skip, and so do we.
         NSData *password = [@"Phunter2" dataUsingEncoding:NSUTF8StringEncoding];
-        assert(writePasteboard(pb, password));
+        assert(writePasteboard(pb, password, false));
         assert([[pb stringForType:NSPasteboardTypeString] isEqual:@"hunter2"]);
         assert([pb.types containsObject:Concealed] && !readPasteboard(pb, &why) && why == KEPT_HERE);
         NSURL *sparse = [NSFileManager.defaultManager.temporaryDirectory
@@ -356,6 +426,17 @@ int main(void) {
         assert(!readPasteboard(pb, &why) && why == KEPT_TOO_LARGE);
         [NSFileManager.defaultManager removeItemAtURL:sparse error:nil];
 
+        NSBitmapImageRep *wide = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
+                                                                         pixelsWide:6
+                                                                         pixelsHigh:4
+                                                                      bitsPerSample:8
+                                                                    samplesPerPixel:4
+                                                                           hasAlpha:YES
+                                                                           isPlanar:NO
+                                                                     colorSpaceName:NSDeviceRGBColorSpace
+                                                                        bytesPerRow:0
+                                                                       bitsPerPixel:0];
+        pastesImages(pb, wide);
         offers(pb, text, png);
         dragsFiles(pb);
         [pb releaseGlobally];

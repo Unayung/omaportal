@@ -40,10 +40,23 @@ static NSURL *newFolder(void) {
                : nil;
 }
 
+// None if one of the files is something else.
+static NSArray<NSImage *> *imagesIn(NSArray<NSURL *> *files) {
+    NSMutableArray *images = [NSMutableArray array];
+    for (NSURL *file in files) {
+        NSImage *image = [[NSImage alloc] initWithContentsOfURL:file];
+        // Documents have pages, which would only be a part of them.
+        if (![image.representations.firstObject isKindOfClass:NSBitmapImageRep.class])
+            return nil;
+        [images addObject:image];
+    }
+    return images;
+}
+
 // Payloads contain UTF-8 text, a password, PNG, or a sequence of (name length,
 // data length, basename, contents). No remote path is ever used as a
-// destination.
-static bool writePasteboard(NSPasteboard *pb, NSData *packet) {
+// destination. Some apps want images rather than files with them.
+static bool writePasteboard(NSPasteboard *pb, NSData *packet, bool wantsImages) {
     if (!packet.length || packet.length > LIMIT_BYTES)
         return false;
     const uint8_t *p = packet.bytes, *end = p + packet.length;
@@ -88,10 +101,12 @@ static bool writePasteboard(NSPasteboard *pb, NSData *packet) {
         [urls addObject:file];
         p += n + len;
     }
-    if (p == end && urls.count && replace(pb, urls))
-        return true;
-    [NSFileManager.defaultManager removeItemAtURL:folder error:nil];
-    return false;
+    bool whole = p == end && urls.count;
+    NSArray *images = whole && wantsImages ? imagesIn(urls) : nil;
+    bool written = whole && replace(pb, images ?: urls);
+    if (!written || images)
+        [NSFileManager.defaultManager removeItemAtURL:folder error:nil];
+    return written;
 }
 
 static NSData *packFiles(NSArray<NSURL *> *files, uint8_t *why) {
@@ -463,7 +478,7 @@ static void offer(NSPasteboard *pb, uint32_t kinds, uint32_t change, uint32_t he
 static void deliverLate(NSPasteboard *pb, uint32_t change, NSData *packet) {
     os_unfair_lock_lock(&promising);
     if (offered.failed && offered.change == change && pb.changeCount == promised &&
-        writePasteboard(pb, packet)) {
+        writePasteboard(pb, packet, false)) {
         offered.failed = false;
         offered.given = true;
         known = promised = pb.changeCount;
@@ -654,9 +669,11 @@ bool importClipboard(const uint8_t *data, size_t length) {
         if (!inputFocused())
             return false;
         NSPasteboard *pb = NSPasteboard.generalPasteboard;
-        bool written = writePasteboard(pb, [NSData dataWithBytesNoCopy:(void *)data
-                                                                length:length
-                                                          freeWhenDone:NO]);
+        NSData *packet = [NSData dataWithBytesNoCopy:(void *)data length:length freeWhenDone:NO];
+        NSRunningApplication *app =
+            [NSRunningApplication runningApplicationWithProcessIdentifier:mirroredApp()];
+        // LINE pastes a file as its address.
+        bool written = writePasteboard(pb, packet, [app.bundleIdentifier isEqual:@"jp.naver.line.mac"]);
         known = pb.changeCount;
         return written;
     }
