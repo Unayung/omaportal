@@ -11,7 +11,9 @@ iOS 27.2.1.
 ## What it takes
 
 1. An iPhone with iOS 27 or newer, with **Settings → Privacy & Security → Developer Mode**
-   turned on. The switch appears once the phone was connected to a Mac with Xcode.
+   turned on. The switch appears once the phone was connected to a Mac with Xcode. The
+   phone warns you that this makes it less secure, so turn it off when you are done with
+   this.
 2. A Mac with Xcode, which puts Apple's tools for developers on the phone when you connect
    it there. The phone forgets them each time it restarts.
 3. `usbmuxd` on the computer with Linux. On Omarchy, run `omarchy pkg add usbmuxd`.
@@ -70,6 +72,17 @@ minute. Turn off **Handoff** on the Mac if that gets in your way.
 
 Super+V pastes what you copied here, which can be text, a picture or files with pictures. It
 stays on the clipboard of the phone. **Paste** in a menu of the phone only knows that one.
+
+## Not tried yet
+
+These are built in, but nobody has tried them with a phone so far:
+
+- Dragging, also from the bar at the bottom.
+- Copying text and links on the phone, or several pictures at once.
+- Pasting a picture into the phone.
+- Typing with an input method of your computer.
+
+If one of them fails, [tell us](https://github.com/Unayung/omaportal/issues).
 
 ## What doesn't work
 

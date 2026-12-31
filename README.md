@@ -28,7 +28,7 @@ with its sound](https://github.com/Unayung/omaportal/raw/media/mac-and-windows-o
 | Other Linux desktops with Wayland | Yes | With Hyprland |
 | macOS | [Yes](docs/install.md#use-other-computers-from-a-mac) | Yes |
 | Windows 11 | [Yes, new](docs/windows.md) | [Yes, new](docs/windows.md#open-its-windows-elsewhere), without sound |
-| iPad and iPhone | [Yes, new](docs/ipad.md) | No |
+| iPad and iPhone | [Yes, new](docs/ipad.md) | [An iPhone, as an experiment](docs/iphone.md), on Linux |
 | Android | [Yes, new](docs/android.md), only tried in an emulator | No |
 
 On Linux, Omaportal wears the theme of [Omarchy](https://omarchy.org), and works on other
@@ -119,6 +119,29 @@ machine, and the game is [SuperTuxKart](https://github.com/supertuxkart/stk-code
 sound](https://github.com/Unayung/omaportal/raw/media/omaportal-on-android.mp4).
 
 Android is a trademark of Google LLC.
+
+## An iPhone on your desktop
+
+<a href="https://raw.githubusercontent.com/Unayung/omaportal/media/make-it-four.avif"><img src="https://raw.githubusercontent.com/Unayung/omaportal/media/make-it-four.avif" width="100%" alt="An Omarchy desktop with LINE from a Mac and File Explorer from Windows 11. An iPhone falls out of a ring of sparks and lands beside them. A painting is copied in its Photos app, flies across the desktop and is pasted into LINE."></a>
+
+Your iPhone in a window of Omarchy or another Linux desktop. Click to tap, scroll, and type
+on your own keyboard. Copy a photo on the phone, and paste it here or into the window of
+another computer.
+
+**It is an experiment**, so far with a single iPhone 16. The phone needs iOS 27 or newer with
+Developer Mode, and a Mac with Xcode has to prepare it. It starts on a cable, and later the
+same network is enough. Nothing gets installed on the phone. There is no sound yet, and an
+update of iOS can break it. [How to set it up, and what doesn't work](docs/iphone.md).
+
+In the film, the portals, the sparks, the flying painting, the glow, the labels and the moves
+of the camera are effects. What happens inside the windows was recorded for real, all of it on
+one desktop. The waiting is cut out, some of it plays faster, and small marks at the edges of
+the windows and one icon in the bar are painted over. Windows ran in a virtual machine.
+[Download the film with its
+sound](https://github.com/Unayung/omaportal/raw/media/make-it-four.mp4).
+
+iPhone, Mac, macOS and Xcode are trademarks of Apple Inc., registered in the U.S. and other
+countries and regions.
 
 ## Install
 

@@ -16,6 +16,7 @@ optdepends=(
     'hyprland: share this computer with others'
     'libpulse: the sound of what this computer shares'
     'xdg-terminal-exec: buttons that open a terminal'
+    'usbmuxd: show an iPhone'
 )
 provides=(omaportal)
 conflicts=(omaportal)

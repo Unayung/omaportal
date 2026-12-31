@@ -101,6 +101,12 @@ there, just as they can run anything else in your account there.
   Your desktop may keep a history or show them on its lock screen, and they can
   contain sign-in codes. **Settings → Notifications** turns them off for a
   Mac.
+- **iPhone.** On a cable, `omaportal-iphone` uses the trust that the phone gave this
+  computer, as any program of your account can. For the network, the two make keys of
+  their own. This computer keeps them in `~/.local/share/omaportal/phones`, for your
+  account only, until you remove the phone. Whoever has them can see and control the phone
+  in the same network. What is copied on the phone while its window is open comes here
+  without a question. All of this needs Developer Mode, which makes the phone less secure.
 - **Physical access.** Anyone at the other computer can see or interfere with the shared
   login session. Closing a viewer does not lock it.
 

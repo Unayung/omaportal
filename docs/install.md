@@ -403,7 +403,9 @@ first one arrives. On Linux, they need the same Python packages as the
 `omaportal update` upgrades [both ends](#update). To roll back, install an
 older package or source the same way as the first time. `omaportal update
 --others` then takes the others back, too. Settings stay as they are. Back up the
-Omaportal config and data directories first if they matter to you.
+Omaportal config and data directories first if they matter to you. Versions before 0.5
+can't read a list of computers with [an iPhone](iphone.md) in it, so remove the phone
+first.
 
 Version 0.2 knows neither that command nor all files of a newer version. To go
 back to it, uninstall the newer one, install 0.2 and [build its
