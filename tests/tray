@@ -31,8 +31,8 @@ shift 4
 exec "$@"
 EOF
 chmod +x systemd-run
-for name in launcher unlock host; do cp omaportal "omaportal-$name"; done
-python3 install-linux --commit omaportal omaportal-{launcher,unlock,host}
+for name in launcher unlock host iphone; do cp omaportal "omaportal-$name"; done
+python3 install-linux --commit omaportal omaportal-{launcher,unlock,host,iphone}
 tray="$HOME/.local/lib/omaportal/omaportal-tray"
 test -x "$tray"
 cmp linux/omaportal-manager.service "$XDG_DATA_HOME/systemd/user/omaportal-manager.service"
