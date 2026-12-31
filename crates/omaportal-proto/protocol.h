@@ -35,8 +35,9 @@ enum {
     RECORD_FILES = PORTAL_TAG('f', 'i', 'l', '2'),
 };
 
-// Why Linux doesn't get something. The last one says that there is nothing.
-enum { KEPT_HERE = 0, KEPT_TOO_LARGE = 1, KEPT_FOLDER = 2, KEPT_NOTHING = 3 };
+// Why Linux doesn't get something. KEPT_NOTHING says that there is nothing, and
+// KEPT_VISITOR that it was copied on another device of the same person.
+enum { KEPT_HERE = 0, KEPT_TOO_LARGE = 1, KEPT_FOLDER = 2, KEPT_NOTHING = 3, KEPT_VISITOR = 4 };
 
 // What a menu record starts with, and the state of a row in it.
 enum { MENU_BEGIN = 1, MENU_END = 2 };

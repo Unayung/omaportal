@@ -102,6 +102,11 @@ impl Selection {
             shared.newest = shared.copy;
         }
     }
+    /// Whether the newest copy came from a third computer a moment ago. Nothing here
+    /// tells when it came.
+    pub fn has_just_come(&self) -> bool {
+        false
+    }
     /// Offer what was copied there to apps here, unless something else was copied
     /// here since.
     pub fn publish(&self, content: &Content, since: u64) -> Result<()> {

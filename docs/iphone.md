@@ -49,7 +49,8 @@ back over the network.
 | Super and a letter | ⌘ and that letter, such as ⌘A |
 
 Type with your own input method, or switch between those of the phone with Ctrl+Space. The
-phone hides its own keyboard while the window is open.
+phone hides its own keyboard while the window is open. One from another app can still come up,
+even for a menu.
 
 **The phone has to be unlocked**, and only you can do that, at the phone. Until then your
 keys stay here. The phone would take them for its passcode.
@@ -62,6 +63,11 @@ arrive as files, as a JPEG if the phone has one, so they go into folders, chats 
 other computers. All that you copy at once may have up to 64 MiB. Secrets stay on the phone, if
 the app marks them as such.
 
+A Mac with the same Apple Account hears about each copy, too, as long as **Handoff** is on.
+If an app there keeps a history of the clipboard, macOS fetches the whole picture from the
+phone for it. Nothing can be pasted on that Mac until it is there, which can take half a
+minute. Turn off **Handoff** on the Mac if that gets in your way.
+
 Super+V pastes what you copied here, which can be text, a picture or files with pictures. It
 stays on the clipboard of the phone. **Paste** in a menu of the phone only knows that one.
 
@@ -73,3 +79,6 @@ stays on the clipboard of the phone. **Paste** in a menu of the phone only knows
 - Notifications.
 - A phone on the cable of another computer.
 - The camera and the microphone of the computer in apps of the phone.
+
+iPhone, Mac, macOS and Xcode are trademarks of Apple Inc., registered in the U.S. and other
+countries and regions.

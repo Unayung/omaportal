@@ -21,6 +21,12 @@ static bool secret(NSPasteboard *pb) {
     return false;
 }
 
+// Marks what was copied on another device of the same person. macOS only fetches
+// it once somebody reads it.
+static NSPasteboardType const Visitor = @"com.apple.is-remote-clipboard";
+
+static bool visits(NSPasteboard *pb) { return [pb.types containsObject:Visitor]; }
+
 static bool replace(NSPasteboard *pb, NSArray<id<NSPasteboardWriting>> *items) {
     [pb clearContents];
     return [pb writeObjects:items] && [pb addTypes:@[ FromLinux ] owner:nil] &&
@@ -150,8 +156,8 @@ static NSArray<NSURL *> *filesOn(NSPasteboard *pb) {
 }
 
 static NSData *readPasteboard(NSPasteboard *pb, uint8_t *why) {
-    *why = KEPT_HERE;
-    if (secret(pb))
+    *why = visits(pb) ? KEPT_VISITOR : KEPT_HERE;
+    if (*why || secret(pb))
         return nil;
     NSArray *files = filesOn(pb);
     if (files.count)
@@ -302,7 +308,7 @@ static NSData *whatIsThere(NSPasteboard *pb) {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
         @autoreleasepool {
             NSUInteger size = 0;
-            for (NSPasteboardItem *item in secret(pb) ? @[] : pb.pasteboardItems) {
+            for (NSPasteboardItem *item in secret(pb) || visits(pb) ? @[] : pb.pasteboardItems) {
                 NSMutableArray *pairs = [NSMutableArray array];
                 @synchronized(items) {
                     [items addObject:pairs];
@@ -497,6 +503,40 @@ static void withdraw(NSPasteboard *pb) {
     os_unfair_lock_unlock(&promising);
 }
 
+// While macOS fetches what was copied on a phone nearby, every program waits that
+// asks for any clipboard. That can take half a minute. The picture and the input
+// must go on, so everything about the clipboard has a queue of its own.
+static _Atomic(uint64_t) asked, done, missed;
+
+static dispatch_queue_t clipboardQueue(void) {
+    static dispatch_queue_t queue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        queue = dispatch_queue_create("io.github.unayung.omaportal.clipboard", DISPATCH_QUEUE_SERIAL);
+    });
+    return queue;
+}
+
+// False if it takes longer. Then it is still to come.
+static bool within(double seconds, void (^work)(void)) {
+    uint64_t mine = ++asked;
+    dispatch_semaphore_t over = dispatch_semaphore_create(0);
+    dispatch_async(clipboardQueue(), ^{
+        @autoreleasepool {
+            work();
+        }
+        done = mine;
+        dispatch_semaphore_signal(over);
+    });
+    if (!dispatch_semaphore_wait(over, dispatch_time(DISPATCH_TIME_NOW, seconds * NSEC_PER_SEC)))
+        return true;
+    missed = mine;
+    return false;
+}
+
+// For what comes before a click or a key. Only the first one waits in vain.
+static bool briefly(void (^work)(void)) { return within(done < missed ? 0 : 0.5, work); }
+
 #ifndef OMAPORTAL_PASTEBOARD_TEST
 // Linux hears about every change of the clipboard. It only gets the content if
 // the viewer's user copied it, be it with a shortcut, a menu or a button in
@@ -504,7 +544,7 @@ static void withdraw(NSPasteboard *pb) {
 #define SOON (2 * NSEC_PER_SEC)
 static _Atomic(uint64_t) inputAt;
 static _Atomic(NSInteger) before; // The clipboard when that input began.
-static dispatch_source_t watch;   // AppKit thread only.
+static dispatch_source_t watch;   // Clipboard queue only.
 
 static uint64_t uptime(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
 
@@ -567,18 +607,20 @@ static void checkClipboard(void) {
     if (copied && inputFocused())
         publish(pb);
     else
-        tellKept(KEPT_HERE);
+        tellKept(visits(pb) ? KEPT_VISITOR : KEPT_HERE);
 }
 
 void watchClipboard(void) {
-    known = NSPasteboard.generalPasteboard.changeCount;
-    // What Linux once got from here is only there now.
-    if (!NSPasteboard.generalPasteboard.types.count)
-        tellKept(KEPT_NOTHING);
-    dispatch_async(dispatch_get_main_queue(), ^{
+    dispatch_async(clipboardQueue(), ^{
+        @autoreleasepool {
+            known = NSPasteboard.generalPasteboard.changeCount;
+            // What Linux once got from here is only there now.
+            if (!NSPasteboard.generalPasteboard.types.count)
+                tellKept(KEPT_NOTHING);
+        }
         if (watch)
             return;
-        watch = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+        watch = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, clipboardQueue());
         dispatch_source_set_event_handler(watch, ^{
             @autoreleasepool {
                 checkClipboard();
@@ -590,17 +632,14 @@ void watchClipboard(void) {
 }
 
 void beginCopy(void) {
-    @autoreleasepool {
-        uint64_t now = uptime();
-        if (now - inputAt >= SOON) {
+    uint64_t now = uptime();
+    if (now - inputAt >= SOON)
+        briefly(^{
             before = NSPasteboard.generalPasteboard.changeCount;
-            dispatch_async(dispatch_get_main_queue(), ^{
-                if (watch)
-                    pace(NSEC_PER_SEC / 20);
-            });
-        }
-        inputAt = now;
-    }
+            if (watch)
+                pace(NSEC_PER_SEC / 20);
+        });
+    inputAt = now;
 }
 
 // Apps fill this pasteboard when a drag begins, not when the button goes down.
@@ -629,15 +668,13 @@ static void awaitDrag(uint32_t mine) {
 }
 
 void followDrag(bool down) {
-    @autoreleasepool {
-        uint32_t mine = ++press;
-        held = down;
-        announced = false;
-        if (!down)
-            return;
-        dragStart = dragged().changeCount;
+    uint32_t mine = ++press;
+    announced = false;
+    held = down && briefly(^{
+               dragStart = dragged().changeCount;
+           });
+    if (held)
         awaitDrag(mine);
-    }
 }
 
 bool exportDrag(void) {
@@ -645,9 +682,13 @@ bool exportDrag(void) {
         static dispatch_queue_t queue;
         if (!queue)
             queue = dispatch_queue_create("io.github.unayung.omaportal.drags", DISPATCH_QUEUE_SERIAL);
-        NSPasteboard *pb = dragged();
-        NSInteger change = pb.changeCount;
-        bool files = held && change != dragStart && inputFocused();
+        __block NSPasteboard *pb = nil;
+        __block NSInteger change = 0;
+        bool files = held && briefly(^{
+                         pb = dragged();
+                         change = pb.changeCount;
+                     }) &&
+                     change != dragStart && inputFocused();
         // Reading takes a while, and promised files are yet to be written. By
         // its turn, this drag may have given way to the next one.
         dispatch_async(queue, ^{
@@ -664,18 +705,28 @@ bool exportDrag(void) {
     }
 }
 
+// The viewer gives up after eight seconds without an answer.
+#define TAKE 6
+
 bool importClipboard(const uint8_t *data, size_t length) {
     @autoreleasepool {
         if (!inputFocused())
             return false;
-        NSPasteboard *pb = NSPasteboard.generalPasteboard;
-        NSData *packet = [NSData dataWithBytesNoCopy:(void *)data length:length freeWhenDone:NO];
+        NSData *packet = [NSData dataWithBytes:data length:length];
         NSRunningApplication *app =
             [NSRunningApplication runningApplicationWithProcessIdentifier:mirroredApp()];
         // LINE pastes a file as its address.
-        bool written = writePasteboard(pb, packet, [app.bundleIdentifier isEqual:@"jp.naver.line.mac"]);
-        known = pb.changeCount;
-        return written;
+        bool wantsImages = [app.bundleIdentifier isEqual:@"jp.naver.line.mac"];
+        __block _Atomic(bool) late = false;
+        __block bool written = false;
+        late = !within(TAKE, ^{
+            if (late)
+                return;
+            NSPasteboard *pb = NSPasteboard.generalPasteboard;
+            written = writePasteboard(pb, packet, wantsImages);
+            known = pb.changeCount;
+        });
+        return !late && written;
     }
 }
 
@@ -724,8 +775,10 @@ void offerClipboard(uint32_t kinds, uint32_t change, uint32_t heard) {
     @autoreleasepool {
         if (!question)
             question = [NSCondition new];
-        offer(NSPasteboard.generalPasteboard, kinds, change, heard, ^{
-            return askLinux(change);
+        briefly(^{
+            offer(NSPasteboard.generalPasteboard, kinds, change, heard, ^{
+                return askLinux(change);
+            });
         });
     }
 }
@@ -744,13 +797,17 @@ void provideClipboard(uint32_t change, const uint8_t *data, size_t length) {
         }
         [question unlock];
         if (!taken && packet)
-            deliverLate(NSPasteboard.generalPasteboard, change, packet);
+            dispatch_async(clipboardQueue(), ^{
+                @autoreleasepool {
+                    deliverLate(NSPasteboard.generalPasteboard, change, packet);
+                }
+            });
     }
 }
 
 void withdrawClipboard(void) {
-    @autoreleasepool {
+    within(2, ^{
         withdraw(NSPasteboard.generalPasteboard);
-    }
+    });
 }
 #endif

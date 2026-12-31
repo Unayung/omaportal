@@ -7,7 +7,7 @@ use super::{
 use crate::protocol::{
     Abilities, COMMAND, CONCEALED, CONTROL, Command, FILES, IMAGE, MAX_TRANSFER, SHIFT, TEXT,
     Typed,
-    wire::{CHUNK, KEPT_FOLDER, KEPT_NOTHING, KEPT_TOO_LARGE},
+    wire::{CHUNK, KEPT_FOLDER, KEPT_NOTHING, KEPT_TOO_LARGE, KEPT_VISITOR},
 };
 use crate::local::Stream;
 use anyhow::{Result, ensure};
@@ -478,6 +478,9 @@ impl Sender {
         };
         match (&t.selection, why) {
             (Some(selection), KEPT_NOTHING) => selection.lost(),
+            // Copied in the window of a phone, it comes here and goes to every Mac nearby.
+            // This one needn't fetch it.
+            (Some(selection), KEPT_VISITOR) if selection.has_just_come() => {}
             (Some(selection), _) => {
                 selection.kept();
             }
@@ -1065,6 +1068,21 @@ mod tests {
         mac.linux.changed(LINUX_TEXT);
         mac.tx.paste(None)?;
         mac.expect(&["I 7 K 8 1 0 8", "X Thi", "COMMIT 4 7"])
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_copy_from_a_phone_can_come_twice() -> Result<()> {
+        let mut mac = Mac::new(|_| Ok(b"Thi".to_vec()))?;
+        mac.linux.came(LINUX_TEXT);
+        mac.tx.kept(KEPT_VISITOR, 1);
+        mac.tx.paste(None)?;
+        mac.expect(&["X Thi", "COMMIT 1 7"])?;
+        // Without its window, only the Mac has it.
+        mac.linux.changed(LINUX_TEXT);
+        mac.tx.kept(KEPT_VISITOR, 2);
+        mac.tx.paste(None)?;
+        mac.expect(&["I 7 K 9 1 0 8", "I 7 K 9 0 0 8"])
     }
 
     #[test]

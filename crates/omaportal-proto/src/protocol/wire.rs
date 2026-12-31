@@ -29,6 +29,8 @@ pub const KEPT_TOO_LARGE: u8 = 1;
 pub const KEPT_FOLDER: u8 = 2;
 /// The Mac's clipboard is empty.
 pub const KEPT_NOTHING: u8 = 3;
+/// It was copied on another device of the same person, such as an iPhone nearby.
+pub const KEPT_VISITOR: u8 = 4;
 /// Something on the Mac pastes the clipboard Linux offered: the number of the
 /// change on Linux.
 pub const WANTED: [u8; 4] = *b"ask2";

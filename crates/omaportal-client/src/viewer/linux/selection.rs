@@ -25,7 +25,7 @@ use std::{
     process::{self, Command, Stdio},
     sync::{Arc, Mutex, MutexGuard, mpsc},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use wayland_client::{
     Connection, Dispatch, EventQueue, Proxy, QueueHandle, delegate_noop, event_created_child,
@@ -38,6 +38,9 @@ use wayland_protocols_wlr::data_control::v1::client::{
     zwlr_data_control_offer_v1::{self as offer, ZwlrDataControlOfferV1 as Offer},
     zwlr_data_control_source_v1::{self as source, ZwlrDataControlSourceV1 as Source},
 };
+
+/// What was copied on another computer has this and that one's id as a format.
+const ORIGIN: &str = "application/x-omaportal-mac;id=";
 
 fn on_linux(formats: &[String]) -> Newest {
     Newest::Here {
@@ -63,6 +66,8 @@ struct Shared {
     newest: Newest,
     // What there is without the Mac.
     copy: Newest,
+    // When that came from another computer.
+    came: Option<Instant>,
     // Served by this process until something else is copied.
     own: Option<Arc<Copied>>,
 }
@@ -91,7 +96,7 @@ impl Selection {
         if !on_wayland() {
             return None;
         }
-        let mac = format!("application/x-omaportal-mac;id={machine}");
+        let mac = format!("{ORIGIN}{machine}");
         let (selection, mut queue, mut state) = Self::connect(mac).ok()?;
         thread::Builder::new()
             .name("clipboard".into())
@@ -146,6 +151,12 @@ impl Selection {
         if shared.newest == Newest::There {
             shared.newest = shared.copy;
         }
+    }
+    /// Whether the newest copy came from a third computer a moment ago.
+    pub fn has_just_come(&self) -> bool {
+        let shared = self.shared();
+        let lately = |came: Instant| came.elapsed() < Duration::from_secs(5);
+        matches!(shared.newest, Newest::Here { .. }) && shared.came.is_some_and(lately)
     }
     /// Offer what was copied on the Mac to Linux apps, unless something else
     /// was copied here since.
@@ -267,8 +278,10 @@ impl Dispatch<Device, ()> for State {
                     let formats = offer.data::<Mutex<Vec<String>>>().unwrap();
                     formats.lock().unwrap().clone()
                 });
+                let came = |formats: &Vec<String>| formats.iter().any(|f| f.starts_with(ORIGIN));
                 let mut shared = state.shared.lock().unwrap();
                 shared.changes += 1;
+                shared.came = formats.as_ref().filter(|f| came(f)).map(|_| Instant::now());
                 (shared.newest, shared.copy) = formats
                     .map(|f| (newest(&f, &state.mac), on_linux(&f)))
                     .unwrap_or_default();
@@ -350,6 +363,12 @@ impl Selection {
         let mut shared = self.shared();
         shared.changes += 1;
         shared.newest = newest;
+        shared.came = None;
+    }
+    /// The same, but from a third computer.
+    pub fn came(&self, newest: Newest) {
+        self.changed(newest);
+        self.shared().came = Some(Instant::now());
     }
 }
 

@@ -381,8 +381,62 @@ static void offers(NSPasteboard *pb, NSData *text, NSData *png) {
     told = 0;
 }
 
+// It was copied on another device, and macOS fetches it for whoever wants it.
+@interface Phone : NSObject <NSPasteboardItemDataProvider>
+@property int asked;
+@end
+
+@implementation Phone
+
+- (void)pasteboard:(NSPasteboard *)pb
+                  item:(NSPasteboardItem *)item
+    provideDataForType:(NSPasteboardType)type {
+    self.asked++;
+    [item setString:@"on the phone" forType:type];
+}
+
+@end
+
+static void leavesVisitorsAlone(void) {
+    NSPasteboard *pb = [NSPasteboard pasteboardWithUniqueName];
+    Phone *phone = [Phone new];
+    NSPasteboardItem *item = [NSPasteboardItem new];
+    [item setDataProvider:phone forTypes:@[ NSPasteboardTypeString ]];
+    [item setString:@"" forType:Visitor];
+    assert([pb clearContents] && [pb writeObjects:@[ item ]]);
+    uint8_t why;
+    assert(!readPasteboard(pb, &why) && why == KEPT_VISITOR);
+    whatIsThere(pb);
+    assert(!phone.asked);
+    assert([[pb stringForType:NSPasteboardTypeString] isEqual:@"on the phone"] && phone.asked == 1);
+    [pb releaseGlobally];
+}
+
+// As if another app kept macOS from answering anybody.
+static void waitsOnlyOnce(void) {
+    __block int count = 0;
+    void (^work)(void) = ^{
+        count++;
+    };
+    assert(briefly(work) && count == 1);
+    dispatch_semaphore_t answer = dispatch_semaphore_create(0);
+    NSDate *begin = NSDate.date;
+    assert(!briefly(^{
+        dispatch_semaphore_wait(answer, DISPATCH_TIME_FOREVER);
+    }));
+    for (int i = 0; i < 100; i++)
+        assert(!briefly(work));
+    assert(count == 1 && -begin.timeIntervalSinceNow < 1);
+    // Nothing is lost, and all of it happens in turn.
+    dispatch_semaphore_signal(answer);
+    assert(within(5, work) && count == 102);
+    assert(briefly(work) && count == 103);
+}
+
 int main(void) {
     @autoreleasepool {
+        leavesVisitorsAlone();
+        waitsOnlyOnce();
         NSPasteboard *pb = [NSPasteboard pasteboardWithUniqueName];
         uint8_t why;
         NSData *text = [@"Tomaportal 👋\n" dataUsingEncoding:NSUTF8StringEncoding];
